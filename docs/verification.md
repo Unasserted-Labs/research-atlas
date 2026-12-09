@@ -9,7 +9,7 @@ The source was built and exercised against the real ASP.NET Core API, React UI, 
 | Complete .NET solution, including Aspire AppHost | Passed: zero warnings and zero errors |
 | API, provider, import, organization, backup, workspace, and projection suite | Passed: 129 tests; zero failures and zero skipped |
 | React TypeScript check and Vite production build | Passed; Vite reports the existing large-chunk advisory |
-| Browser workflows against the real API | Final browser gate in progress |
+| Browser workflows against the real API | Passed: all four workflows in standard Playwright Chromium CI |
 | Desktop/mobile visual inspection | Neutral light/dark layouts, import review, evidence, and workspace controls inspected |
 | Supplied real research archive and workspace export | Passed: restore, organization apply/undo, export validation, and fresh Markdown import |
 | Actual authenticated Omnigraph 0.18.0 | Passed: HTTP contract 0.14, old-schema upgrade, workspace isolation, hierarchy moves, and evidence associations |
@@ -74,7 +74,7 @@ Playwright starts the real API and Vite with a fresh temporary data directory an
 3. Persistent Light/Dark/System themes, system-theme changes, multiple-workspace creation and switching, typed manual notes, subtree moves and undo, original evidence associations, archive/restore, cursor-centered wheel zoom, camera stability across polling, remembered selected scope, and workspace rename/archive/restore.
 4. Organization preview without mutation, reviewed apply, evidence preservation, undo, JSON upload/preflight/restore into a new workspace, independent restored IDs, no restored jobs, and dark/mobile workspace controls.
 
-The repository keeps reproducible assertions rather than generated screenshots or browser binaries. Screenshots of light/dark desktop research, import review, mobile chat/imports, and workspace management were inspected during development. The standard browser download was unavailable in this execution environment, so local runs used Chromium 158 from `@sparticuz/chromium` through the optional `ATLAS_BROWSER_LAUNCH_OPTIONS` configuration. CI uses standard Playwright Chromium. An optional local capture immediately after wheel zoom stalled in the fallback browser; functional camera and subsequent-navigation assertions remain in the test, and the extra capture was removed.
+The repository keeps reproducible assertions rather than generated screenshots or browser binaries. Screenshots of light/dark desktop research, import review, mobile chat/imports, and workspace management were inspected during development. The standard browser download was unavailable in this execution environment, so local runs used Chromium 158 from `@sparticuz/chromium` through the optional `ATLAS_BROWSER_LAUNCH_OPTIONS` configuration. CI uses standard Playwright Chromium. Three complete workflows passed locally. In the longer fourth local sequence, the fallback renderer stopped answering input and evaluation requests after the API had successfully restored the workspace. Narrow restore checks passed both before and after zoom. All four complete workflows passed in standard Chromium CI, with no product-code workaround. The optional extra local capture after zoom was removed; wheel, camera stability, workspace persistence, and restore assertions remain intact.
 
 ## Real Omnigraph verification
 
@@ -93,6 +93,10 @@ The exercise seeded evidence and old hierarchy edges using the V0 schema, stoppe
 - The application actor remained unable to access cluster administration.
 
 Both graph-server lifecycles and the API drained with exit code zero. [Omnigraph setup](omnigraph.md) documents the deployment configuration and old-edge migration.
+
+## CI evidence
+
+The implementation commit `ef017f8d95dc8b84e53bb5329f80c2994c8cdc18` passed both the [push workflow](https://github.com/Unasserted-Labs/research-atlas/actions/runs/48421227243) and the [stacked pull-request workflow](https://github.com/Unasserted-Labs/research-atlas/actions/runs/48421418506). The push run reported 129 backend cases and four browser scenarios passing; the browser suite completed in 46.4 seconds. Subsequent verification-note changes do not alter application or test code.
 
 ## Environment limits
 

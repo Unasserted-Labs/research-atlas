@@ -23,7 +23,7 @@ Workspace-scoped data endpoints use `X-Atlas-Workspace`; provider endpoints rema
 ## Connect a ChatGPT subscription
 
 1. Start the API at `http://127.0.0.1:5188` and the UI at `http://127.0.0.1:5173` using the included local/Aspire setup.
-2. Open the UI using **127.0.0.1**. In Settings, choose **Continue with ChatGPT**.
+2. Open the UI using **127.0.0.1**. Open **Settings → Model connection**, select **ChatGPT subscription**, and choose **Sign in with ChatGPT**.
 3. Complete OpenAI's sign-in, registration, and plan-usage consent in your browser.
 4. The callback returns to `http://127.0.0.1:5188/auth/callback`, validates the identity, and redirects to the UI.
 5. Choose a model returned by that account's model list and save the **ChatGPT subscription** provider.

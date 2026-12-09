@@ -27,7 +27,7 @@ Use **Rename & categorize** to edit a topic. **Move branch** changes the parent 
 
 ## Preview organization before applying it
 
-1. Select a workspace root or subtree and open **Organize**.
+1. Select a workspace root or subtree and open **Reorganize research**.
 2. Supply preferences and request a preview.
 3. Inspect proposed conceptual parents, moves, category changes, rationales, and warnings.
 4. Select changes to accept. Keep a proposed parent selected if an accepted move depends on it.
