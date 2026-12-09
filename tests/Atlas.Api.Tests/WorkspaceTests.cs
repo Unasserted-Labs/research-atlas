@@ -104,8 +104,8 @@ public sealed class WorkspaceTests
     public async Task Nested_chat_excludes_siblings_but_root_includes_every_branch()
     {
         using var factory = new AtlasFactory(); using var client = factory.CreateClient(); var root = await factory.SetupAsync(client);
-        var branch = await AtlasFactory.CreateAsync(client, root, "Matter");
-        var deep = await AtlasFactory.CreateAsync(client, branch, "Lattice");
+        var branch = await AtlasFactory.CreateAsync(client, root, "Research");
+        var deep = await AtlasFactory.CreateAsync(client, branch, "Context");
         var sibling = await AtlasFactory.CreateAsync(client, root, "Other private topic");
         using (var scope = factory.Services.CreateScope())
         {
@@ -408,9 +408,9 @@ public sealed class WorkspaceTests
     {
         using var factory = new AtlasFactory(); using var client = factory.CreateClient(); var root = await factory.SetupAsync(client);
         factory.Engine.ChatHandler = (_, _) => Task.FromResult(new ChatOutput("I proposed a focused research task for your approval.", [],
-            [new("Matter simulation", "How should our matter lattice represent bonds?", "Investigate the requested design."),
-             new("Duplicate", "  how should our matter lattice represent bonds?  ", "This must be deduplicated.")]));
-        (await client.PostAsJsonAsync($"/api/nodes/{root}/messages", new { content = "Research matter lattices" })).EnsureSuccessStatusCode();
+            [new("Agentic research", "How should an agent select relevant evidence?", "Investigate the requested design."),
+             new("Duplicate", "  how should an agent select relevant evidence?  ", "This must be deduplicated.")]));
+        (await client.PostAsJsonAsync($"/api/nodes/{root}/messages", new { content = "Research agent evidence selection" })).EnsureSuccessStatusCode();
         var state = await client.GetFromJsonAsync<JsonElement>("/api/state");
         Assert.Equal(1, state.GetProperty("nodes").GetArrayLength());
         Assert.Equal(0, state.GetProperty("jobs").GetArrayLength());

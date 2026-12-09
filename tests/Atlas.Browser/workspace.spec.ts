@@ -7,8 +7,8 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Create workspace' })).toBeVisible();
-  await page.getByLabel('Workspace name').fill('SorcerySandbox Research');
-  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on a game simulation with 6 inch cells.');
+  await page.getByLabel('Workspace name').fill('Agentic Research Lab');
+  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
   await page.getByRole('button', { name: 'Create workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Your research, connected.' })).toBeVisible();
   await expect(page.getByText('DEMO · ILLUSTRATIVE CONTENT')).toBeVisible();
@@ -18,13 +18,13 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
     await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'workspace-desktop.png'), fullPage: true });
   }
   await page.getByRole('button', { name: 'New research topic' }).click();
-  await page.getByLabel('Topic name').fill('Matter lattice experiment');
-  await page.getByLabel('What do you want to understand?').fill('How can 6 inch bonded cells fracture without collapsing every connection?');
+  await page.getByLabel('Topic name').fill('Context retrieval experiment');
+  await page.getByLabel('What do you want to understand?').fill('How can scoped retrieval preserve relevant evidence without exceeding context budgets?');
   // Explicit creation with the checked research option authorizes this one job.
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Matter lattice experiment', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Context retrieval experiment', exact: true })).toBeVisible();
   let state = await (await request.get('/api/state')).json();
-  const topic = state.nodes.find((node: any) => node.title === 'Matter lattice experiment');
+  const topic = state.nodes.find((node: any) => node.title === 'Context retrieval experiment');
   if (!state.jobs.some((job: any) => job.nodeId === topic.id)) {
     await page.getByRole('button', { name: 'Start research', exact: true }).click();
   }
@@ -61,7 +61,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
   const beforeChatProposal = await (await request.get('/api/state')).json();
-  await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research thermal transport in a matter lattice');
+  await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(async () => {
     const current = await (await request.get('/api/state')).json();
@@ -94,26 +94,26 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   if (!state.workspace) state = await (await request.post('/api/setup', { data: { name: 'Import research', instructions: 'Preserve decisions and uncertainty.', seedExample: false } })).json();
   const rootId = state.workspace.rootNodeId;
   const existing = await (await request.post('/api/nodes', { data: {
-    parentId: rootId, title: 'Imported matter study', question: 'How should bonded matter behave?', runResearch: false,
+    parentId: rootId, title: 'Imported research study', question: 'How should a research agent organize evidence?', runResearch: false,
   } })).json();
   const markdown = [
-    '# Imported matter study',
+    '# Imported research study',
     '',
-    'Goal: build a matter simulation with configurable cell size.',
+    'Goal: build a research workflow with configurable context budgets.',
     '',
-    '## Structural matter',
+    '## Research planning',
     '',
-    'Decision: keep minimum cell size configurable rather than fixing it permanently.',
+    'Decision: keep context budgets configurable rather than fixing them permanently.',
     '',
-    '### Bond relaxation',
+    '### Evidence retrieval',
     '',
-    'Known failure: bonded groups jitter continuously under gravity.',
+    'Known failure: repeated searches retrieve duplicate evidence.',
     '',
-    'Rejected approach: making every impulse break every bond destroyed useful chunks.',
+    'Rejected approach: repeating every search discarded useful prior evidence.',
     '',
-    'Open question: how can a relaxation step settle bonded chunks without erasing fractures?',
+    'Open question: how can scoped retrieval preserve useful prior evidence without duplication?',
     '',
-    'Source pointer (not independently verified): https://example.org/matter-notes',
+    'Source pointer (not independently verified): https://example.org/research-notes',
     '',
     '## Discarded scratchpad',
     '',
@@ -124,13 +124,13 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   const beforeNodes = state.nodes.length, beforeJobs = state.jobs.length;
   await page.goto('/');
   await page.getByRole('button', { name: 'Import research', exact: true }).first().click();
-  await page.getByLabel('Choose research document').setInputFiles({ name: 'physics-handoff.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
-  await expect(page.getByText('physics-handoff.md', { exact: true })).toBeVisible();
+  await page.getByLabel('Choose research document').setInputFiles({ name: 'research-handoff.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
+  await expect(page.getByText('research-handoff.md', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Analyze import', exact: true }).click();
   let imported: any;
   await expect.poll(async () => {
     const all = await (await request.get(`/api/imports?nodeId=${rootId}`)).json();
-    imported = all.find((item: any) => item.fileName === 'physics-handoff.md');
+    imported = all.find((item: any) => item.fileName === 'research-handoff.md');
     return imported?.status;
   }).toBe('ready');
   imported = await (await request.get(`/api/imports/${imported.id}`)).json();
@@ -139,10 +139,10 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   expect(state.nodes.length).toBe(beforeNodes);
   expect(state.jobs.length).toBe(beforeJobs);
   await expect(page.getByRole('heading', { name: 'Proposed research tree' })).toBeVisible();
-  const originalPlan = imported.plan.nodes.find((node: any) => node.title === 'Imported matter study');
+  const originalPlan = imported.plan.nodes.find((node: any) => node.title === 'Imported research study');
   expect(originalPlan).toBeTruthy();
-  const destination = page.getByLabel('Destination for Imported matter study');
-  if (!await destination.isVisible()) await page.getByRole('button', { name: 'Review Imported matter study', exact: true }).click();
+  const destination = page.getByLabel('Destination for Imported research study');
+  if (!await destination.isVisible()) await page.getByRole('button', { name: 'Review Imported research study', exact: true }).click();
   await destination.selectOption(existing.id);
   await page.getByLabel('Include Discarded scratchpad', { exact: true }).uncheck();
   await page.getByRole('button', { name: 'Original', exact: true }).click();
@@ -153,10 +153,10 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   await expect(page.getByRole('heading', { name: 'Your research is connected.' })).toBeVisible();
   state = await (await request.get('/api/state')).json();
   expect(state.jobs.length).toBe(beforeJobs);
-  expect(state.nodes.filter((node: any) => node.title === 'Imported matter study')).toHaveLength(1);
+  expect(state.nodes.filter((node: any) => node.title === 'Imported research study')).toHaveLength(1);
   expect(state.nodes.some((node: any) => node.title === 'Discarded scratchpad')).toBeFalsy();
-  const structural = state.nodes.find((node: any) => node.title === 'Structural matter');
-  const relaxation = state.nodes.find((node: any) => node.title === 'Bond relaxation');
+  const structural = state.nodes.find((node: any) => node.title === 'Research planning');
+  const relaxation = state.nodes.find((node: any) => node.title === 'Evidence retrieval');
   expect(structural.parentId).toBe(existing.id);
   expect(relaxation.parentId).toBe(structural.id);
   expect(structural.findings.some((finding: any) => finding.kind === 'decision')).toBeTruthy();
@@ -180,9 +180,9 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   const imports = await (await request.get(`/api/imports?nodeId=${rootId}`)).json();
   expect(imports.filter((item: any) => item.id === imported.id)).toHaveLength(1);
   expect(imports.some((item: any) => item.fileName === 'same-research-again.md')).toBeFalsy();
-  await page.locator('.import-applied-banner').getByRole('button', { name: /Bond relaxation/ }).click();
-  await expect(page.getByRole('heading', { name: 'Bond relaxation', exact: true })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Ask about Bond relaxation' }).fill('Where did we leave off, and which approach was rejected?');
+  await page.locator('.import-applied-banner').getByRole('button', { name: /Evidence retrieval/ }).click();
+  await expect(page.getByRole('heading', { name: 'Evidence retrieval', exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Ask about Evidence retrieval' }).fill('Where did we leave off, and which approach was rejected?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(async () => (await (await request.get(`/api/nodes/${relaxation.id}/messages`)).json()).length).toBe(2);
   const messages = await (await request.get(`/api/nodes/${relaxation.id}/messages`)).json();

@@ -75,11 +75,11 @@ public sealed class ImportPlannerTests
     public async Task Demo_nested_topics_classify_explicit_markers_and_keep_children_out_of_parent_notes()
     {
         using var fixture = new PlannerFixture();
-        const string text = "# Imported matter study\nIntroduction.\n## Structural matter\nDecision: Use bonded chunks.\nRejected approach: Treat every cell as a rigidbody.\n### Bond relaxation\nOpen question: How do we make resting bonds settle?\n";
+        const string text = "# Imported research study\nIntroduction.\n## Research planning\nDecision: Use scoped evidence.\nRejected approach: Include every document in every prompt.\n### Evidence retrieval\nOpen question: How do we deduplicate retrieved evidence?\n";
         var plan = await fixture.Planner.AnalyzeAsync(Input(text), NoBudget, default);
-        var root = Assert.Single(plan.Nodes, n => n.Title == "Imported matter study");
-        var structure = Assert.Single(plan.Nodes, n => n.Title == "Structural matter");
-        var bonds = Assert.Single(plan.Nodes, n => n.Title == "Bond relaxation");
+        var root = Assert.Single(plan.Nodes, n => n.Title == "Imported research study");
+        var structure = Assert.Single(plan.Nodes, n => n.Title == "Research planning");
+        var bonds = Assert.Single(plan.Nodes, n => n.Title == "Evidence retrieval");
         Assert.Equal(root.Key, structure.ParentKey);
         Assert.Equal(structure.Key, bonds.ParentKey);
         Assert.Contains(structure.Notes, n => n.Kind == "decision" && n.StartLine == 4);
@@ -88,7 +88,7 @@ public sealed class ImportPlannerTests
         Assert.DoesNotContain(root.Notes, n => n.EndLine >= 3);
         Assert.Contains(bonds.Notes, n => n.Kind == "openQuestion" && n.StartLine == 7);
         var followUp = Assert.Single(bonds.FollowUps);
-        Assert.Equal("How do we make resting bonds settle?", followUp.Question);
+        Assert.Equal("How do we deduplicate retrieved evidence?", followUp.Question);
         Assert.Equal(7, followUp.StartLine);
     }
 
@@ -111,15 +111,15 @@ public sealed class ImportPlannerTests
     public async Task Identical_paths_merge_but_identical_text_at_different_source_ranges_is_retained()
     {
         using var fixture = new PlannerFixture();
-        const string text = "# Structure\n## Bonds\nDecision: Keep clusters.\n## Bonds\nDecision: Keep clusters.\n# Rendering\n## Bonds\nVisible bond mesh.";
+        const string text = "# Planning\n## Evidence\nDecision: Keep summaries.\n## Evidence\nDecision: Keep summaries.\n# Presentation\n## Evidence\nVisible source list.";
         var first = await fixture.Planner.AnalyzeAsync(Input(text), NoBudget, default);
         var second = await fixture.Planner.AnalyzeAsync(Input(text), NoBudget, default);
         Assert.Equal(4, first.Nodes.Count);
         Assert.Equal(first.Nodes.Select(n => n.Key), second.Nodes.Select(n => n.Key));
-        var parent = first.Nodes.Single(n => n.Title == "Structure");
-        var bonds = first.Nodes.Single(n => n.Title == "Bonds" && n.ParentKey == parent.Key);
+        var parent = first.Nodes.Single(n => n.Title == "Planning");
+        var bonds = first.Nodes.Single(n => n.Title == "Evidence" && n.ParentKey == parent.Key);
         Assert.Equal([3, 5], bonds.Notes.Where(n => n.Kind == "decision").Select(n => n.StartLine));
-        Assert.Equal(2, first.Nodes.Count(n => n.Title == "Bonds"));
+        Assert.Equal(2, first.Nodes.Count(n => n.Title == "Evidence"));
     }
 
     [Fact]
@@ -143,8 +143,8 @@ public sealed class ImportPlannerTests
     public async Task Exact_existing_path_is_associated_without_replacing_its_original_content()
     {
         using var fixture = new PlannerFixture();
-        var input = Input("# Matter\nDecision: Try the imported option.",
-            new("target", null, "Workspace", "", ""), new("matter", "target", "Matter", "Original question", "Original summary"));
+        var input = Input("# Research\nDecision: Try the imported option.",
+            new("target", null, "Workspace", "", ""), new("matter", "target", "Research", "Original question", "Original summary"));
         var plan = await fixture.Planner.AnalyzeAsync(input, NoBudget, default);
         Assert.Equal("matter", Assert.Single(plan.Nodes).ExistingNodeId);
         Assert.Equal("Original summary", input.ExistingNodes[1].Summary);
@@ -218,7 +218,7 @@ public sealed class ImportPlannerTests
                 var start = chunk.GetProperty("startLine").GetInt32(); var end = chunk.GetProperty("endLine").GetInt32();
                 seenChunks.Add((start, end));
                 if (seenChunks.Count == 2) Assert.Single(data.GetProperty("knownTopics").EnumerateArray());
-                return Plan(Node("part-" + start, "Matter", new(seenChunks.Count == 1 ? "decision" : "contradiction",
+                return Plan(Node("part-" + start, "Research", new(seenChunks.Count == 1 ? "decision" : "contradiction",
                     "Imported claim at line " + start, start, end, [])));
             }
             var topics = data.GetProperty("topics").EnumerateArray().ToArray();

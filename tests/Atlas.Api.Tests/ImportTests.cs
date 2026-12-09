@@ -92,15 +92,15 @@ public sealed class ImportPlannerDouble : IImportPlanner
 
 public sealed class ImportTests
 {
-    public const string Markdown = "# Matter lattice\r\n## Bond model\r\nDecision: connect adjacent cells. https://example.com/paper\r\nRejected: full fluid simulation.\r\nNext: measure stable bonds.\r\nSource: https://example.com/paper\r\n";
-    public static ImportPlan Plan() => new("The supplied notes explored bonded matter.", "Resume with the chosen bond model and measure stable bonds.",
+    public const string Markdown = "# Evidence retrieval\r\n## Retrieval model\r\nDecision: retrieve scoped evidence. https://example.com/paper\r\nRejected: unbounded context.\r\nNext: measure evidence coverage.\r\nSource: https://example.com/paper\r\n";
+    public static ImportPlan Plan() => new("The supplied notes explored agent-assisted research.", "Resume with the chosen retrieval model and measure evidence coverage.",
     [
-        new("matter", null, null, "Matter lattice", "How should the lattice represent matter?", "Bonded matter is the chosen direction.", [], []),
-        new("bonds", "matter", null, "Bond model", "How can adjacent cells bond?", "Preserve the connection decision and rejected fluid approach.",
-        [new("decision", "Connect adjacent cells.", 3, 3, ["https://example.com/paper"]),
-         new("rejectedApproach", "Do not use full fluid simulation.", 4, 4, []),
-         new("nextStep", "Measure stable bonds.", 5, 5, [])],
-        [new("Bond stability", "Which timestep keeps bonds stable?", "Follow up on the next step.", 5, 5)])
+        new("matter", null, null, "Evidence retrieval", "How should agents represent evidence?", "Scoped evidence is the chosen direction.", [], []),
+        new("bonds", "matter", null, "Retrieval model", "How can relevant sources be retrieved?", "Preserve the retrieval decision and rejected unbounded approach.",
+        [new("decision", "Retrieve scoped evidence.", 3, 3, ["https://example.com/paper"]),
+         new("rejectedApproach", "Do not use unbounded context.", 4, 4, []),
+         new("nextStep", "Measure evidence coverage.", 5, 5, [])],
+        [new("Evidence coverage", "Which retrieval strategy improves evidence coverage?", "Follow up on the next step.", 5, 5)])
     ], []);
     private static ApplyImportRequest Choices(ImportPlan plan) => new(plan.Nodes.Select(n => new ImportNodeChoice(n.Key, true, n.Title, n.ExistingNodeId)).ToArray());
 
@@ -131,7 +131,7 @@ public sealed class ImportTests
         Assert.Equal(3, state.GetProperty("nodes").GetArrayLength()); Assert.Equal(0, state.GetProperty("jobs").GetArrayLength());
         Assert.Single(state.GetProperty("proposals").EnumerateArray());
         Assert.Equal("pending", state.GetProperty("proposals")[0].GetProperty("status").GetString());
-        var bond = state.GetProperty("nodes").EnumerateArray().Single(n => n.GetProperty("title").GetString() == "Bond model");
+        var bond = state.GetProperty("nodes").EnumerateArray().Single(n => n.GetProperty("title").GetString() == "Retrieval model");
         var notes = bond.GetProperty("findings").EnumerateArray().ToArray();
         Assert.Contains(notes, n => n.GetProperty("kind").GetString() == "decision");
         Assert.Contains(notes, n => n.GetProperty("kind").GetString() == "rejectedApproach");
@@ -140,7 +140,7 @@ public sealed class ImportTests
         var sourceResponse = await client.GetAsync(source.GetProperty("url").GetString());
         Assert.Equal("text/plain", sourceResponse.Content.Headers.ContentType!.MediaType);
         Assert.Equal("nosniff", sourceResponse.Headers.GetValues("X-Content-Type-Options").Single());
-        Assert.Equal("Decision: connect adjacent cells. https://example.com/paper", await sourceResponse.Content.ReadAsStringAsync());
+        Assert.Equal("Decision: retrieve scoped evidence. https://example.com/paper", await sourceResponse.Content.ReadAsStringAsync());
         (await client.PostAsJsonAsync($"/api/imports/{queued.Id}/apply", Choices(ready.Plan!))).EnsureSuccessStatusCode();
         Assert.Equal(3, (await client.GetFromJsonAsync<JsonElement>("/api/state")).GetProperty("nodes").GetArrayLength());
         var export = await client.GetFromJsonAsync<JsonElement>("/api/export");

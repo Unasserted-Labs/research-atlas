@@ -13,7 +13,7 @@ public class ImportProjectionTests
         var root = new ResearchNode { Id = "root", Title = "Research", Kind = "workspace" };
         var topic = new ResearchNode
         {
-            Id = "matter", ParentId = "root", Title = "Matter lattice", Depth = 1,
+            Id = "matter", ParentId = "root", Title = "Evidence retrieval", Depth = 1,
             Sources = [new Source
             {
                 Id = "source", NodeId = "matter", Title = "handoff.md — imported, unverified",
@@ -23,7 +23,7 @@ public class ImportProjectionTests
             }],
             Findings = [new Finding
             {
-                Id = "decision", NodeId = "matter", Text = "Keep the minimum cell size configurable.",
+                Id = "decision", NodeId = "matter", Text = "Keep the context budget configurable.",
                 Kind = "decision", Confidence = "low", SourceIds = ["source"], ImportId = "import",
                 StartLine = 8, EndLine = 10
             }]

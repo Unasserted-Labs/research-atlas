@@ -8,7 +8,7 @@ A personal, locally hosted research workspace built with **.NET 10, Aspire 17, M
 - **Center:** an interactive research map, evidence, pending proposals, and job activity. Pan, zoom, fit, switch to list view, or drill into a node.
 - **Right:** a conversation with the selected topic and its descendants. Select the workspace root to discuss all saved research.
 
-Setup accepts a workspace name and research instructions inherited throughout the tree. An optional SorcerySandbox example demonstrates a multi-level research tree. Every sample is labelled illustrative.
+Setup accepts a workspace name and research instructions inherited throughout the tree. An optional Agentic Research Systems example demonstrates a multi-level research tree. Every sample is labelled illustrative.
 
 Ask a scoped chat to research a question to propose a new branch, or create one directly with **New research topic**. An agent-generated proposal never starts work until you approve it. Approved branches can propose further branches. Defer and reject decisions are saved.
 
