@@ -7,8 +7,8 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Create workspace' })).toBeVisible();
-  await page.getByLabel('Workspace name').fill('SorcerySandbox Research');
-  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on a game simulation with 6 inch cells.');
+  await page.getByLabel('Workspace name').fill('Agentic Research Lab');
+  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
   await page.getByRole('button', { name: 'Create workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Your research, connected.' })).toBeVisible();
   await expect(page.getByText('DEMO · ILLUSTRATIVE CONTENT')).toBeVisible();
@@ -18,13 +18,13 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
     await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'workspace-desktop.png'), fullPage: false, animations: 'disabled', timeout: 30000 });
   }
   await page.getByRole('button', { name: 'New research topic' }).click();
-  await page.getByLabel('Topic name').fill('Matter lattice experiment');
-  await page.getByLabel('What do you want to understand?').fill('How can 6 inch bonded cells fracture without collapsing every connection?');
+  await page.getByLabel('Topic name').fill('Context retrieval experiment');
+  await page.getByLabel('What do you want to understand?').fill('How can scoped retrieval preserve relevant evidence without exceeding context budgets?');
   // Explicit creation with the checked research option authorizes this one job.
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Matter lattice experiment', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Context retrieval experiment', exact: true })).toBeVisible();
   let state = await (await request.get('/api/state')).json();
-  const topic = state.nodes.find((node: any) => node.title === 'Matter lattice experiment');
+  const topic = state.nodes.find((node: any) => node.title === 'Context retrieval experiment');
   if (!state.jobs.some((job: any) => job.nodeId === topic.id)) {
     await page.getByRole('button', { name: 'Start research', exact: true }).click();
   }
@@ -72,7 +72,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
   const beforeChatProposal = await (await request.get('/api/state')).json();
-  await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research thermal transport in a matter lattice');
+  await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(async () => {
     const current = await (await request.get('/api/state')).json();
@@ -105,26 +105,26 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   if (!state.workspace) state = await (await request.post('/api/setup', { data: { name: 'Import research', instructions: 'Preserve decisions and uncertainty.', seedExample: false } })).json();
   const rootId = state.workspace.rootNodeId;
   const existing = await (await request.post('/api/nodes', { data: {
-    parentId: rootId, title: 'Imported matter study', question: 'How should bonded matter behave?', runResearch: false,
+    parentId: rootId, title: 'Imported research study', question: 'How should a research agent organize evidence?', runResearch: false,
   } })).json();
   const markdown = [
-    '# Imported matter study',
+    '# Imported research study',
     '',
-    'Goal: build a matter simulation with configurable cell size.',
+    'Goal: build a research workflow with configurable context budgets.',
     '',
-    '## Structural matter',
+    '## Research planning',
     '',
-    'Decision: keep minimum cell size configurable rather than fixing it permanently.',
+    'Decision: keep context budgets configurable rather than fixing them permanently.',
     '',
-    '### Bond relaxation',
+    '### Evidence retrieval',
     '',
-    'Known failure: bonded groups jitter continuously under gravity.',
+    'Known failure: repeated searches retrieve duplicate evidence.',
     '',
-    'Rejected approach: making every impulse break every bond destroyed useful chunks.',
+    'Rejected approach: repeating every search discarded useful prior evidence.',
     '',
-    'Open question: how can a relaxation step settle bonded chunks without erasing fractures?',
+    'Open question: how can scoped retrieval preserve useful prior evidence without duplication?',
     '',
-    'Source pointer (not independently verified): https://example.org/matter-notes',
+    'Source pointer (not independently verified): https://example.org/research-notes',
     '',
     '## Discarded scratchpad',
     '',
@@ -135,13 +135,13 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   const beforeNodes = state.nodes.length, beforeJobs = state.jobs.length;
   await page.goto('/');
   await page.getByRole('button', { name: 'Import research', exact: true }).first().click();
-  await page.getByLabel('Choose research document').setInputFiles({ name: 'physics-handoff.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
-  await expect(page.getByText('physics-handoff.md', { exact: true })).toBeVisible();
+  await page.getByLabel('Choose research document').setInputFiles({ name: 'research-handoff.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
+  await expect(page.getByText('research-handoff.md', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Analyze import', exact: true }).click();
   let imported: any;
   await expect.poll(async () => {
     const all = await (await request.get(`/api/imports?nodeId=${rootId}`)).json();
-    imported = all.find((item: any) => item.fileName === 'physics-handoff.md');
+    imported = all.find((item: any) => item.fileName === 'research-handoff.md');
     return imported?.status;
   }).toBe('ready');
   imported = await (await request.get(`/api/imports/${imported.id}`)).json();
@@ -150,10 +150,10 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   expect(state.nodes.length).toBe(beforeNodes);
   expect(state.jobs.length).toBe(beforeJobs);
   await expect(page.getByRole('heading', { name: 'Proposed research tree' })).toBeVisible({ timeout: 15000 });
-  const originalPlan = imported.plan.nodes.find((node: any) => node.title === 'Imported matter study');
+  const originalPlan = imported.plan.nodes.find((node: any) => node.title === 'Imported research study');
   expect(originalPlan).toBeTruthy();
-  const destination = page.getByLabel('Destination for Imported matter study');
-  if (!await destination.isVisible()) await page.getByRole('button', { name: 'Review Imported matter study', exact: true }).click();
+  const destination = page.getByLabel('Destination for Imported research study');
+  if (!await destination.isVisible()) await page.getByRole('button', { name: 'Review Imported research study', exact: true }).click();
   await destination.selectOption(existing.id);
   expect(await page.locator('.import-note .markdown').first().evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
   await page.getByLabel('Include Discarded scratchpad', { exact: true }).uncheck();
@@ -165,10 +165,10 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   await expect(page.getByRole('heading', { name: 'Your research is connected.' })).toBeVisible();
   state = await (await request.get('/api/state')).json();
   expect(state.jobs.length).toBe(beforeJobs);
-  expect(state.nodes.filter((node: any) => node.title === 'Imported matter study')).toHaveLength(1);
+  expect(state.nodes.filter((node: any) => node.title === 'Imported research study')).toHaveLength(1);
   expect(state.nodes.some((node: any) => node.title === 'Discarded scratchpad')).toBeFalsy();
-  const structural = state.nodes.find((node: any) => node.title === 'Structural matter');
-  const relaxation = state.nodes.find((node: any) => node.title === 'Bond relaxation');
+  const structural = state.nodes.find((node: any) => node.title === 'Research planning');
+  const relaxation = state.nodes.find((node: any) => node.title === 'Evidence retrieval');
   expect(structural.parentId).toBe(existing.id);
   expect(relaxation.parentId).toBe(structural.id);
   expect(structural.findings.some((finding: any) => finding.kind === 'decision')).toBeTruthy();
@@ -192,9 +192,9 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   const imports = await (await request.get(`/api/imports?nodeId=${rootId}`)).json();
   expect(imports.filter((item: any) => item.id === imported.id)).toHaveLength(1);
   expect(imports.some((item: any) => item.fileName === 'same-research-again.md')).toBeFalsy();
-  await page.locator('.import-applied-banner').getByRole('button', { name: /Bond relaxation/ }).click();
-  await expect(page.getByRole('heading', { name: 'Bond relaxation', exact: true })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Ask about Bond relaxation' }).fill('Where did we leave off, and which approach was rejected?');
+  await page.locator('.import-applied-banner').getByRole('button', { name: /Evidence retrieval/ }).click();
+  await expect(page.getByRole('heading', { name: 'Evidence retrieval', exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Ask about Evidence retrieval' }).fill('Where did we leave off, and which approach was rejected?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(async () => (await (await request.get(`/api/nodes/${relaxation.id}/messages`)).json()).length).toBe(2);
   const messages = await (await request.get(`/api/nodes/${relaxation.id}/messages`)).json();
@@ -237,64 +237,64 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
 
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.getByRole('button', { name: 'New workspace', exact: true }).click();
-  await page.getByLabel('Workspace name', { exact: true }).fill('Physics lab');
+  await page.getByLabel('Workspace name', { exact: true }).fill('Research lab');
   await page.getByLabel('Research instructions', { exact: true }).fill('Keep experiments attached to concepts.');
   await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Physics lab');
-  const workspace = (await (await request.get('/api/workspaces')).json()).find((item: any) => item.name === 'Physics lab');
+  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Research lab');
+  const workspace = (await (await request.get('/api/workspaces')).json()).find((item: any) => item.name === 'Research lab');
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const state = async () => (await request.get('/api/state', { headers })).json();
   expect((await state()).nodes).toHaveLength(1);
   expect((await request.get('/api/state')).status()).toBe(409);
   await page.getByRole('button', { name: 'New research topic' }).click();
-  await page.getByLabel('Topic name', { exact: true }).fill('Fluid dynamics');
+  await page.getByLabel('Topic name', { exact: true }).fill('Task scheduling');
   await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption('problem');
-  await page.getByLabel('What do you want to understand?').fill('How should liquids fill space?');
+  await page.getByLabel('What do you want to understand?').fill('How should independent investigations share resources?');
   await page.getByRole('checkbox', { name: /Start researching immediately/ }).uncheck();
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Fluid dynamics', exact: true })).toBeVisible();
-  const fluid = (await state()).nodes.find((node: any) => node.title === 'Fluid dynamics');
-  const fracture = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Fracture mechanics', question: 'Which bonds should fail?', runResearch: false } })).json();
-  const density = await (await request.post('/api/nodes', { headers, data: { parentId: fluid.id, title: 'Density constraints', question: 'How quickly do density errors converge?', runResearch: false } })).json();
+  await expect(page.getByRole('heading', { name: 'Task scheduling', exact: true })).toBeVisible();
+  const scheduling = (await state()).nodes.find((node: any) => node.title === 'Task scheduling');
+  const architecture = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Research architecture', question: 'Which boundaries should agents respect?', runResearch: false } })).json();
+  const latency = await (await request.post('/api/nodes', { headers, data: { parentId: scheduling.id, title: 'Retrieval latency', question: 'How quickly can relevant sources be retrieved?', runResearch: false } })).json();
   const navigation = page.getByRole('navigation', { name: 'Research tree', exact: true });
-  await navigation.getByRole('button', { name: 'Density constraints', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Retrieval latency', exact: true }).click();
   await page.getByRole('button', { name: 'Edit research question', exact: true }).click();
   await page.getByRole('button', { name: /Add note or experiment/ }).click();
   await page.getByRole('combobox', { name: 'Note type', exact: true }).selectOption('experiment');
-  await page.getByLabel('Note content', { exact: true }).fill('EXPERIMENT_IDENTITY: density error fell after four iterations.');
+  await page.getByLabel('Note content', { exact: true }).fill('EXPERIMENT_IDENTITY: retrieval latency fell after four iterations.');
   await page.getByRole('button', { name: 'Save note', exact: true }).click();
   await expect(page.locator('.evidence-view')).toContainText('EXPERIMENT_IDENTITY');
-  await page.getByRole('textbox', { name: 'Ask about Density constraints', exact: true }).fill('What did this experiment establish?');
+  await page.getByRole('textbox', { name: 'Ask about Retrieval latency', exact: true }).fill('What did this experiment establish?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByText('Illustrative demo — no AI call.', { exact: true })).toBeVisible();
-  const finding = (await state()).nodes.find((node: any) => node.id === density.id).findings[0];
-  await navigation.getByRole('button', { name: 'Actions for Fluid dynamics', exact: true }).click();
+  const finding = (await state()).nodes.find((node: any) => node.id === latency.id).findings[0];
+  await navigation.getByRole('button', { name: 'Actions for Task scheduling', exact: true }).click();
   await page.getByRole('button', { name: /Move branch/ }).click();
-  await page.getByLabel('New parent topic', { exact: true }).selectOption(fracture.id);
+  await page.getByLabel('New parent topic', { exact: true }).selectOption(architecture.id);
   await page.getByRole('button', { name: 'Move branch', exact: true }).click();
-  await expect.poll(async () => (await state()).nodes.find((node: any) => node.id === density.id).depth).toBe(3);
-  expect((await state()).nodes.find((node: any) => node.id === fluid.id).parentId).toBe(fracture.id);
+  await expect.poll(async () => (await state()).nodes.find((node: any) => node.id === latency.id).depth).toBe(3);
+  expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(architecture.id);
   await expect(page.getByText('What did this experiment establish?', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Manage research', exact: true }).click();
   await page.getByRole('button', { name: 'Change history', exact: true }).click();
   await page.getByRole('button', { name: 'Undo change', exact: true }).first().click();
-  await expect.poll(async () => (await state()).nodes.find((node: any) => node.id === fluid.id).parentId).toBe(workspace.rootNodeId);
-  expect((await state()).nodes.find((node: any) => node.id === density.id).findings[0]).toEqual(finding);
+  await expect.poll(async () => (await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(workspace.rootNodeId);
+  expect((await state()).nodes.find((node: any) => node.id === latency.id).findings[0]).toEqual(finding);
 
-  await navigation.getByRole('button', { name: 'Actions for Fracture mechanics', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Actions for Research architecture', exact: true }).click();
   await page.getByRole('button', { name: /Connect knowledge/ }).click();
   await page.getByRole('button', { name: 'Existing evidence', exact: true }).click();
   await page.getByLabel('Evidence to associate', { exact: true }).selectOption('finding:' + finding.id);
   await page.getByRole('button', { name: 'Add connection', exact: true }).click();
   await expect(page.locator('.associated-evidence-card')).toContainText('EXPERIMENT_IDENTITY');
   expect((await state()).evidenceLinks[0].findingId).toBe(finding.id);
-  await navigation.getByRole('button', { name: 'Actions for Fluid dynamics', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Actions for Task scheduling', exact: true }).click();
   await page.getByRole('button', { name: /Archive branch/ }).click();
   await page.getByRole('button', { name: 'Archive branch', exact: true }).click();
-  await expect(navigation.getByRole('button', { name: 'Density constraints', exact: true })).toHaveCount(0);
+  await expect(navigation.getByRole('button', { name: 'Retrieval latency', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Manage research', exact: true }).click();
   await page.getByRole('button', { name: 'Restore branch', exact: true }).click();
-  await expect(navigation.getByRole('button', { name: 'Density constraints', exact: true })).toBeVisible();
+  await expect(navigation.getByRole('button', { name: 'Retrieval latency', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'All research' }).click();
   const canvas = page.getByLabel('Research tree canvas', { exact: true });
@@ -307,27 +307,27 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await page.waitForResponse(response => response.url().endsWith('/api/state') && response.ok());
   await expect(page.locator('.graph-stage')).toHaveAttribute('style', zoomedCamera!);
   await page.getByRole('button', { name: 'Fit tree to view', exact: true }).click();
-  await navigation.getByRole('button', { name: 'Density constraints', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Retrieval latency', exact: true }).click();
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: original.name }).click();
-  await expect(navigation.getByRole('button', { name: 'Density constraints', exact: true })).toHaveCount(0);
+  await expect(navigation.getByRole('button', { name: 'Retrieval latency', exact: true })).toHaveCount(0);
   await expect(page.getByText('What did this experiment establish?', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
-  await page.locator('.workspace-list-select').filter({ hasText: 'Physics lab' }).click();
-  await expect(page.getByRole('heading', { name: 'Density constraints', exact: true })).toBeVisible();
+  await page.locator('.workspace-list-select').filter({ hasText: 'Research lab' }).click();
+  await expect(page.getByRole('heading', { name: 'Retrieval latency', exact: true })).toBeVisible();
   await expect(page.getByText('What did this experiment establish?', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Physics lab');
-  await expect(page.getByRole('heading', { name: 'Density constraints', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Research lab');
+  await expect(page.getByRole('heading', { name: 'Retrieval latency', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
-  await page.getByRole('button', { name: 'Rename Physics lab', exact: true }).click();
-  await page.getByLabel('Workspace name', { exact: true }).fill('Physics laboratory');
+  await page.getByRole('button', { name: 'Rename Research lab', exact: true }).click();
+  await page.getByLabel('Workspace name', { exact: true }).fill('Research laboratory');
   await page.getByRole('button', { name: 'Save workspace name', exact: true }).click();
-  await page.getByRole('button', { name: 'Archive Physics laboratory', exact: true }).click();
+  await page.getByRole('button', { name: 'Archive Research laboratory', exact: true }).click();
   await page.getByLabel('Show archived workspaces', { exact: true }).check();
-  await page.getByRole('button', { name: 'Restore Physics laboratory', exact: true }).click();
+  await page.getByRole('button', { name: 'Restore Research laboratory', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Physics laboratory');
+  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Research laboratory');
   expect((await state()).jobs).toHaveLength(0);
   expect(errors).toEqual([]);
 });
@@ -339,9 +339,9 @@ test('review organization, undo it, and restore an exported workspace through th
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Organization review', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const state = async () => (await request.get('/api/state', { headers })).json();
-  const fluid = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Fluid solvers', question: 'Compare liquid transport.', runResearch: false } })).json();
-  const fracture = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Fracture mechanics', question: 'Compare bond failures.', runResearch: false } })).json();
-  await request.post('/api/nodes/' + fluid.id + '/notes', { headers, data: { kind: 'decision', text: 'ORIGINAL_EVIDENCE: keep the solver configurable.' } });
+  const scheduling = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Task scheduling', question: 'Compare scheduling policies.', runResearch: false } })).json();
+  const architecture = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Research architecture', question: 'Compare orchestration boundaries.', runResearch: false } })).json();
+  await request.post('/api/nodes/' + scheduling.id + '/notes', { headers, data: { kind: 'decision', text: 'ORIGINAL_EVIDENCE: keep the scheduler configurable.' } });
   const before = await state();
   await page.goto('/');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
@@ -355,12 +355,12 @@ test('review organization, undo it, and restore an exported workspace through th
   await page.getByRole('button', { name: 'Apply organization', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Organization applied', exact: true })).toBeVisible();
   const organized = await state();
-  expect(organized.nodes.find((node: any) => node.id === fluid.id).parentId).not.toBe(workspace.rootNodeId);
-  expect(organized.nodes.find((node: any) => node.id === fluid.id).findings).toEqual(before.nodes.find((node: any) => node.id === fluid.id).findings);
+  expect(organized.nodes.find((node: any) => node.id === scheduling.id).parentId).not.toBe(workspace.rootNodeId);
+  expect(organized.nodes.find((node: any) => node.id === scheduling.id).findings).toEqual(before.nodes.find((node: any) => node.id === scheduling.id).findings);
   await page.getByRole('button', { name: 'Undo organization', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Preview organization', exact: true })).toBeVisible();
-  expect((await state()).nodes.find((node: any) => node.id === fluid.id).parentId).toBe(workspace.rootNodeId);
-  expect((await state()).nodes.find((node: any) => node.id === fracture.id).parentId).toBe(workspace.rootNodeId);
+  expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(workspace.rootNodeId);
+  expect((await state()).nodes.find((node: any) => node.id === architecture.id).parentId).toBe(workspace.rootNodeId);
   const exported = await (await request.get('/api/export', { headers })).json();
   expect(exported.formatVersion).toBe(2);
   await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
@@ -373,11 +373,11 @@ test('review organization, undo it, and restore an exported workspace through th
   const restoredWorkspace = (await (await request.get('/api/workspaces')).json()).find((item: any) => item.name === 'Restored laboratory');
   expect(restoredWorkspace.id).not.toBe(workspace.id);
   const restored = await (await request.get('/api/state', { headers: { 'X-Atlas-Workspace': restoredWorkspace.id } })).json();
-  const restoredFluid = restored.nodes.find((node: any) => node.title === fluid.title);
-  expect(restoredFluid.id).not.toBe(fluid.id);
-  expect(restoredFluid.findings[0].text).toBe(before.nodes.find((node: any) => node.id === fluid.id).findings[0].text);
+  const restoredScheduling = restored.nodes.find((node: any) => node.title === scheduling.title);
+  expect(restoredScheduling.id).not.toBe(scheduling.id);
+  expect(restoredScheduling.findings[0].text).toBe(before.nodes.find((node: any) => node.id === scheduling.id).findings[0].text);
   expect(restored.jobs).toHaveLength(0);
-  await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: fluid.title, exact: true }).click();
+  await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: scheduling.title, exact: true }).click();
   await page.getByRole('tab', { name: /^Evidence/ }).click();
   await expect(page.locator('.evidence-view')).toContainText('ORIGINAL_EVIDENCE');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

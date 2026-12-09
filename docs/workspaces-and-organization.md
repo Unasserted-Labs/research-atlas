@@ -14,11 +14,11 @@ The tree describes what research is about. Categories are reviewable labels, not
 
 | Category | Use | Example |
 | --- | --- | --- |
-| Domain | A broad subject | Material simulation |
-| Problem | A question or difficulty | Stable fracture |
-| Method family | A group of approaches | Constraint-based methods |
-| Method | A specific approach | Position-based dynamics |
-| Investigation | A bounded line of inquiry | Compare timestep sensitivity |
+| Domain | A broad subject | Agentic research |
+| Problem | A question or difficulty | Evidence reliability |
+| Method family | A group of approaches | Retrieval methods |
+| Method | A specific approach | Semantic retrieval |
+| Investigation | A bounded line of inquiry | Compare retrieval accuracy |
 | Topic | A generic or legacy classification | Existing research notes |
 
 Experiments, benchmarks, papers, decisions, rejected approaches, findings, hypotheses, contradictions, and next steps are evidence attached to the relevant concept. Use **Add note or experiment** without creating a branch for every artifact. A note type does not verify its claim.

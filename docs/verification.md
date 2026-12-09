@@ -11,7 +11,7 @@ The source was built and exercised against the real ASP.NET Core API, React UI, 
 | React TypeScript check and Vite production build | Passed; Vite reports the existing large-chunk advisory |
 | Browser workflows against the real API | Passed: all four workflows in standard Playwright Chromium CI |
 | Desktop/mobile visual inspection | Neutral light/dark layouts, import review, evidence, and workspace controls inspected |
-| Supplied real research archive and workspace export | Passed: restore, organization apply/undo, export validation, and fresh Markdown import |
+| Private development fixture | Passed: restore, organization apply/undo, export validation, and fresh Markdown import |
 | Actual authenticated Omnigraph 0.18.0 | Passed: HTTP contract 0.14, old-schema upgrade, workspace isolation, hierarchy moves, and evidence associations |
 | Legacy SQLite upgrade | Passed: repeated additive upgrade preserves IDs, evidence, and conversations |
 | Full Aspire dashboard/resource orchestration | Not exercised successfully in this environment; see limits below |
@@ -37,33 +37,9 @@ Provider and planner tests invoke the real Agent Framework/Responses adapter thr
 
 Test hosts disable automatic research/import/organization workers before starting controlled lifecycle workers. The consistent-state regression still verifies that job completion and its evidence appear in the same workspace snapshot.
 
-## Supplied real files
+## Additional private-fixture validation
 
-The supplied original Markdown was 872 lines. Its contents exactly matched the Markdown embedded in the supplied format-1 export. That export contained 37 nodes and 15 root-level topics; the separately described 45-node reorganized JSON was not among these supplied fixtures.
-
-The final real-API fixture exercised the new restore, organization, and import paths using temporary persistent SQLite and Demo mode:
-
-| Fixture result | Observed |
-| --- | --- |
-| Original nodes | 37 |
-| Nodes after organization | 40, including three new conceptual parents |
-| Root-level topics | 15 → 5 |
-| Findings retained | 360 |
-| Sources retained | 384 |
-| Proposals retained | 24 |
-| Existing topic/evidence IDs during organization | Preserved |
-| Finding/source/proposal contents during organization | Unchanged |
-| Original embedded Markdown | Preserved exactly |
-| Undo | Restored the original parent relationships |
-| Format-2 export | Passed restore preflight validation |
-| Fresh Markdown import | 74 conceptual nodes; applied successfully |
-| Automatic research jobs | 0 |
-
-Restoring an export creates a separate workspace and remaps its IDs consistently. The identity-preservation checks above compare that restored workspace before and after organization; they do not imply that restoration overwrites or reuses the original workspace IDs.
-
-A separate local planner probe of the same Markdown retained 301 source notes, generated 17 pending follow-ups (16 explicit source items and one labelled inferred validation gap), and left no nonblank source lines uncovered. These are deterministic Demo results. Live semantic organization uses the configured provider and remains subject to review.
-
-The supplied research files and generated fixture databases/logs are private development inputs, not committed repository fixtures. Committed tests use synthetic research material.
+A private development fixture exercised restoration, reviewed organization, undo, export validation, and fresh Markdown import against the real API and temporary SQLite storage in Demo mode. Existing research and evidence identities were preserved during organization, original Markdown was retained exactly, and no research jobs started automatically. The private inputs, generated databases and logs are not included in the repository. Committed tests use synthetic research material. These checks do not establish live model quality.
 
 ## Browser coverage
 

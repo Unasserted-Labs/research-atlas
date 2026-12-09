@@ -8,7 +8,7 @@ A personal, locally hosted research system with multiple independent workspaces,
 - **Center:** an interactive research map, typed evidence, proposal queues, import drafts, organization previews, and job activity. Drag to pan, scroll or pinch to zoom, use the zoom buttons, press **F** to fit, switch to list view, or drill into a node.
 - **Right:** a conversation with the selected topic and its descendants. Select the workspace root to discuss all saved research.
 
-Each workspace has its own root, research instructions, topics, evidence, conversations, imports, proposals, and execution history. Switching workspaces changes what you view; approved background research continues in its original workspace. Create, rename, archive, and restore workspaces through the switcher. An optional SorcerySandbox example demonstrates a multi-level tree; every sample is labelled illustrative.
+Each workspace has its own root, research instructions, topics, evidence, conversations, imports, proposals, and execution history. Switching workspaces changes what you view; approved background research continues in its original workspace. Create, rename, archive, and restore workspaces through the switcher. An optional Agentic Research Systems example demonstrates a multi-level tree; every sample is labelled illustrative.
 
 The UI includes light, dark, and system themes, a neutral reading layout, explicit topic categories, and a map camera remembered per selected scope during the session. Display preferences and the provider connection are shared across workspaces. Topic selection and research data are workspace-specific.
 
