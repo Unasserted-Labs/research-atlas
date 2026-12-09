@@ -7,8 +7,8 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Create workspace' })).toBeVisible();
-  await page.getByLabel('Workspace name').fill('SorcerySandbox Research');
-  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on a game simulation with 6 inch cells.');
+  await page.getByLabel('Workspace name').fill('Agentic Research Lab');
+  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
   await page.getByRole('button', { name: 'Create workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Your research, connected.' })).toBeVisible();
   await expect(page.getByText('DEMO · ILLUSTRATIVE CONTENT')).toBeVisible();
@@ -18,13 +18,13 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
     await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'workspace-desktop.png'), fullPage: true });
   }
   await page.getByRole('button', { name: 'New research topic' }).click();
-  await page.getByLabel('Topic name').fill('Matter lattice experiment');
-  await page.getByLabel('What do you want to understand?').fill('How can 6 inch bonded cells fracture without collapsing every connection?');
+  await page.getByLabel('Topic name').fill('Context retrieval experiment');
+  await page.getByLabel('What do you want to understand?').fill('How can scoped retrieval preserve relevant evidence without exceeding context budgets?');
   // Explicit creation with the checked research option authorizes this one job.
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Matter lattice experiment', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Context retrieval experiment', exact: true })).toBeVisible();
   let state = await (await request.get('/api/state')).json();
-  const topic = state.nodes.find((node: any) => node.title === 'Matter lattice experiment');
+  const topic = state.nodes.find((node: any) => node.title === 'Context retrieval experiment');
   if (!state.jobs.some((job: any) => job.nodeId === topic.id)) {
     await page.getByRole('button', { name: 'Start research', exact: true }).click();
   }
@@ -61,7 +61,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
   const beforeChatProposal = await (await request.get('/api/state')).json();
-  await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research thermal transport in a matter lattice');
+  await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(async () => {
     const current = await (await request.get('/api/state')).json();

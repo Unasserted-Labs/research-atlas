@@ -20,3 +20,14 @@
 
 .verification/
 *.tsbuildinfo
+
+# Local credentials, exports, and private research inputs
+**/.env.*
+!**/.env.example
+**/secrets.json
+**/chatgpt-credentials.protected
+**/provider-settings.json
+**/tokens.json
+**/workspace-export*.json
+**/research-export*.json
+/private-research/

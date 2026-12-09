@@ -285,28 +285,28 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
 
     private void SeedExample(ResearchNode root)
     {
-        var matter = NewNode(root, "SorcerySandbox", "How can a 3D matter simulation support bonded structures, fracture, liquids, and heat at game-ready performance?");
-        matter.Status = "complete"; matter.Summary = "Example workspace: a research map for a magic and matter simulation. These are illustrative notes, not findings from a live research run.";
-        var structure = NewNode(matter, "Bonded voxel structures", "How could connected cells form rigid chunks and fracture along weakened bonds?");
-        structure.Status = "complete"; structure.Summary = "Example hypothesis: represent a solid as cells joined by bonds; detached connected components become independent bodies. Validate this through research and experiments.";
-        var fracture = NewNode(structure, "Fracture propagation", "How can stress concentrate at joints without causing the entire structure to crumble?");
-        fracture.Status = "complete"; fracture.Summary = "Example research direction: distinguish loads that move a whole object from stresses that break its internal connections.";
-        var lattice = NewNode(fracture, "Matter lattice", "What local neighborhood and bond representation supports stable, sparse simulation?");
-        lattice.Summary = "Example open question: compare lattice adjacency with free-moving bonded clusters.";
-        var fluids = NewNode(matter, "Fluids & pressure", "Which approximate fluid model can fill a volume and exert pressure on structures?");
-        var performance = NewNode(matter, "Simulation performance", "How should inactive cells sleep and active neighborhoods be scheduled?");
-        db.Nodes.AddRange(matter, structure, fracture, lattice, fluids, performance);
+        var agents = NewNode(root, "Agentic Research Systems", "How can AI agents help researchers investigate complex questions while keeping evidence and decisions traceable?");
+        agents.Status = "complete"; agents.Summary = "Example workspace: a research map for agent-assisted investigation. These are illustrative notes, not findings from a live research run.";
+        var orchestration = NewNode(agents, "Research orchestration", "How can complex research questions be divided into focused, reviewable investigations?");
+        orchestration.Status = "complete"; orchestration.Summary = "Example hypothesis: decompose a broad question into bounded tasks with explicit objectives and review checkpoints. Validate this through research and experiments.";
+        var investigation = NewNode(orchestration, "Recursive investigation", "How should an agent identify gaps and propose follow-up questions without expanding scope unnecessarily?");
+        investigation.Status = "complete"; investigation.Summary = "Example research direction: separate proposed follow-ups from approved investigations and preserve the reasoning behind each decision.";
+        var context = NewNode(investigation, "Context management", "What information should an agent carry forward between related investigations?");
+        context.Summary = "Example open question: compare scoped evidence summaries with retrieval of original sources.";
+        var evidence = NewNode(agents, "Evidence quality", "How can a research system distinguish sourced claims, hypotheses, and unresolved contradictions?");
+        var performance = NewNode(agents, "Research performance", "How should independent investigations share bounded time, context, and model-call budgets?");
+        db.Nodes.AddRange(agents, orchestration, investigation, context, evidence, performance);
         var source = new Source
         {
-            NodeId = structure.Id, Title = "Position Based Dynamics — example source pointer",
-            Url = "https://matthias-research.github.io/pages/publications/posBasedDyn.pdf",
+            NodeId = orchestration.Id, Title = "ReAct: Synergizing Reasoning and Acting in Language Models — example source pointer",
+            Url = "https://arxiv.org/abs/2210.03629",
             Excerpt = "Illustrative source pointer supplied with the example workspace. Atlas has not retrieved or verified this paper. Start live research to gather evidence."
         };
         db.Sources.Add(source);
-        db.Findings.Add(new Finding { NodeId = structure.Id, Text = "Example hypothesis, unverified: a connected component may be treated as one moving chunk until its bonds break.", Confidence = "low", SourceIds = [] });
+        db.Findings.Add(new Finding { NodeId = orchestration.Id, Text = "Example hypothesis, unverified: explicit task boundaries and review checkpoints may help maintain focus during iterative research.", Confidence = "low", SourceIds = [] });
         db.Proposals.AddRange(
-            new Proposal { ParentNodeId = structure.Id, Title = "Thermal weakening", Question = "How should heat affect bond strength and melting without unstable material transitions?", Rationale = "Example proposal: connects structural integrity with magic-driven heating." },
-            new Proposal { ParentNodeId = fluids.Id, Title = "Pressure neighborhoods", Question = "Which local pressure approximation is sufficient for pools, sealed chambers, and fluid-structure interaction?", Rationale = "Example proposal: compare a few bounded approximations before choosing a solver." },
-            new Proposal { ParentNodeId = lattice.Id, Title = "Sparse neighborhood storage", Question = "Which sparse data layout avoids updating empty or sleeping cells?", Rationale = "Example proposal: investigate memory and scheduling beneath the lattice representation." });
+            new Proposal { ParentNodeId = orchestration.Id, Title = "Human approval boundaries", Question = "Which research actions should require explicit human approval?", Rationale = "Example proposal: compare review checkpoints before automated exploration." },
+            new Proposal { ParentNodeId = evidence.Id, Title = "Source provenance", Question = "How should retrieved evidence be distinguished from unverified source pointers?", Rationale = "Example proposal: investigate traceability and evidence quality." },
+            new Proposal { ParentNodeId = context.Id, Title = "Scoped context retrieval", Question = "Which context-selection strategy preserves relevant evidence within a bounded prompt?", Rationale = "Example proposal: compare retrieval and summarization strategies." });
     }
 }
