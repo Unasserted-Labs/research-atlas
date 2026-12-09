@@ -95,6 +95,8 @@ public static class ProviderExtensions
                         throw new ProviderException("Finish or cancel queued and running research before changing provider settings.", 409);
                     if (await db.Imports.AnyAsync(x => x.Status == "queued" || x.Status == "analyzing", ct))
                         throw new ProviderException("Finish or cancel queued and analyzing imports before changing provider settings.", 409);
+                    if (await db.OrganizationPreviews.AnyAsync(x => x.Status == "queued" || x.Status == "analyzing", ct))
+                        throw new ProviderException("Finish or cancel organization previews before changing provider settings.", 409);
                     for (; slots < limits.Concurrency; slots++)
                         if (!runtime.Executions.Wait(0))
                             throw new ProviderException("Wait for the current chat or research response before changing provider settings.", 409);

@@ -7,17 +7,24 @@ import { formatSize, importsApi, MAX_IMPORT_BYTES, utf8Size } from './importsApi
 import type { ImportDetail } from './importsApi';
 import './imports.css';
 
-export const CHATGPT_EXPORT_PROMPT = `Export the research from this conversation as a self-contained Markdown handoff for my research workspace. Preserve the substance and the current state of the work, including:
+export const CHATGPT_EXPORT_PROMPT = `Create a downloadable Markdown research handoff from the research available in this conversation and the files I have provided. Preserve enough detail that another research assistant can continue without starting over.
 
-- The original goal, scope, constraints, and important terminology.
-- The major topics and subtopics we explored, with useful headings.
-- Findings, hypotheses, decisions, rejected approaches, contradictions, and unresolved questions. Keep these distinctions explicit.
-- Why decisions were made and what evidence or reasoning supported them. Distinguish my explicit decisions from assistant suggestions.
-- Experiments attempted, their outcomes and failures, and relevant measurements. Include dates only when known; do not invent chronology.
-- Source titles and exact URLs that actually appeared in the conversation. Do not invent citations or present unsupported claims as verified.
-- A concise resume brief: where we left off, what is known, what remains uncertain, and the most useful next questions.
+Where useful, propose a conceptual organization: domain → problem → method family or method → bounded investigation. This hierarchy is optional: preserve the material faithfully even when its taxonomy is unclear. Do not turn every dated session, experiment, paper, or decision into a separate organizational branch. Attach those items as evidence under the relevant concepts, retaining dates only where known.
 
-Write complete notes rather than only an outline. Preserve technical details, alternatives, and qualifications that would be costly to reconstruct. Do not perform new research or silently resolve disagreements. Mark missing information and uncertainty clearly. Return the handoff as Markdown that I can save as a .md file.`;
+Include:
+- What I am trying to build or understand, and my constraints and preferences.
+- Findings and their supporting source URLs, using only references actually available here.
+- Hypotheses, assumptions, unresolved disagreements, and uncertain claims, clearly labelled.
+- Decisions I explicitly made, approaches I rejected or abandoned, and why. Keep tentative suggestions distinct from my decisions.
+- Experiments, implementations, benchmarks, and papers considered: what happened, what was measured, known dates, and remaining failures. Keep these as evidence attached to the relevant concepts.
+- Important equations, code fragments, parameters, terminology, and links.
+- Open questions explicitly present in the conversation or supplied files.
+- In a separately labelled “Inferred follow-up suggestions” section, any new gaps or investigations you infer from this material. Explain each suggestion, identify its supporting source passages or evidence, and distinguish it from a user decision, a source question, or an established finding.
+- A final “Where we left off” section describing the current direction, immediate blockers, and the next useful steps.
+
+Preserve the chronology within the relevant concept notes. Retain conflicting or superseded ideas with their status instead of silently replacing them. Use dates only where known; do not infer that a later paragraph is necessarily a newer decision. Identify gaps in the available history. Do not invent citations, results, quotations, decisions, or missing context. Keep meaningful technical detail rather than compressing everything into a short summary.
+
+Save it as a readable .md file. No special metadata or JSON is required.`;
 
 export function ImportResearchDialog({ nodes, selected, provider, onClose, onCreated }: { nodes: ResearchNode[]; selected: ResearchNode; provider: ProviderInfo; onClose: () => void; onCreated: (detail: ImportDetail) => void }) {
   const [mode, setMode] = useState<'file' | 'paste'>('file');
@@ -81,7 +88,7 @@ export function ImportSourceViewer({ selection, onClose }: { selection: SourceSe
   const rows = raw?.split(/\r\n|\n|\r/) || [];
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const start = page * pageSize, end = Math.min(start + pageSize, rows.length);
-  useEffect(() => { const controller = new AbortController(); setRaw(null); setError(''); setCopyError(''); setCopied(false); importsApi.source(selection.importId, controller.signal).then(text => { setRaw(text); const count = text.split(/\r\n|\n|\r/).length; setPage(Math.min(Math.floor((Math.max(1, selection.startLine || 1) - 1) / pageSize), Math.max(0, Math.ceil(count / pageSize) - 1))); }).catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)); }); return () => controller.abort(); }, [selection.importId, selection.startLine]);
+  useEffect(() => { const controller = new AbortController(); setRaw(null); setError(''); setCopyError(''); setCopied(false); importsApi.source(selection.importId, controller.signal).then(text => { if (controller.signal.aborted) return; setRaw(text); const count = text.split(/\r\n|\n|\r/).length; setPage(Math.min(Math.floor((Math.max(1, selection.startLine || 1) - 1) / pageSize), Math.max(0, Math.ceil(count / pageSize) - 1))); }).catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)); }); return () => controller.abort(); }, [selection.importId, selection.startLine]);
   useEffect(() => { const highlighted = sourceLines.current?.querySelector<HTMLElement>('.highlighted'); if (highlighted) highlighted.scrollIntoView({ block: 'center', behavior: 'instant' }); else if (sourceLines.current) sourceLines.current.scrollTop = 0; }, [raw, page, selection.startLine]);
   return <Modal title={selection.fileName || 'Original research document'} subtitle={selection.startLine ? `Original lines ${selection.startLine}${selection.endLine && selection.endLine !== selection.startLine ? `–${selection.endLine}` : ''}. Imported text is preserved exactly.` : 'The original document, preserved exactly as it was imported.'} onClose={onClose} wide>
     <div className="source-viewer">{copyError && <div className="inline-error" role="alert">{copyError}</div>}{error ? <div className="inline-error" role="alert">{error}</div> : raw === null ? <div className="import-loading"><LoaderCircle className="spin" size={20}/>Opening original text…</div> : <><div className="source-viewer-toolbar"><span>{rows.length.toLocaleString()} lines · {formatSize(utf8Size(raw))}</span><button className="button small secondary" onClick={async () => { try { await navigator.clipboard.writeText(raw); setCopied(true); setCopyError(''); } catch { setCopyError('Could not copy automatically. Select the original text below to copy it.'); } }}>{copied ? <Check size={12}/> : <Copy size={12}/>} {copied ? 'Copied' : 'Copy original'}</button></div><div className="source-lines" ref={sourceLines} aria-label="Original Markdown with line numbers">{rows.slice(start, end).map((line, index) => { const number = start + index + 1; const highlighted = selection.startLine && number >= selection.startLine && number <= (selection.endLine || selection.startLine); return <div key={number} className={highlighted ? 'highlighted' : ''}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></div>; })}</div><div className="source-pagination"><button className="button subtle-button small" disabled={page <= 0} onClick={() => setPage(old => old - 1)}><ArrowLeft size={13}/>Previous</button><span>Lines {start + 1}–{end}</span><button className="button subtle-button small" disabled={page >= pages - 1} onClick={() => setPage(old => old + 1)}>Next<ArrowRight size={13}/></button></div></>}</div><footer className="modal-footer"><button className="button secondary" onClick={onClose}><X size={14}/>Close original</button></footer>

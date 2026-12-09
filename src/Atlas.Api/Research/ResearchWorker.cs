@@ -59,6 +59,8 @@ public sealed class ResearchWorker(IServiceScopeFactory scopes, WorkRuntime runt
             var node = await db.Nodes.FirstAsync(n => n.Id == job.NodeId, ct);
             try
             {
+                if (node.ArchivedAt is not null || await db.Workspaces.AnyAsync(w => w.Id == node.WorkspaceId && w.ArchivedAt != null, ct))
+                    throw AtlasProblem.Conflict("The workspace or topic is archived. Restore it before starting research.");
                 if (!engine.Info.Configured) throw AtlasProblem.Conflict("The selected provider is not connected. Connect it, then explicitly start a new run.");
                 if (engine.Info.Mode != job.Provider) throw AtlasProblem.Conflict("The provider changed after this run was queued. Review the selected provider and start a new run.");
                 await budgets.ReserveCallAsync(node, "research", ct);
@@ -92,7 +94,7 @@ public sealed class ResearchWorker(IServiceScopeFactory scopes, WorkRuntime runt
             var job = await db.Jobs.AsNoTracking().FirstAsync(j => j.Id == jobId, cancellation.Token);
             if (job.Status != "running") return;
             var node = await db.Nodes.AsNoTracking().FirstAsync(n => n.Id == job.NodeId, cancellation.Token);
-            var workspace = await db.Workspaces.AsNoTracking().SingleAsync(cancellation.Token);
+            var workspace = await db.Workspaces.AsNoTracking().SingleAsync(w => w.Id == node.WorkspaceId, cancellation.Token);
             var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildAsync(node.Id, cancellation.Token);
             var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
             var output = await engine.ResearchAsync(new(node.Title, node.Question, workspace.Instructions, context.Text), cancellation.Token);

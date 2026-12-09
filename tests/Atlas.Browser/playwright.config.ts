@@ -14,7 +14,7 @@ export default defineConfig({
   retries: 0,
   timeout: 45000,
   reporter: 'list',
-  use: { baseURL: 'http://127.0.0.1:5173', headless: true, viewport: { width: 1536, height: 1000 }, launchOptions: process.env.ATLAS_BROWSER_LAUNCH_OPTIONS ? JSON.parse(readFileSync(process.env.ATLAS_BROWSER_LAUNCH_OPTIONS, 'utf8')) : undefined },
+  use: { baseURL: 'http://127.0.0.1:5173', headless: true, actionTimeout: 15000, viewport: { width: 1536, height: 1000 }, launchOptions: process.env.ATLAS_BROWSER_LAUNCH_OPTIONS ? JSON.parse(readFileSync(process.env.ATLAS_BROWSER_LAUNCH_OPTIONS, 'utf8')) : undefined },
   webServer: [
     {
       command: 'dotnet run --no-build --project src/Atlas.Api/Atlas.Api.csproj --no-launch-profile --urls http://127.0.0.1:5188',

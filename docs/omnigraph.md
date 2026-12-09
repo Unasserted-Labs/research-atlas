@@ -1,6 +1,6 @@
 # Optional Omnigraph projection
 
-Atlas V0 runs without Omnigraph. The SQL database owns research nodes, messages, jobs, and approval decisions. When configured, the background projection copies the saved knowledge into a real Omnigraph graph. The UI remains available if that server is stopped or unavailable.
+Atlas runs without Omnigraph. The SQL database owns workspaces, research nodes, messages, jobs, and approval decisions. When configured, the background projection copies the saved knowledge from every workspace into a real Omnigraph graph. The UI remains available if that server is stopped or unavailable.
 
 This adapter and the supplied configuration were verified with **Omnigraph 0.18.0**, storage format 20, and **HTTP contract 0.14**. Keep CLI and server versions aligned. Package versions and the HTTP contract are different identifiers.
 
@@ -8,14 +8,19 @@ This adapter and the supplied configuration were verified with **Omnigraph 0.18.
 
 | SQL record | Omnigraph node | Relationships |
 | --- | --- | --- |
-| Workspace and research topic | `ResearchNode` | `Contains` |
+| Workspace | `Workspace` | `OwnsRoot` |
+| Workspace root and research topic | `ResearchNode` | `Contains` |
 | Source | `Source` | `HasSource`, `Supports` |
 | Finding | `Finding` | `HasFinding` |
 | Research suggestion and decision | `ResearchProposal` | `ProposedUnder`, `BecameTopic` |
 | Chat message | `ConversationMessage` | `ConversationIn` |
 | Applied Markdown import | `ImportDocument` | `ImportedInto`; evidence sources point back through `ImportedFrom` |
+| Typed topic relationship | Existing `ResearchNode` pair | `Related`, retaining its relationship kind and notes |
+| Shared evidence association | Existing `Finding` or `Source` | Additional `HasFinding` or `HasSource`, referencing the original record |
 
-The root node also carries workspace instructions. Stable record and edge IDs let the adapter reconcile the complete state with a `merge` load without multiplying rows. It runs when data changes, checks again every 15 seconds, and supports an explicit sync request. V0 retains historical evidence and has no deletion endpoint.
+The root node also carries workspace instructions. Stable record and edge IDs let the adapter reconcile the complete state with a `merge` load without multiplying rows. It runs when data changes, checks again every 15 seconds, and supports an explicit sync request. Archived records remain projected. Hierarchy and evidence/relationship edges expose an `active` flag, so active queries can exclude archived scopes and removed associations without deleting the research.
+
+The supplied queries are `child_topics`, `evidence_for_topic`, `imported_sources_for_topic`, `related_topics`, and `workspace_roots`. The first four filter active associations. Workspace roots include the workspace archive flag. Topic IDs are globally distinct; projection validates that parents, citations, proposal results, imports, and associations stay within their owning workspace.
 
 Omnigraph revision branches are separate from the research hierarchy. Research children are connected by `Contains` edges on the `main` revision branch. Approving a topic remains an Atlas operation; editing the graph cannot approve or launch an Atlas job. SQL stays authoritative, and later projection overwrites projected fields with the saved SQL values.
 
@@ -145,7 +150,7 @@ Check `GET /api/graph/status`. It reports `disabled`, `waiting`, `synced`, or `e
   "status": "synced",
   "graph": "research",
   "nodeCount": 7,
-  "detail": "Saved topics, findings, source provenance, applied imports, decisions, and conversations are projected to Omnigraph."
+  "detail": "Workspaces, current hierarchy, conceptual relationships, evidence associations, imports, and conversations are projected to Omnigraph."
 }
 ```
 
@@ -153,9 +158,13 @@ The live response also includes `lastSyncedAt`. Omnigraph errors do not remove s
 
 ## Operation and limits
 
-### Upgrade an existing V0 graph
+### Upgrade an existing V0 or V0.1 graph
 
 V0.1 adds an `ImportDocument` type, provenance edges, and nullable provenance/category properties on `Source` and `Finding`. The nullable properties allow existing rows to remain valid. The next Atlas projection fills their values from the application database. Pending or failed imports are not projected.
+
+V0.2 adds workspace records, conceptual categories, archived-state fields, typed relationships, and shared evidence associations. New fields on existing node and edge types are nullable so the schema can be applied to existing storage before the next projection fills them.
+
+Parent edges now use `ContainsChild:{childId}` as their stable ID. Moving a subtree updates that edge's endpoint; undo updates the same edge again. After a successful full merge, Atlas performs an idempotent mutation removing only legacy `Contains` edges whose IDs begin with `Contains:`. Otherwise the old parent-based IDs would leave stale parent links after moves. Other custom edges and saved evidence are preserved. The application actor's existing graph-change permission is sufficient; cluster administration is not granted.
 
 Original Markdown remains in Atlas's database. The graph stores its content hash, file name, line count, source URL, and topic associations. Source records retain their original/imported origin and line ranges; a pointer copied from a research dump is not relabelled as independently retrieved evidence.
 
@@ -173,9 +182,9 @@ Restart the graph server after the apply converges and releases its lock, then r
 
 Stop the server cleanly before direct storage maintenance. A clean local shutdown releases its cluster lock. If a process exits uncertainly, inspect `cluster status`; establish that the recorded owner has stopped and all its I/O is settled before following the official exact-ID recovery procedure. Do not delete lock files or force-unlock a still-running writer. See the [cluster operations reference](https://github.com/ModernRelay/omnigraph/blob/v0.18.0/docs/user/clusters/index.md).
 
-V0 uses a bounded full-state projection, not an incremental change feed. It is appropriate for the initial personal workspace. At larger history sizes, Omnigraph's per-type merge and request-size limits require a batched incremental projection. A failed or oversized projection leaves SQL intact and reports an error; it does not become partial authoritative research storage. Current application limits alone do not guarantee an arbitrarily large message history fits into one graph load.
+V0.2 uses a bounded full-state projection across all workspaces. At larger history sizes, Omnigraph's per-type merge and request-size limits require a batched incremental projection. A failed or oversized projection leaves SQL intact and reports an error; it does not become partial authoritative research storage. Current application limits alone do not guarantee an arbitrarily large message history fits into one graph load.
 
-V0 also does not ingest graph edits back into SQL, run agents on database revision branches, or use Omnigraph as the job queue. The graph is useful for inspection, evidence relationships, and later retrieval work while the application keeps its approval and execution transactions in SQL.
+Atlas does not ingest graph edits back into SQL, run agents on database revision branches, or use Omnigraph as the job queue. The graph is useful for inspection, evidence relationships, and later retrieval work while the application keeps its approval and execution transactions in SQL. Links to imported originals use Atlas's HTTP routes and require the owning `X-Atlas-Workspace` header when multiple workspaces exist; the UI supplies it through the original-source viewer.
 
 ## Verified behavior
 
@@ -191,4 +200,6 @@ The original V0 integration run on 2026-12-09 used the checksum-verified 0.18.0 
 
 The automated .NET suite separately covers the application workflow and provider transport; the real-server run above verifies the Omnigraph projection.
 
-The V0.1 import verification additionally validated all three current queries and seven cluster resources, seeded evidence using the old V0 schema, and upgraded that existing graph without losing its source/finding rows. An actual API import remained absent from the projection while in draft, then appeared after application with an exact content hash, four source-provenance rows, and a decision category. Repeating the projection retained one import document and the same relationships. Importing created one pending proposal and zero research jobs. The graph server and API shut down cleanly. See [verification details](verification.md).
+The V0.1 import verification additionally validated its three queries and seven cluster resources, seeded evidence using the old V0 schema, and upgraded that existing graph without losing its source/finding rows. An actual API import remained absent from the projection while in draft, then appeared after application with an exact content hash and source provenance.
+
+The V0.2 runtime gate validated the current five queries and nine cluster resources. It upgraded a V0 graph, preserved legacy evidence and an unrelated custom edge, retired the old Atlas parent-edge IDs, projected two workspaces, moved and undid a subtree with exactly one current parent, and exercised typed relationships and shared evidence through archive/restore and explicit removal. All seven findings and seven sources in that fixture remained intact. Draft imports stayed outside the graph, the applied import's hash matched, repeat merges were idempotent, and no research jobs started. Cluster inventory remained denied to the application token. Both graph-server lifecycles and the API exited with code zero. See [verification details](verification.md).

@@ -1,17 +1,19 @@
 using Atlas.Api.Data;
+using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Research;
 
 public record SetupRequest(string Name, string Instructions, bool SeedExample);
 public record WorkspaceRequest(string Name, string Instructions);
-public record CreateNodeRequest(string ParentId, string Title, string Question, bool RunResearch);
-public record UpdateNodeRequest(string Title, string Question);
-public record MessageRequest(string Content);
+public record CreateNodeRequest(string ParentId, string Title, string Question, bool RunResearch, string Category = "topic");
+public record UpdateNodeRequest(string? Title = null, string? Question = null, string? Category = null, long? ExpectedVersion = null);
+public record MessageRequest(string Content, bool IncludeRelated = false);
 public record DecisionRequest(string Decision);
 
 public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchEngine engine,
-    ContextBuilder contexts, BudgetService budgets, ResearchLimits limits, ProposalService proposals)
+    ContextBuilder contexts, BudgetService budgets, ResearchLimits limits, ProposalService proposals,
+    WorkspaceScope selection, WorkspaceApplication workspaces, TreeEditor tree)
 {
     public async Task<object> StateAsync(CancellationToken ct)
     {
@@ -20,12 +22,17 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         await runtime.Writes.WaitAsync(ct);
         try
         {
+            var workspace = await selection.OptionalAsync(ct, true);
+            var workspaceId = workspace?.Id ?? "";
+            var ids = db.Nodes.Where(n => n.WorkspaceId == workspaceId).Select(n => n.Id);
             return new
             {
-                Workspace = await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(ct),
-                Nodes = await db.Nodes.AsNoTracking().Include(n => n.Findings).Include(n => n.Sources).OrderBy(n => n.CreatedAt).ToListAsync(ct),
-                Proposals = await db.Proposals.AsNoTracking().OrderBy(p => p.CreatedAt).ToListAsync(ct),
-                Jobs = await db.Jobs.AsNoTracking().OrderByDescending(j => j.CreatedAt).Take(500).ToListAsync(ct),
+                Workspace = workspace,
+                Nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == workspaceId).Include(n => n.Findings).Include(n => n.Sources).OrderBy(n => n.CreatedAt).ToListAsync(ct),
+                Proposals = await db.Proposals.AsNoTracking().Where(p => ids.Contains(p.ParentNodeId)).OrderBy(p => p.CreatedAt).ToListAsync(ct),
+                Jobs = await db.Jobs.AsNoTracking().Where(j => ids.Contains(j.NodeId)).OrderByDescending(j => j.CreatedAt).Take(500).ToListAsync(ct),
+                NodeRelations = await db.NodeRelations.AsNoTracking().Where(r => r.WorkspaceId == workspaceId).ToListAsync(ct),
+                EvidenceLinks = await db.EvidenceLinks.AsNoTracking().Where(l => l.WorkspaceId == workspaceId).ToListAsync(ct),
                 Provider = engine.Info
             };
         }
@@ -38,33 +45,15 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         try
         {
             if (await db.Workspaces.AnyAsync(ct)) throw AtlasProblem.Conflict("This workspace is already set up.");
-            var name = InputRules.Text(request.Name, "Workspace name", 120);
-            var instructions = InputRules.Text(request.Instructions, "Instructions", 8000, false);
-            var root = new ResearchNode { Title = name, Kind = "workspace", Question = "All research in this workspace", Summary = "Select any research topic to explore its findings and continue a scoped conversation." };
-            db.Nodes.Add(root);
-            db.Workspaces.Add(new() { RootNodeId = root.Id, Name = name, Instructions = instructions });
-            if (request.SeedExample) SeedExample(root);
+            WorkspaceApplication.StageCreate(db, new(request.Name, request.Instructions, request.SeedExample));
             await db.SaveChangesAsync(ct);
         }
         finally { runtime.Writes.Release(); }
         return await StateAsync(ct);
     }
 
-    public async Task<Workspace> UpdateWorkspaceAsync(WorkspaceRequest request, CancellationToken ct)
-    {
-        await runtime.Writes.WaitAsync(ct);
-        try
-        {
-            var workspace = await db.Workspaces.SingleOrDefaultAsync(ct) ?? throw AtlasProblem.NotFound("Workspace");
-            workspace.Name = InputRules.Text(request.Name, "Workspace name", 120);
-            workspace.Instructions = InputRules.Text(request.Instructions, "Instructions", 8000, false);
-            var root = await RequireNodeAsync(workspace.RootNodeId, ct);
-            root.Title = workspace.Name; root.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return workspace;
-        }
-        finally { runtime.Writes.Release(); }
-    }
+    public async Task<Workspace> UpdateWorkspaceAsync(WorkspaceRequest request, CancellationToken ct) =>
+        await workspaces.RenameAsync((await selection.RequireAsync(ct)).Id, new(request.Name, request.Instructions), ct);
 
     public async Task<ResearchNode> CreateNodeAsync(CreateNodeRequest request, CancellationToken ct)
     {
@@ -73,7 +62,9 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         {
             var parent = await RequireNodeAsync(request.ParentId, ct);
             await budgets.CheckNewNodeAsync(parent, ct);
-            var node = NewNode(parent, request.Title, request.Question);
+            if (!TreeRules.Categories.Contains(request.Category)) throw AtlasProblem.Invalid("Unsupported topic category.");
+            var node = NewNode(parent, request.Title, request.Question); node.Category = request.Category;
+            (await selection.RequireAsync(ct)).StructureVersion++;
             if (request.RunResearch)
             {
                 RequireProvider();
@@ -89,30 +80,22 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
 
     public async Task<ResearchNode> UpdateNodeAsync(string id, UpdateNodeRequest request, CancellationToken ct)
     {
-        await runtime.Writes.WaitAsync(ct);
-        try
-        {
-            var node = await RequireNodeAsync(id, ct);
-            if (node.Kind == "workspace") throw AtlasProblem.Invalid("Use workspace settings to edit the root.");
-            if (node.Status is "queued" or "researching") throw AtlasProblem.Conflict("Wait for or cancel active research before changing its question.");
-            node.Title = InputRules.Text(request.Title, "Title", 160);
-            node.Question = InputRules.Text(request.Question, "Research question", 8000);
-            node.UpdatedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct);
-            return node;
-        }
-        finally { runtime.Writes.Release(); }
+        var workspace = await selection.RequireAsync(ct);
+        await tree.ApplyAsync(workspace.Id, new(request.ExpectedVersion ?? workspace.StructureVersion,
+            [new("update", NodeId: id, Title: request.Title, Question: request.Question, Category: request.Category)], "Edit topic"), ct);
+        return await RequireNodeAsync(id, ct);
     }
 
     public async Task<List<ChatMessage>> MessagesAsync(string id, CancellationToken ct)
     {
-        await RequireNodeAsync(id, ct);
+        await selection.RequireNodeAsync(id, ct, true);
         return await db.Messages.AsNoTracking().Where(m => m.NodeId == id).OrderBy(m => m.CreatedAt).ToListAsync(ct);
     }
 
-    public async Task<object> ScopeAsync(string id, CancellationToken ct)
+    public async Task<object> ScopeAsync(string id, CancellationToken ct, bool includeRelated = false)
     {
-        var scope = await contexts.BuildAsync(id, ct);
+        await RequireNodeAsync(id, ct);
+        var scope = await contexts.BuildAsync(id, ct, includeRelated);
         return new { scope.NodeIds, scope.AncestorIds, scope.FindingCount, scope.SourceCount, scope.Truncated };
     }
 
@@ -123,10 +106,15 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         // Once an execution slot is held, provider configuration cannot change.
         var submittedProvider = engine.Info;
         RequireProvider(submittedProvider);
+        var reservation = Guid.NewGuid().ToString();
+        await runtime.Writes.WaitAsync(ct);
+        try { var selected = await RequireNodeAsync(id, ct); runtime.ActiveChats[reservation] = selected.WorkspaceId; }
+        finally { runtime.Writes.Release(); }
         var chatGate = runtime.ChatGate(id);
-        await chatGate.WaitAsync(ct);
+        var chatAcquired = false;
         try
         {
+            await chatGate.WaitAsync(ct); chatAcquired = true;
             await runtime.Executions.WaitAsync(ct);
             try
             {
@@ -142,12 +130,13 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                         throw AtlasProblem.Conflict("The provider or model changed while this message was waiting. Review the selected provider and send the message again.");
                     RequireProvider(activeProvider);
                     var node = await RequireNodeAsync(id, ct);
-                    workspace = await db.Workspaces.SingleAsync(ct);
-                    scope = await contexts.BuildAsync(id, ct);
+                    workspace = await selection.RequireAsync(ct);
+                    scope = await contexts.BuildAsync(id, ct, request.IncludeRelated);
                     var old = await db.Messages.AsNoTracking().Where(m => m.NodeId == id).OrderByDescending(m => m.CreatedAt).Take(16).ToListAsync(ct);
                     old.Reverse();
                     history = []; var remaining = 12000;
-                    foreach (var message in old.AsEnumerable().Reverse())
+                    var allowedHistoryScopes = scope.NodeIds.ToHashSet();
+                    foreach (var message in old.AsEnumerable().Reverse().Where(m => m.ScopeNodeIds.All(allowedHistoryScopes.Contains)))
                     {
                         if (message.Content.Length > remaining) break;
                         history.Insert(0, new(message.Role, message.Content)); remaining -= message.Content.Length;
@@ -191,7 +180,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
             }
             finally { runtime.Executions.Release(); }
         }
-        finally { chatGate.Release(); }
+        finally { if (chatAcquired) chatGate.Release(); runtime.ActiveChats.TryRemove(reservation, out _); }
     }
 
     public async Task<ResearchJob> StartResearchAsync(string id, CancellationToken ct)
@@ -211,11 +200,12 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
 
     public async Task<object> DecideAsync(string id, DecisionRequest request, CancellationToken ct)
     {
-        if (request.Decision is not ("approve" or "reject" or "defer")) throw AtlasProblem.Invalid("Decision must be approve, reject, or defer.");
+        if (request.Decision is not ("approve" or "reject" or "defer" or "pending")) throw AtlasProblem.Invalid("Decision must be approve, reject, defer, or pending.");
         await runtime.Writes.WaitAsync(ct);
         try
         {
             var proposal = await db.Proposals.FindAsync([id], ct) ?? throw AtlasProblem.NotFound("Research proposal");
+            await RequireNodeAsync(proposal.ParentNodeId, ct);
             if (proposal.Status == "approved")
             {
                 if (request.Decision != "approve") throw AtlasProblem.Conflict("Approved proposals cannot be reversed. Cancel their research job instead.");
@@ -223,11 +213,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 var previousJob = await db.Jobs.Where(j => j.NodeId == proposal.NodeId).OrderBy(j => j.CreatedAt).FirstOrDefaultAsync(ct);
                 return new { Proposal = proposal, Node = previousNode, Job = previousJob };
             }
-            if (proposal.Status == "rejected")
-            {
-                if (request.Decision != "reject") throw AtlasProblem.Conflict("This proposal was rejected. Create a topic manually if you want to revisit it.");
-                return new { Proposal = proposal, Node = (ResearchNode?)null, Job = (ResearchJob?)null };
-            }
+            if (proposal.Status == "rejected" && request.Decision is not ("reject" or "pending"))
+                throw AtlasProblem.Conflict("Return this rejected proposal to review before approving it.");
             ResearchNode? node = null; ResearchJob? job = null;
             if (request.Decision == "approve")
             {
@@ -237,10 +224,11 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 node = NewNode(parent, proposal.Title, proposal.Question);
                 await budgets.CheckJobAsync(node, ct);
                 db.Nodes.Add(node);
+                (await selection.RequireAsync(ct)).StructureVersion++;
                 job = Queue(node);
                 proposal.NodeId = node.Id; proposal.Status = "approved";
             }
-            else proposal.Status = request.Decision == "reject" ? "rejected" : "deferred";
+            else proposal.Status = request.Decision switch { "reject" => "rejected", "pending" => "pending", _ => "deferred" };
             // One SaveChanges transaction commits the decision, node, and queued job atomically.
             await db.SaveChangesAsync(ct);
             return new { Proposal = proposal, Node = node, Job = job };
@@ -254,6 +242,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         try
         {
             var job = await db.Jobs.FindAsync([id], ct) ?? throw AtlasProblem.NotFound("Research job");
+            await RequireNodeAsync(job.NodeId, ct);
             if (job.Status is "queued" or "running")
             {
                 job.Status = "cancelled"; job.CompletedAt = DateTime.UtcNow;
@@ -268,28 +257,18 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         finally { runtime.Writes.Release(); }
     }
 
-    public async Task<object> ExportAsync(CancellationToken ct) => new
-    {
-        FormatVersion = 1, ExportedAt = DateTime.UtcNow, State = await StateAsync(ct),
-        Messages = await db.Messages.AsNoTracking().OrderBy(m => m.CreatedAt).ToListAsync(ct),
-        Imports = (await db.Imports.AsNoTracking().OrderBy(i => i.CreatedAt).ToListAsync(ct)).Select(i => new
-        {
-            Detail = Atlas.Api.Ingestion.ImportRules.Detail(i), i.Markdown, i.ContentHash, i.Attempt
-        }).ToArray()
-    };
-
-    private Task<ResearchNode> RequireNodeAsync(string id, CancellationToken ct) => GetNodeAsync(id, ct);
-    private async Task<ResearchNode> GetNodeAsync(string id, CancellationToken ct) =>
-        await db.Nodes.FirstOrDefaultAsync(n => n.Id == id, ct) ?? throw AtlasProblem.NotFound("Research topic");
+    private Task<ResearchNode> RequireNodeAsync(string id, CancellationToken ct) => selection.RequireNodeAsync(id, ct);
     private void RequireProvider(EngineInfo? selection = null)
     {
         if (!(selection ?? engine.Info).Configured) throw new AtlasProblem(503, "Provider not connected", "Configure the selected model provider before starting. Demo mode is available without credentials.");
     }
-    private static ResearchNode NewNode(ResearchNode parent, string title, string question) => new()
+    internal static ResearchNode NewNode(ResearchNode parent, string title, string question)
     {
-        ParentId = parent.Id, Depth = parent.Depth + 1,
-        Title = InputRules.Text(title, "Title", 160), Question = InputRules.Text(question, "Research question", 8000)
-    };
+        var node = new ResearchNode { WorkspaceId = parent.WorkspaceId, ParentId = parent.Id, Depth = parent.Depth + 1,
+            Title = InputRules.Text(title, "Title", 160), Question = InputRules.Text(question, "Research question", 8000) };
+        node.BudgetRootId = parent.Kind == "workspace" ? node.Id : parent.BudgetRootId;
+        return node;
+    }
     private ResearchJob Queue(ResearchNode node)
     {
         var job = new ResearchJob { NodeId = node.Id, Provider = engine.Info.Mode };
@@ -297,7 +276,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         return job;
     }
 
-    private void SeedExample(ResearchNode root)
+    internal static void SeedExample(AtlasDb db, ResearchNode root)
     {
         var matter = NewNode(root, "SorcerySandbox", "How can a 3D matter simulation support bonded structures, fracture, liquids, and heat at game-ready performance?");
         matter.Status = "complete"; matter.Summary = "Example workspace: a research map for a magic and matter simulation. These are illustrative notes, not findings from a live research run.";

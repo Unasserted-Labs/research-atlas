@@ -33,6 +33,7 @@ public sealed class WorkRuntime(ResearchLimits limits) : IDisposable
     public SemaphoreSlim Writes { get; } = new(1, 1);
     public SemaphoreSlim Executions { get; } = new(limits.Concurrency, limits.Concurrency);
     public ConcurrentDictionary<string, CancellationTokenSource> Running { get; } = new();
+    public ConcurrentDictionary<string, string> ActiveChats { get; } = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _chats = new();
     public SemaphoreSlim ChatGate(string id) => _chats.GetOrAdd(id, _ => new(1, 1));
     public void Dispose()
@@ -48,12 +49,31 @@ public record ScopeContext(string[] NodeIds, string[] AncestorIds, int FindingCo
 
 public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits)
 {
-    public async Task<ScopeContext> BuildAsync(string nodeId, CancellationToken ct)
+    public async Task<ScopeContext> BuildAsync(string nodeId, CancellationToken ct, bool includeRelated = false)
     {
-        var nodes = await db.Nodes.AsNoTracking().Include(n => n.Findings).Include(n => n.Sources).ToListAsync(ct);
-        var current = nodes.FirstOrDefault(n => n.Id == nodeId) ?? throw AtlasProblem.NotFound("Research topic");
+        var owner = await db.Nodes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == nodeId, ct) ?? throw AtlasProblem.NotFound("Research topic");
+        if (owner.ArchivedAt is not null || await db.Workspaces.AnyAsync(w => w.Id == owner.WorkspaceId && w.ArchivedAt != null, ct))
+            throw AtlasProblem.Conflict("Restore this workspace and topic before starting a scoped conversation.");
+        var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == owner.WorkspaceId && n.ArchivedAt == null).Include(n => n.Findings).Include(n => n.Sources).ToListAsync(ct);
+        var current = nodes.First(n => n.Id == nodeId);
         var byId = nodes.ToDictionary(n => n.Id);
         var selected = Descendants(nodes, nodeId);
+        var baseIds = selected.Select(n => n.Id).ToArray();
+        if (includeRelated)
+        {
+            var relations = await db.NodeRelations.AsNoTracking().Where(r => r.WorkspaceId == owner.WorkspaceId && r.ArchivedAt == null && (baseIds.Contains(r.FromNodeId) || baseIds.Contains(r.ToNodeId))).ToListAsync(ct);
+            var relatedIds = relations.SelectMany(r => new[] { r.FromNodeId, r.ToNodeId }).ToHashSet();
+            selected.AddRange(nodes.Where(n => relatedIds.Contains(n.Id) && !baseIds.Contains(n.Id)));
+        }
+        var selectedIds = selected.Select(n => n.Id).ToArray();
+        var evidenceLinks = await db.EvidenceLinks.AsNoTracking().Where(l => l.WorkspaceId == owner.WorkspaceId && l.ArchivedAt == null && selectedIds.Contains(l.NodeId)).ToListAsync(ct);
+        var allSources = nodes.SelectMany(n => n.Sources).ToDictionary(s => s.Id);
+        var allFindings = nodes.SelectMany(n => n.Findings).ToDictionary(f => f.Id);
+        var eligibleFindings = selected.SelectMany(n => n.Findings).Concat(evidenceLinks
+            .Where(l => l.FindingId is not null && allFindings.ContainsKey(l.FindingId)).Select(l => allFindings[l.FindingId!])).DistinctBy(f => f.Id).ToArray();
+        var eligibleSourceIds = selected.SelectMany(n => n.Sources).Select(s => s.Id)
+            .Concat(evidenceLinks.Where(l => l.SourceId is not null && allSources.ContainsKey(l.SourceId)).Select(l => l.SourceId!))
+            .Concat(eligibleFindings.SelectMany(f => f.SourceIds).Where(allSources.ContainsKey)).Distinct().ToArray();
         var ancestors = new List<ResearchNode>();
         for (var parent = current.ParentId; parent is not null && byId.TryGetValue(parent, out var ancestor); parent = ancestor.ParentId)
             ancestors.Add(ancestor);
@@ -77,7 +97,7 @@ public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits)
         void AddFinding(ResearchNode node, Finding finding)
         {
             if (emittedFindings.Contains(finding.Id)) return;
-            foreach (var source in node.Sources.Where(s => finding.SourceIds.Contains(s.Id))) AddSource(source);
+            foreach (var source in finding.SourceIds.Where(allSources.ContainsKey).Select(id => allSources[id])) AddSource(source);
             if (Append($"FINDING [{finding.Id}] in {node.Title} ({finding.Kind}; {finding.Confidence}) {finding.Text}\nSource IDs: {string.Join(", ", finding.SourceIds.Where(cited.Contains))}"))
                 emittedFindings.Add(finding.Id);
         }
@@ -100,9 +120,20 @@ public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits)
             foreach (var finding in node.Findings.OrderByDescending(f => f.CreatedAt)) AddFinding(node, finding);
             foreach (var source in node.Sources.OrderByDescending(s => s.RetrievedAt)) AddSource(source);
         }
+        foreach (var link in evidenceLinks)
+        {
+            if (link.SourceId is not null && allSources.TryGetValue(link.SourceId, out var linkedSource))
+            { Append($"EXPLICIT EVIDENCE LINK to scope [{link.NodeId}]: {link.Notes}"); AddSource(linkedSource); }
+            if (link.FindingId is not null)
+            {
+                var linkedOwner = nodes.FirstOrDefault(n => n.Findings.Any(f => f.Id == link.FindingId));
+                if (linkedOwner is not null) { Append($"EXPLICIT EVIDENCE LINK to scope [{link.NodeId}]: {link.Notes}"); AddFinding(linkedOwner, linkedOwner.Findings.Single(f => f.Id == link.FindingId)); }
+            }
+        }
         if (truncated) text.AppendLine("\n[Context was bounded. Some saved evidence was omitted; do not claim exhaustive coverage.]");
         return new(selected.Select(n => n.Id).ToArray(), ancestors.Select(n => n.Id).ToArray(),
-            selected.Sum(n => n.Findings.Count), selected.Sum(n => n.Sources.Count), truncated, text.ToString(), cited.ToArray());
+            eligibleFindings.Length, eligibleSourceIds.Length,
+            truncated, text.ToString(), cited.ToArray());
     }
 
     public static List<ResearchNode> Descendants(IReadOnlyList<ResearchNode> nodes, string id)
@@ -125,6 +156,7 @@ public sealed class BudgetService(AtlasDb db, ResearchLimits limits)
 {
     public async Task<string> RootAsync(ResearchNode node, CancellationToken ct)
     {
+        if (!string.IsNullOrWhiteSpace(node.BudgetRootId)) return node.BudgetRootId;
         var cursor = node;
         while (cursor.Depth > 1 && cursor.ParentId is not null)
             cursor = await db.Nodes.FindAsync([cursor.ParentId], ct) ?? throw AtlasProblem.Invalid("The research tree has an invalid parent.");
@@ -134,7 +166,7 @@ public sealed class BudgetService(AtlasDb db, ResearchLimits limits)
     public async Task CheckNewNodeAsync(ResearchNode parent, CancellationToken ct)
     {
         if (parent.Depth >= limits.MaxDepth) throw AtlasProblem.Conflict($"This workspace allows at most {limits.MaxDepth} research levels.");
-        if (await db.Nodes.CountAsync(ct) >= limits.MaxNodes) throw AtlasProblem.Conflict($"The workspace limit of {limits.MaxNodes} research nodes has been reached.");
+        if (await db.Nodes.CountAsync(n => n.WorkspaceId == parent.WorkspaceId, ct) >= limits.MaxNodes) throw AtlasProblem.Conflict($"The workspace limit of {limits.MaxNodes} research nodes has been reached.");
     }
 
     public async Task CheckJobAsync(ResearchNode node, CancellationToken ct)
@@ -143,8 +175,8 @@ public sealed class BudgetService(AtlasDb db, ResearchLimits limits)
         if (await db.Jobs.AnyAsync(j => j.NodeId == node.Id && (j.Status == "queued" || j.Status == "running"), ct))
             throw AtlasProblem.Conflict("This topic already has an active research job.");
         var rootId = await RootAsync(node, ct);
-        var allNodes = await db.Nodes.AsNoTracking().ToListAsync(ct);
-        var ids = ContextBuilder.Descendants(allNodes, rootId).Select(n => n.Id).Append(node.Id).Distinct().ToArray();
+        var ids = (await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == node.WorkspaceId && n.BudgetRootId == rootId).Select(n => n.Id).ToListAsync(ct))
+            .Append(node.Id).Distinct().ToArray();
         if (await db.Jobs.CountAsync(j => ids.Contains(j.NodeId), ct) >= limits.MaxJobsPerTopic)
             throw AtlasProblem.Conflict($"This root topic has reached its {limits.MaxJobsPerTopic} research-run budget. Increase the configured budget deliberately to continue.");
         await CheckCallsAsync(rootId, ct);

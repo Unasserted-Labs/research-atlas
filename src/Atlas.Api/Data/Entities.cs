@@ -7,11 +7,17 @@ public sealed class Workspace
     public string Name { get; set; } = "";
     public string Instructions { get; set; } = "";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? ArchivedAt { get; set; }
+    public long StructureVersion { get; set; }
 }
 
 public sealed class ResearchNode
 {
     public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string WorkspaceId { get; set; } = "";
+    public string BudgetRootId { get; set; } = "";
+    public string Category { get; set; } = "topic";
+    public DateTime? ArchivedAt { get; set; }
     public string? ParentId { get; set; }
     public string Title { get; set; } = "";
     public string Question { get; set; } = "";
@@ -62,6 +68,7 @@ public sealed class Proposal
     public string Question { get; set; } = "";
     public string Rationale { get; set; } = "";
     public string Status { get; set; } = "pending";
+    public string Origin { get; set; } = "suggested";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public string? NodeId { get; set; }
 }

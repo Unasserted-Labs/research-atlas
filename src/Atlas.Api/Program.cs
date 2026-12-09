@@ -3,11 +3,14 @@ using Atlas.Api.Ingestion;
 using Atlas.Api.KnowledgeGraph;
 using Atlas.Api.Providers;
 using Atlas.Api.Research;
+using Atlas.Api.Workspaces;
+using Atlas.Api.Organization;
+using Atlas.Api.Backups;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 7 * 1024 * 1024);
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 32 * 1024 * 1024);
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<ResearchLimits>();
 builder.Services.AddSingleton<WorkRuntime>();
@@ -16,6 +19,9 @@ builder.Services.AddScoped<ContextBuilder>();
 builder.Services.AddScoped<BudgetService>();
 builder.Services.AddScoped<ProposalService>();
 builder.Services.AddScoped<ImportApplication>();
+builder.Services.AddWorkspaces();
+builder.Services.AddOrganization(builder.Configuration);
+builder.Services.AddBackups();
 builder.Services.AddResearchEngine(builder.Configuration);
 builder.Services.AddKnowledgeGraph(builder.Configuration);
 builder.Services.AddDbContext<AtlasDb>(options =>
@@ -74,6 +80,9 @@ app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
 app.MapKnowledgeGraphEndpoints();
 app.MapImportEndpoints();
+app.MapWorkspaceEndpoints();
+app.MapOrganizationEndpoints();
+app.MapBackupEndpoints();
 app.MapGet("/api/state", (AtlasApplication application, CancellationToken ct) => application.StateAsync(ct));
 app.MapPost("/api/setup", (SetupRequest request, AtlasApplication application, CancellationToken ct) => application.SetupAsync(request, ct));
 app.MapPatch("/api/workspace", (WorkspaceRequest request, AtlasApplication application, CancellationToken ct) => application.UpdateWorkspaceAsync(request, ct));
@@ -81,17 +90,18 @@ app.MapPost("/api/nodes", (CreateNodeRequest request, AtlasApplication applicati
 app.MapPatch("/api/nodes/{id}", (string id, UpdateNodeRequest request, AtlasApplication application, CancellationToken ct) => application.UpdateNodeAsync(id, request, ct));
 app.MapGet("/api/nodes/{id}/messages", (string id, AtlasApplication application, CancellationToken ct) => application.MessagesAsync(id, ct));
 app.MapPost("/api/nodes/{id}/messages", (string id, MessageRequest request, AtlasApplication application, CancellationToken ct) => application.ChatAsync(id, request, ct));
-app.MapGet("/api/nodes/{id}/scope", (string id, AtlasApplication application, CancellationToken ct) => application.ScopeAsync(id, ct));
+app.MapGet("/api/nodes/{id}/scope", (string id, bool? includeRelated, AtlasApplication application, CancellationToken ct) => application.ScopeAsync(id, ct, includeRelated ?? false));
 app.MapPost("/api/nodes/{id}/research", (string id, AtlasApplication application, CancellationToken ct) => application.StartResearchAsync(id, ct));
 app.MapPost("/api/proposals/{id}/decision", (string id, DecisionRequest request, AtlasApplication application, CancellationToken ct) => application.DecideAsync(id, request, ct));
 app.MapPost("/api/jobs/{id}/cancel", (string id, AtlasApplication application, CancellationToken ct) => application.CancelAsync(id, ct));
-app.MapGet("/api/export", (AtlasApplication application, CancellationToken ct) => application.ExportAsync(ct));
+app.MapGet("/api/export", (BackupService application, CancellationToken ct) => application.ExportAsync(ct));
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
     await db.Database.EnsureCreatedAsync();
     await ImportSchemaUpgrade.ApplyAsync(db);
+    await WorkspaceSchemaUpgrade.ApplyAsync(db);
     if (db.Database.IsSqlite()) await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
 }
 await app.RunAsync();

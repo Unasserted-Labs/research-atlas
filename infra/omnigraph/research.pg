@@ -1,4 +1,10 @@
 // Logical research hierarchy. Revision branches are a separate Omnigraph feature.
+node Workspace {
+  slug: String @key
+  title: String
+  instructions: String
+  archived: Bool
+}
 node ResearchNode {
   slug: String @key
   title: String
@@ -7,6 +13,9 @@ node ResearchNode {
   kind: String
   status: String
   instructions: String
+  workspaceId: String?
+  category: String?
+  archived: Bool?
 }
 node Source {
   slug: String @key
@@ -18,6 +27,7 @@ node Source {
   startLine: I32?
   endLine: I32?
   importedAt: String?
+  workspaceId: String?
 }
 node Finding {
   slug: String @key
@@ -27,6 +37,7 @@ node Finding {
   importId: String?
   startLine: I32?
   endLine: I32?
+  workspaceId: String?
 }
 node ImportDocument {
   slug: String @key
@@ -35,6 +46,7 @@ node ImportDocument {
   lineCount: I32
   sourceUrl: String
   importedAt: String
+  workspaceId: String?
 }
 node ResearchProposal {
   slug: String @key
@@ -42,16 +54,28 @@ node ResearchProposal {
   question: String
   rationale: String
   status: String
+  workspaceId: String?
 }
 node ConversationMessage {
   slug: String @key
   role: String
   content: String
   createdAt: String
+  workspaceId: String?
 }
-edge Contains: ResearchNode -> ResearchNode
-edge HasSource: ResearchNode -> Source
-edge HasFinding: ResearchNode -> Finding
+edge OwnsRoot: Workspace -> ResearchNode
+edge Contains: ResearchNode -> ResearchNode {
+  active: Bool?
+  workspaceId: String?
+}
+edge HasSource: ResearchNode -> Source { active: Bool? }
+edge HasFinding: ResearchNode -> Finding { active: Bool? }
+edge Related: ResearchNode -> ResearchNode {
+  kind: String
+  notes: String
+  workspaceId: String
+  active: Bool
+}
 edge Supports: Source -> Finding
 edge ProposedUnder: ResearchProposal -> ResearchNode
 edge BecameTopic: ResearchProposal -> ResearchNode

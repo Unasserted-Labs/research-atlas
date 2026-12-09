@@ -3,8 +3,13 @@ import type { AppState, ChatMessage, DecisionResponse, ResearchJob, ResearchNode
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = 'ApiError'; }
 }
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init.headers } });
+let activeWorkspaceId: string | null = null;
+export function activateWorkspace(id: string | null) { activeWorkspaceId = id; }
+export function currentWorkspaceId() { return activeWorkspaceId; }
+export function workspaceHeaders(workspaceId = activeWorkspaceId): Record<string, string> { return workspaceId ? { 'X-Atlas-Workspace': workspaceId } : {}; }
+export async function request<T>(path: string, init: RequestInit = {}, workspaceId: string | null = activeWorkspaceId): Promise<T> {
+  const global = /^\/(?:workspaces(?:\/|$)|provider(?:\/|$)|restore(?:\/|$))/.test(path);
+  const response = await fetch(`/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(global ? {} : workspaceHeaders(workspaceId)), ...init.headers } });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: string; title?: string } | null;
     throw new ApiError(body?.detail || body?.title || `Request failed (${response.status})`, response.status);
@@ -14,16 +19,16 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body: JSON.stringify(body) });
 export const api = {
-  state: (signal?: AbortSignal) => request<AppState>('/state', { signal }),
+  state: (signal?: AbortSignal, workspaceId = activeWorkspaceId) => request<AppState>('/state', { signal }, workspaceId),
   setup: (body: { name: string; instructions: string; seedExample: boolean }) => post<AppState>('/setup', body),
   workspace: (body: { name: string; instructions: string }) => request<Workspace>('/workspace', { method: 'PATCH', body: JSON.stringify(body) }),
-  createNode: (body: { parentId: string; title: string; question: string; runResearch: boolean }) => post<ResearchNode>('/nodes', body),
-  editNode: (id: string, body: {title: string; question: string}) => request<ResearchNode>(`/nodes/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  createNode: (body: { parentId: string; title: string; question: string; runResearch: boolean; category?: string }) => post<ResearchNode>('/nodes', body),
+  editNode: (id: string, body: {title: string; question: string; category?: string; expectedVersion?: number}) => request<ResearchNode>(`/nodes/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   messages: (id: string, signal?: AbortSignal) => request<ChatMessage[]>(`/nodes/${id}/messages`, { signal }),
-  send: (id: string, content: string) => post<{ user: ChatMessage; assistant: ChatMessage }>(`/nodes/${id}/messages`, { content }),
-  scope: (id: string, signal?: AbortSignal) => request<Scope>(`/nodes/${id}/scope`, { signal }),
+  send: (id: string, content: string, includeRelated = false) => post<{ user: ChatMessage; assistant: ChatMessage }>(`/nodes/${id}/messages`, { content, includeRelated }),
+  scope: (id: string, signal?: AbortSignal, includeRelated = false) => request<Scope>(`/nodes/${id}/scope?includeRelated=${includeRelated}`, { signal }),
   research: (id: string) => post<ResearchJob>(`/nodes/${id}/research`),
-  decide: (id: string, decision: 'approve' | 'reject' | 'defer') => post<DecisionResponse>(`/proposals/${id}/decision`, { decision }),
+  decide: (id: string, decision: 'approve' | 'reject' | 'defer' | 'pending') => post<DecisionResponse>(`/proposals/${id}/decision`, { decision }),
   cancel: (id: string) => post<ResearchJob>(`/jobs/${id}/cancel`),
 };
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';

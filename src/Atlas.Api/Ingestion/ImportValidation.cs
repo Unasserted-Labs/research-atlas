@@ -14,7 +14,7 @@ public static class ImportRules
     public const int MaxNotes = 2_500;
     public const int MaxFollowUps = 200;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static readonly HashSet<string> Kinds = ["finding", "hypothesis", "decision", "rejectedApproach", "openQuestion", "contradiction", "nextStep"];
+    private static readonly HashSet<string> Kinds = ConceptTaxonomy.NoteKinds;
 
     public static string ValidateFileName(string? name)
     {
@@ -82,6 +82,7 @@ public static class ImportRules
             InputRules.Text(node.Title, "Planned topic title", 160);
             InputRules.Text(node.Question, "Planned topic question", 8000);
             InputRules.Text(node.Summary, "Planned topic summary", 12000, false);
+            ConceptTaxonomy.Require(node.Category);
             if (node.ExistingNodeId is not null && !allowedExisting.Contains(node.ExistingNodeId))
                 throw AtlasProblem.Invalid("The plan references a topic outside the selected research scope.");
             if (node.Notes is null || node.FollowUps is null) throw AtlasProblem.Invalid("Every planned topic must include note and follow-up arrays.");
@@ -110,6 +111,7 @@ public static class ImportRules
                 InputRules.Text(followUp.Question, "Follow-up question", 8000);
                 InputRules.Text(followUp.Rationale, "Follow-up rationale", 1600, false);
                 Range(followUp.StartLine, followUp.EndLine, lineCount);
+                if (followUp.Origin is not ("source" or "inferred")) throw AtlasProblem.Invalid("Follow-up origin must be source or inferred.");
             }
         }
         var ordered = new List<ImportPlanNode>(); var visiting = new HashSet<string>(); var visited = new HashSet<string>();
