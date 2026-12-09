@@ -13,14 +13,24 @@ public record DecisionRequest(string Decision);
 public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchEngine engine,
     ContextBuilder contexts, BudgetService budgets, ResearchLimits limits, ProposalService proposals)
 {
-    public async Task<object> StateAsync(CancellationToken ct) => new
+    public async Task<object> StateAsync(CancellationToken ct)
     {
-        Workspace = await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(ct),
-        Nodes = await db.Nodes.AsNoTracking().Include(n => n.Findings).Include(n => n.Sources).OrderBy(n => n.CreatedAt).ToListAsync(ct),
-        Proposals = await db.Proposals.AsNoTracking().OrderBy(p => p.CreatedAt).ToListAsync(ct),
-        Jobs = await db.Jobs.AsNoTracking().OrderByDescending(j => j.CreatedAt).Take(500).ToListAsync(ct),
-        Provider = engine.Info
-    };
+        // The separate queries must share one writer boundary: a completed job must
+        // never be paired with evidence read before its atomic completion commit.
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            return new
+            {
+                Workspace = await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(ct),
+                Nodes = await db.Nodes.AsNoTracking().Include(n => n.Findings).Include(n => n.Sources).OrderBy(n => n.CreatedAt).ToListAsync(ct),
+                Proposals = await db.Proposals.AsNoTracking().OrderBy(p => p.CreatedAt).ToListAsync(ct),
+                Jobs = await db.Jobs.AsNoTracking().OrderByDescending(j => j.CreatedAt).Take(500).ToListAsync(ct),
+                Provider = engine.Info
+            };
+        }
+        finally { runtime.Writes.Release(); }
+    }
 
     public async Task<object> SetupAsync(SetupRequest request, CancellationToken ct)
     {

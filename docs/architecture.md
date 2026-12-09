@@ -18,6 +18,8 @@ A user can explicitly create a node and authorize its initial research job in on
 
 Jobs are stored before worker execution. The worker claims queued work, reserves the root-topic model-request allowance, and marks the node researching. Each model response is validated before findings, sources, proposals, summary, and completion state commit together. The cancellation endpoint and completion path share the write gate, so cancellation wins over a late model result.
 
+Workspace-state reads use that same gate while assembling nodes, evidence, proposals, and jobs. A response therefore cannot mix pre-completion evidence with a post-completion job status when a worker commits between database queries.
+
 One process owns the execution and mutation gates. This is deliberate V0 scope, not a distributed lease implementation. To support multiple API instances, introduce database leases, fencing tokens, and transaction-level concurrency before increasing replica count.
 
 ## Provider integrity

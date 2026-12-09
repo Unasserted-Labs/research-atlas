@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Atlas.Api.Research;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -252,6 +254,93 @@ public sealed class WorkspaceTests
         var unverified = node.GetProperty("findings").EnumerateArray().Single(f => f.GetProperty("text").GetString()!.Contains("Uncited"));
         Assert.Equal("low", unverified.GetProperty("confidence").GetString());
         Assert.Equal(0, unverified.GetProperty("sourceIds").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task State_does_not_mix_old_evidence_with_a_concurrently_completed_job()
+    {
+        using var factory = new AtlasFactory(); using var client = factory.CreateClient(); var root = await factory.SetupAsync(client);
+        var nodeId = await AtlasFactory.CreateAsync(client, root, "Snapshot consistency", true);
+        var runtime = factory.Services.GetRequiredService<WorkRuntime>();
+        using var readerScope = factory.Services.CreateScope();
+        var pause = new PauseBeforeProposalRead();
+        var options = new DbContextOptionsBuilder<AtlasDb>(readerScope.ServiceProvider.GetRequiredService<DbContextOptions<AtlasDb>>())
+            .AddInterceptors(pause).Options;
+        await using var readerDb = new AtlasDb(options);
+        var application = ActivatorUtilities.CreateInstance<AtlasApplication>(readerScope.ServiceProvider, readerDb);
+        var reading = application.StateAsync(CancellationToken.None);
+        Task writing = Task.CompletedTask;
+        JsonElement snapshot;
+        try
+        {
+            // Stop after Nodes, Findings, and Sources were read, before Proposals and Jobs.
+            await pause.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var writeGate = runtime.Writes.WaitAsync();
+            writing = CommitResearchCompletionAsync(writeGate);
+            // Without a consistent read boundary the writer can finish between queries.
+            // With the boundary it must wait until this snapshot has been assembled.
+            if (writeGate.IsCompletedSuccessfully) await writing.WaitAsync(TimeSpan.FromSeconds(10));
+            pause.Resume.TrySetResult();
+            snapshot = JsonSerializer.SerializeToElement(await reading.WaitAsync(TimeSpan.FromSeconds(10)), JsonSerializerOptions.Web);
+            await writing.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            pause.Resume.TrySetResult();
+            await reading.WaitAsync(TimeSpan.FromSeconds(10));
+            await writing.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        var selected = snapshot.GetProperty("nodes").EnumerateArray().Single(n => n.GetProperty("id").GetString() == nodeId);
+        var completed = snapshot.GetProperty("jobs")[0].GetProperty("status").GetString() == "completed";
+        Assert.Equal(completed ? 1 : 0, selected.GetProperty("sources").GetArrayLength());
+        Assert.Equal(completed ? 1 : 0, selected.GetProperty("findings").GetArrayLength());
+        Assert.Equal(completed ? 1 : 0, snapshot.GetProperty("proposals").GetArrayLength());
+
+        var after = await client.GetFromJsonAsync<JsonElement>("/api/state");
+        Assert.Equal("completed", after.GetProperty("jobs")[0].GetProperty("status").GetString());
+        var persisted = after.GetProperty("nodes").EnumerateArray().Single(n => n.GetProperty("id").GetString() == nodeId);
+        Assert.Single(persisted.GetProperty("sources").EnumerateArray());
+        Assert.Single(persisted.GetProperty("findings").EnumerateArray());
+        Assert.Single(after.GetProperty("proposals").EnumerateArray());
+
+        async Task CommitResearchCompletionAsync(Task writeGate)
+        {
+            await writeGate;
+            try
+            {
+                using var writerScope = factory.Services.CreateScope();
+                var db = writerScope.ServiceProvider.GetRequiredService<AtlasDb>();
+                var source = new Source { NodeId = nodeId, Title = "Evidence", Url = "https://example.com/paper", Excerpt = "Observed evidence" };
+                db.Sources.Add(source);
+                db.Findings.Add(new() { NodeId = nodeId, Text = "Supported statement", SourceIds = [source.Id], Confidence = "high" });
+                db.Proposals.Add(new() { ParentNodeId = nodeId, Title = "Next topic", Question = "Follow-up question?", Rationale = "A discovered gap" });
+                var node = await db.Nodes.SingleAsync(n => n.Id == nodeId);
+                node.Status = "complete"; node.Summary = "Completed research";
+                var job = await db.Jobs.SingleAsync();
+                job.Status = "completed"; job.CompletedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync();
+            }
+            finally { runtime.Writes.Release(); }
+        }
+    }
+
+    private sealed class PauseBeforeProposalRead : DbCommandInterceptor
+    {
+        private int _paused;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("FROM \"Proposals\"", StringComparison.Ordinal) && Interlocked.Exchange(ref _paused, 1) == 0)
+            {
+                Entered.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+            return result;
+        }
     }
 
     [Fact]

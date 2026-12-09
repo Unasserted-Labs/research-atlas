@@ -7,7 +7,7 @@ The source was built and exercised against the real ASP.NET Core API and React U
 | Check | Result |
 | --- | --- |
 | Entire .NET solution, including Aspire AppHost | Passed: zero warnings and zero errors |
-| Backend, provider, and import test suite | Passed: 72 tests, zero failures, zero skipped |
+| Backend, provider, and import test suite | Passed: 73 tests, zero failures, zero skipped |
 | React TypeScript check and Vite production build | Passed |
 | Playwright browser workflows against the real API | Passed: two end-to-end scenarios, 23.7 seconds total |
 | Desktop and mobile visual inspection | Passed; mobile drawer settled at the full viewport width with no horizontal page overflow |
@@ -27,6 +27,8 @@ Nineteen provider test cases use deterministic HTTP handlers and locally generat
 The additional ingestion tests cover immutable CRLF source preservation, duplicate uploads/application, existing-topic attachment without reparenting, subtree isolation, partial-import exclusions and shared source ranges, malformed topology and citations, limits, cancellation/retry attempt races, budget ordering, pending follow-ups at the depth limit, and additive legacy database upgrades. Planner tests use the actual Agent Framework path through a fake streamed Responses endpoint, checking that search is disabled and budget is reserved before requests. Multi-chunk reconciliation preserves evidence, every source passage remains represented, and local demo parsing handles headingless notes, fenced code, and ambiguous heading paths. Projection tests verify applied-document provenance without raw Markdown or draft imports.
 
 Test factories explicitly remove the automatic research/import workers before starting their host. Worker lifecycle tests create their own controlled workers; a two-case regression prevents a second hosted worker from racing with recovery tests.
+
+A query-barrier regression also reproduces completion between workspace-state reads. The state endpoint now assembles its response under the shared write gate, ensuring that a completed job and its evidence appear together. The test verifies consistent snapshots before and after the concurrent commit without relaxing the existing evidence assertions.
 
 ## Browser workflows
 
