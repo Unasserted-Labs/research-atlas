@@ -1,0 +1,16 @@
+# Configuration sources only. The --target argument selects a separate storage root.
+version: 1
+state:
+  backend: cluster
+  lock: true
+graphs:
+  research:
+    schema: research.pg
+    queries: .
+policies:
+  research-access:
+    file: research.policy.yaml
+    applies_to: [research]
+  cluster-access:
+    file: cluster.policy.yaml
+    applies_to: [cluster]

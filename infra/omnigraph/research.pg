@@ -1,0 +1,41 @@
+// Logical research hierarchy. Revision branches are a separate Omnigraph feature.
+node ResearchNode {
+  slug: String @key
+  title: String
+  question: String
+  summary: String
+  kind: String
+  status: String
+  instructions: String
+}
+node Source {
+  slug: String @key
+  title: String
+  url: String
+  excerpt: String
+}
+node Finding {
+  slug: String @key
+  text: String
+  confidence: String
+}
+node ResearchProposal {
+  slug: String @key
+  title: String
+  question: String
+  rationale: String
+  status: String
+}
+node ConversationMessage {
+  slug: String @key
+  role: String
+  content: String
+  createdAt: String
+}
+edge Contains: ResearchNode -> ResearchNode
+edge HasSource: ResearchNode -> Source
+edge HasFinding: ResearchNode -> Finding
+edge Supports: Source -> Finding
+edge ProposedUnder: ResearchProposal -> ResearchNode
+edge BecameTopic: ResearchProposal -> ResearchNode
+edge ConversationIn: ConversationMessage -> ResearchNode

@@ -1,0 +1,94 @@
+using Atlas.Api.Data;
+using Atlas.Api.KnowledgeGraph;
+using Atlas.Api.Providers;
+using Atlas.Api.Research;
+using Microsoft.EntityFrameworkCore;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.AddServiceDefaults();
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 128 * 1024);
+builder.Services.AddProblemDetails();
+builder.Services.AddSingleton<ResearchLimits>();
+builder.Services.AddSingleton<WorkRuntime>();
+builder.Services.AddScoped<AtlasApplication>();
+builder.Services.AddScoped<ContextBuilder>();
+builder.Services.AddScoped<BudgetService>();
+builder.Services.AddScoped<ProposalService>();
+builder.Services.AddResearchEngine(builder.Configuration);
+builder.Services.AddKnowledgeGraph(builder.Configuration);
+builder.Services.AddDbContext<AtlasDb>(options =>
+{
+    var postgres = builder.Configuration.GetConnectionString("atlas");
+    if (!string.IsNullOrWhiteSpace(postgres)) options.UseNpgsql(postgres, provider => provider.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
+    else
+    {
+        var configured = builder.Configuration["Data:SqlitePath"] ?? "data/atlas.db";
+        var path = Path.GetFullPath(configured, builder.Environment.ContentRootPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        options.UseSqlite($"Data Source={path};Foreign Keys=True", provider => provider.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
+    }
+});
+if (!builder.Configuration.GetValue("Research:DisableWorker", false)) builder.Services.AddHostedService<ResearchWorker>();
+
+var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    try
+    {
+        if (context.Request.Path.StartsWithSegments("/api") && context.Request.Method is not ("GET" or "HEAD" or "OPTIONS"))
+        {
+            var contentType = context.Request.ContentType?.Split(';')[0].Trim();
+            if (!string.Equals(contentType, "application/json", StringComparison.OrdinalIgnoreCase))
+                throw new AtlasProblem(415, "JSON required", "Send mutations with Content-Type: application/json.");
+            var origin = context.Request.Headers.Origin.ToString();
+            var self = $"{context.Request.Scheme}://{context.Request.Host}";
+            var allowed = app.Configuration.GetSection("Security:AllowedOrigins").Get<string[]>() ?? [];
+            if ((!string.IsNullOrEmpty(origin) && origin != self && !allowed.Contains(origin, StringComparer.OrdinalIgnoreCase)) || context.Request.Headers["Sec-Fetch-Site"] == "cross-site")
+                throw new AtlasProblem(403, "Origin rejected", "This local workspace only accepts changes from its configured UI origin.");
+        }
+        await next();
+    }
+    catch (AtlasProblem error)
+    {
+        if (!context.Response.HasStarted)
+            await Results.Problem(statusCode: error.Status, title: error.Title, detail: error.Message).ExecuteAsync(context);
+    }
+    catch (BadHttpRequestException error)
+    {
+        if (!context.Response.HasStarted)
+            await Results.Problem(statusCode: error.StatusCode, title: "Invalid request", detail: "The request body or parameters are invalid.").ExecuteAsync(context);
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+    catch (Exception error)
+    {
+        app.Logger.LogError("Request failed with {ExceptionType}. Details suppressed to keep provider credentials out of logs.", error.GetType().Name);
+        if (!context.Response.HasStarted)
+            await Results.Problem(statusCode: 500, title: "Request failed", detail: "The application could not complete this request. Check the server configuration and try again.").ExecuteAsync(context);
+    }
+});
+
+app.MapDefaultEndpoints();
+app.MapProviderEndpoints();
+app.MapKnowledgeGraphEndpoints();
+app.MapGet("/api/state", (AtlasApplication application, CancellationToken ct) => application.StateAsync(ct));
+app.MapPost("/api/setup", (SetupRequest request, AtlasApplication application, CancellationToken ct) => application.SetupAsync(request, ct));
+app.MapPatch("/api/workspace", (WorkspaceRequest request, AtlasApplication application, CancellationToken ct) => application.UpdateWorkspaceAsync(request, ct));
+app.MapPost("/api/nodes", (CreateNodeRequest request, AtlasApplication application, CancellationToken ct) => application.CreateNodeAsync(request, ct));
+app.MapPatch("/api/nodes/{id}", (string id, UpdateNodeRequest request, AtlasApplication application, CancellationToken ct) => application.UpdateNodeAsync(id, request, ct));
+app.MapGet("/api/nodes/{id}/messages", (string id, AtlasApplication application, CancellationToken ct) => application.MessagesAsync(id, ct));
+app.MapPost("/api/nodes/{id}/messages", (string id, MessageRequest request, AtlasApplication application, CancellationToken ct) => application.ChatAsync(id, request, ct));
+app.MapGet("/api/nodes/{id}/scope", (string id, AtlasApplication application, CancellationToken ct) => application.ScopeAsync(id, ct));
+app.MapPost("/api/nodes/{id}/research", (string id, AtlasApplication application, CancellationToken ct) => application.StartResearchAsync(id, ct));
+app.MapPost("/api/proposals/{id}/decision", (string id, DecisionRequest request, AtlasApplication application, CancellationToken ct) => application.DecideAsync(id, request, ct));
+app.MapPost("/api/jobs/{id}/cancel", (string id, AtlasApplication application, CancellationToken ct) => application.CancelAsync(id, ct));
+app.MapGet("/api/export", (AtlasApplication application, CancellationToken ct) => application.ExportAsync(ct));
+
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+    await db.Database.EnsureCreatedAsync();
+    if (db.Database.IsSqlite()) await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+}
+await app.RunAsync();
+
+public partial class Program { }

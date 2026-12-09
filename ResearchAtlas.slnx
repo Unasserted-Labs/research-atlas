@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Atlas.Api/Atlas.Api.csproj" />
+    <Project Path="src/Atlas.AppHost/Atlas.AppHost.csproj" />
+    <Project Path="src/Atlas.ServiceDefaults/Atlas.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj" />
+  </Folder>
+</Solution>

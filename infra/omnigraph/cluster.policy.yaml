@@ -1,0 +1,12 @@
+version: 1
+groups:
+  operators: [atlas-operator]
+rules:
+  - id: operators-manage-configuration
+    allow:
+      actors: { group: operators }
+      actions: [config_manage]
+  - id: operators-list-graphs
+    allow:
+      actors: { group: operators }
+      actions: [graph_list]

@@ -1,0 +1,29 @@
+name: Build and verify
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      ASPIRE_CLI_TELEMETRY_OPTOUT: 'true'
+      ASPIRE_DASHBOARD_TELEMETRY_OPTOUT: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/Atlas.Web/package-lock.json
+      - run: dotnet restore tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj --locked-mode
+      - run: dotnet test tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj --no-restore --configuration Release
+      - run: npm ci
+        working-directory: src/Atlas.Web
+      - run: npm run build
+        working-directory: src/Atlas.Web

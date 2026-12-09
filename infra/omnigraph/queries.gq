@@ -1,0 +1,16 @@
+query child_topics($parent: String) {
+  match {
+    $parent_node: ResearchNode { slug: $parent }
+    $parent_node contains $child
+  }
+  return { $child.slug, $child.title, $child.status }
+}
+
+query evidence_for_topic($topic: String) {
+  match {
+    $node: ResearchNode { slug: $topic }
+    $node hasFinding $finding
+    $source supports $finding
+  }
+  return { $finding.text, $finding.confidence, $source.title, $source.url }
+}

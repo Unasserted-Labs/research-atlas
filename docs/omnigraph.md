@@ -1,0 +1,173 @@
+# Optional Omnigraph projection
+
+Atlas V0 runs without Omnigraph. The SQL database owns research nodes, messages, jobs, and approval decisions. When configured, the background projection copies the saved knowledge into a real Omnigraph graph. The UI remains available if that server is stopped or unavailable.
+
+This adapter and the supplied configuration were verified with **Omnigraph 0.18.0**, storage format 20, and **HTTP contract 0.14**. Keep CLI and server versions aligned. Package versions and the HTTP contract are different identifiers.
+
+## What is projected
+
+| SQL record | Omnigraph node | Relationships |
+| --- | --- | --- |
+| Workspace and research topic | `ResearchNode` | `Contains` |
+| Source | `Source` | `HasSource`, `Supports` |
+| Finding | `Finding` | `HasFinding` |
+| Research suggestion and decision | `ResearchProposal` | `ProposedUnder`, `BecameTopic` |
+| Chat message | `ConversationMessage` | `ConversationIn` |
+
+The root node also carries workspace instructions. Stable record and edge IDs let the adapter reconcile the complete state with a `merge` load without multiplying rows. It runs when data changes, checks again every 15 seconds, and supports an explicit sync request. V0 retains historical evidence and has no deletion endpoint.
+
+Omnigraph revision branches are separate from the research hierarchy. Research children are connected by `Contains` edges on the `main` revision branch. Approving a topic remains an Atlas operation; editing the graph cannot approve or launch an Atlas job. SQL stays authoritative, and later projection overwrites projected fields with the saved SQL values.
+
+## 1. Install and validate
+
+Install matching `omnigraph` and `omnigraph-server` binaries using the [official installation instructions](https://www.omnigraph.dev/docs/getting-started/install) and verify their release checksums. The source bundle does not include those binaries.
+
+From the repository root:
+
+```bash
+omnigraph version
+omnigraph lint --schema infra/omnigraph/research.pg --query infra/omnigraph/queries.gq
+omnigraph cluster validate --config infra/omnigraph
+```
+
+Expected validation: two read queries, no lint errors, and six valid cluster resources. The default-deny notice for external Blob references is expected; this schema stores text and links, not external Blob cells.
+
+The source files are:
+
+- `infra/omnigraph/cluster.yaml`: graph, stored-query, and policy bindings.
+- `infra/omnigraph/research.pg`: typed graph schema.
+- `infra/omnigraph/queries.gq`: immediate child topics and source-backed evidence queries.
+- `infra/omnigraph/research.policy.yaml`: graph permissions.
+- `infra/omnigraph/cluster.policy.yaml`: separate operator permissions.
+
+## 2. Bootstrap a fresh local cluster
+
+The following shell commands use a separate ignored data directory. The source configuration never selects or silently creates the storage destination; `--target` does.
+
+```bash
+atlas_graph_data="$(pwd)/data/omnigraph"
+mkdir -p "$atlas_graph_data"
+omnigraph cluster plan --target "$atlas_graph_data" --config infra/omnigraph --json
+omnigraph cluster apply --target "$atlas_graph_data" --config infra/omnigraph --as atlas-operator --json
+omnigraph cluster status --target "$atlas_graph_data" --json
+```
+
+Use a fresh directory for initial setup. Review the plan before applying changes to an existing cluster. A completed, converged local apply releases its admission lock; verify `lock_id` is `null` before starting the server. Do not initialize a second server over storage that is already served.
+
+The initial apply installs two separate identities:
+
+| Actor | Access |
+| --- | --- |
+| `atlas-app` | Read, project changes, and invoke stored queries in the `research` graph. No cluster configuration or graph inventory access. |
+| `atlas-operator` | Inspect/export/maintain the graph, deploy its schema, claim a stopped graph branch, and manage cluster configuration/inventory. |
+
+Direct initial bootstrap uses storage-owner authority with the declared operator actor. Subsequent served requests authenticate through a bearer token; the token selects the actor. Client headers cannot impersonate another actor.
+
+## 3. Create local credentials and start the server
+
+Create a private token mapping outside source control. This Python snippet refuses to overwrite an existing token file and does not print its values:
+
+```bash
+python3 - <<'PY'
+import json
+import os
+import secrets
+from pathlib import Path
+
+folder = Path("data/omnigraph-secrets")
+folder.mkdir(parents=True, exist_ok=True)
+if os.name != "nt":
+    folder.chmod(0o700)
+path = folder / "tokens.json"
+with path.open("x") as stream:
+    if os.name != "nt":
+        path.chmod(0o600)
+    json.dump({
+        "atlas-app": secrets.token_urlsafe(32),
+        "atlas-operator": secrets.token_urlsafe(32),
+    }, stream)
+print("Created the local actor credential file.")
+PY
+```
+
+Start the authenticated server in its own terminal:
+
+```bash
+export OMNIGRAPH_SERVER_BEARER_TOKENS_FILE="$(pwd)/data/omnigraph-secrets/tokens.json"
+omnigraph-server --cluster "file://$(pwd)/data/omnigraph" --bind 127.0.0.1:7777 --require-all-graphs
+```
+
+On Windows, use the corresponding absolute `file:///C:/.../data/omnigraph` URI and set the environment variable in PowerShell. The [official server guide](https://www.omnigraph.dev/docs/operations/server) describes both configuration and startup.
+
+This configuration uses applied Cedar policy and static actor tokens. It does not use `--unauthenticated`, managed/cloud login, or permission bypass flags. The optional `TOKIO_WORKER_THREADS`, `LANCE_CPU_THREADS`, and `RAYON_NUM_THREADS` environment variables can bound thread-pool sizes on a large development machine.
+
+## 4. Connect Atlas
+
+Set these server-side options for `Atlas.Api`:
+
+| Setting | Local example |
+| --- | --- |
+| `Omnigraph:Url` | `http://127.0.0.1:7777` |
+| `Omnigraph:Graph` | `research` |
+| `Omnigraph:Token` | The value belonging to `atlas-app` in the private token file |
+
+For development, the following script sends the values to .NET user-secrets through standard input. It does not print the token or place it in the command arguments:
+
+```bash
+python3 - <<'PY'
+import json
+import subprocess
+from pathlib import Path
+
+tokens = json.loads(Path("data/omnigraph-secrets/tokens.json").read_text())
+settings = {
+    "Omnigraph:Url": "http://127.0.0.1:7777",
+    "Omnigraph:Graph": "research",
+    "Omnigraph:Token": tokens["atlas-app"],
+}
+subprocess.run(
+    ["dotnet", "user-secrets", "set", "--project", "src/Atlas.Api"],
+    input=json.dumps(settings), text=True, check=True,
+)
+PY
+```
+
+Restart Atlas through its normal Aspire or local startup command. The API reads its user-secrets in the Development environment. Environment variable equivalents are `Omnigraph__Url`, `Omnigraph__Graph`, and `Omnigraph__Token` when launching the API process directly.
+
+Only loopback HTTP or trusted HTTPS endpoints are accepted. The URL is the service root; the adapter selects `/graphs/research/load` itself. The bearer token remains server-side.
+
+Check `GET /api/graph/status`. It reports `disabled`, `waiting`, `synced`, or `error`, with the last successful sync time. `POST /api/graph/sync` with an empty JSON object requests another projection. A successful state looks like:
+
+```json
+{
+  "enabled": true,
+  "status": "synced",
+  "graph": "research",
+  "nodeCount": 7,
+  "detail": "Saved topics, findings, sources, decisions, and conversations are projected to Omnigraph."
+}
+```
+
+The live response also includes `lastSyncedAt`. Omnigraph errors do not remove saved research or silently turn off approval requirements.
+
+## Operation and limits
+
+Stop the server cleanly before direct storage maintenance. A clean local shutdown releases its cluster lock. If a process exits uncertainly, inspect `cluster status`; establish that the recorded owner has stopped and all its I/O is settled before following the official exact-ID recovery procedure. Do not delete lock files or force-unlock a still-running writer. See the [cluster operations reference](https://github.com/ModernRelay/omnigraph/blob/v0.18.0/docs/user/clusters/index.md).
+
+V0 uses a bounded full-state projection, not an incremental change feed. It is appropriate for the initial personal workspace. At larger history sizes, Omnigraph's per-type merge and request-size limits require a batched incremental projection. A failed or oversized projection leaves SQL intact and reports an error; it does not become partial authoritative research storage. Current application limits alone do not guarantee an arbitrarily large message history fits into one graph load.
+
+V0 also does not ingest graph edits back into SQL, run agents on database revision branches, or use Omnigraph as the job queue. The graph is useful for inspection, evidence relationships, and later retrieval work while the application keeps its approval and execution transactions in SQL.
+
+## Verified behavior
+
+A local integration run on 2026-12-09 used the checksum-verified 0.18.0 binaries, a fresh cluster, temporary credentials, and the real .NET API adapter. It verified:
+
+- Schema and both stored queries validated.
+- Cluster plan/apply converged and released the initial lock.
+- The authenticated server admitted `atlas-app` graph access and denied its cluster inventory request with HTTP 403.
+- Atlas projected seven research nodes and their saved evidence, proposals, and conversations.
+- The stored `child_topics` query returned the correct child under the workspace root.
+- Repeating the complete projection preserved seven research nodes and six `Contains` edges.
+- Both server and API drained cleanly and exited with code 0.
+
+The automated .NET suite separately covers the application workflow and provider transport; the real-server run above verifies the Omnigraph projection.
