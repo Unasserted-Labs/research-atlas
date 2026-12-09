@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Atlas.Api.Data;
+using Atlas.Api.Ingestion;
 using Atlas.Api.Providers;
 using Atlas.Api.Research;
 using Microsoft.AspNetCore.Hosting;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Atlas.Api.Tests;
@@ -33,6 +35,11 @@ public sealed class AtlasFactory : WebApplicationFactory<Program>
         }.Concat(Configuration)));
         builder.ConfigureServices(services =>
         {
+            // Program's conditional registrations run before the factory configuration.
+            // Worker tests create and control their own instance explicitly.
+            foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
+                         && (service.ImplementationType == typeof(ImportWorker) || service.ImplementationType == typeof(ResearchWorker))).ToArray())
+                services.Remove(worker);
             services.RemoveAll<IResearchEngine>();
             services.AddSingleton<IResearchEngine>(Engine);
         });

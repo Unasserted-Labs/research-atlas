@@ -12,5 +12,16 @@ query evidence_for_topic($topic: String) {
     $node hasFinding $finding
     $source supports $finding
   }
-  return { $finding.text, $finding.confidence, $source.title, $source.url }
+  return { $finding.text, $finding.confidence, $finding.kind,
+    $source.title, $source.url, $source.origin, $source.startLine, $source.endLine }
+}
+
+query imported_sources_for_topic($topic: String) {
+  match {
+    $node: ResearchNode { slug: $topic }
+    $node hasSource $source
+    $source importedFrom $document
+  }
+  return { $document.slug, $document.title, $document.contentHash,
+    $source.startLine, $source.endLine, $source.url }
 }

@@ -1,4 +1,5 @@
 using Atlas.Api.Data;
+using Atlas.Api.Ingestion;
 using Atlas.Api.KnowledgeGraph;
 using Atlas.Api.Providers;
 using Atlas.Api.Research;
@@ -6,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 128 * 1024);
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 7 * 1024 * 1024);
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<ResearchLimits>();
 builder.Services.AddSingleton<WorkRuntime>();
@@ -14,6 +15,7 @@ builder.Services.AddScoped<AtlasApplication>();
 builder.Services.AddScoped<ContextBuilder>();
 builder.Services.AddScoped<BudgetService>();
 builder.Services.AddScoped<ProposalService>();
+builder.Services.AddScoped<ImportApplication>();
 builder.Services.AddResearchEngine(builder.Configuration);
 builder.Services.AddKnowledgeGraph(builder.Configuration);
 builder.Services.AddDbContext<AtlasDb>(options =>
@@ -29,6 +31,7 @@ builder.Services.AddDbContext<AtlasDb>(options =>
     }
 });
 if (!builder.Configuration.GetValue("Research:DisableWorker", false)) builder.Services.AddHostedService<ResearchWorker>();
+if (!builder.Configuration.GetValue("Imports:DisableWorker", builder.Configuration.GetValue("Research:DisableWorker", false))) builder.Services.AddHostedService<ImportWorker>();
 
 var app = builder.Build();
 app.Use(async (context, next) =>
@@ -70,6 +73,7 @@ app.Use(async (context, next) =>
 app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
 app.MapKnowledgeGraphEndpoints();
+app.MapImportEndpoints();
 app.MapGet("/api/state", (AtlasApplication application, CancellationToken ct) => application.StateAsync(ct));
 app.MapPost("/api/setup", (SetupRequest request, AtlasApplication application, CancellationToken ct) => application.SetupAsync(request, ct));
 app.MapPatch("/api/workspace", (WorkspaceRequest request, AtlasApplication application, CancellationToken ct) => application.UpdateWorkspaceAsync(request, ct));
@@ -87,6 +91,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
     await db.Database.EnsureCreatedAsync();
+    await ImportSchemaUpgrade.ApplyAsync(db);
     if (db.Database.IsSqlite()) await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
 }
 await app.RunAsync();

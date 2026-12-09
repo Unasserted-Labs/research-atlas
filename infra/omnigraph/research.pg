@@ -13,11 +13,28 @@ node Source {
   title: String
   url: String
   excerpt: String
+  origin: String?
+  importId: String?
+  startLine: I32?
+  endLine: I32?
+  importedAt: String?
 }
 node Finding {
   slug: String @key
   text: String
   confidence: String
+  kind: String?
+  importId: String?
+  startLine: I32?
+  endLine: I32?
+}
+node ImportDocument {
+  slug: String @key
+  title: String
+  contentHash: String
+  lineCount: I32
+  sourceUrl: String
+  importedAt: String
 }
 node ResearchProposal {
   slug: String @key
@@ -39,3 +56,5 @@ edge Supports: Source -> Finding
 edge ProposedUnder: ResearchProposal -> ResearchNode
 edge BecameTopic: ResearchProposal -> ResearchNode
 edge ConversationIn: ConversationMessage -> ResearchNode
+edge ImportedFrom: Source -> ImportDocument
+edge ImportedInto: ImportDocument -> ResearchNode

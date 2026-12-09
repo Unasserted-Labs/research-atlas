@@ -1,0 +1,30 @@
+namespace Atlas.Api.Ingestion;
+
+public record ImportNote(string Kind, string Text, int StartLine, int EndLine, IReadOnlyList<string> SourceUrls);
+public record ImportFollowUp(string Title, string Question, string Rationale, int StartLine, int EndLine);
+public record ImportPlanNode(string Key, string? ParentKey, string? ExistingNodeId, string Title,
+    string Question, string Summary, IReadOnlyList<ImportNote> Notes, IReadOnlyList<ImportFollowUp> FollowUps);
+public record ImportPlan(string Summary, string ResumeBrief, IReadOnlyList<ImportPlanNode> Nodes,
+    IReadOnlyList<string> Warnings);
+public record ImportExistingNode(string Id, string? ParentId, string Title, string Question, string Summary);
+public record ImportAnalysisInput(string FileName, string Markdown, string Instructions, string TargetNodeId,
+    IReadOnlyList<ImportExistingNode> ExistingNodes);
+
+/// <summary>Organizes supplied material without searching or launching research. The callback
+/// reserves a model request before each bounded analysis step (one-based step and total).</summary>
+public interface IImportPlanner
+{
+    Task<ImportPlan> AnalyzeAsync(ImportAnalysisInput input,
+        Func<int, int, CancellationToken, Task> beforeStep, CancellationToken ct);
+}
+
+public record CreateImportRequest(string TargetNodeId, string FileName, string Markdown);
+public record ImportNodeChoice(string Key, bool Included, string Title, string? ExistingNodeId);
+public record ApplyImportRequest(IReadOnlyList<ImportNodeChoice> Nodes);
+public record ImportSummary(string Id, string TargetNodeId, string FileName, string Status,
+    string Provider, string Model, int CompletedSteps, int TotalSteps, int CharacterCount,
+    int LineCount, DateTime CreatedAt, DateTime UpdatedAt, string? Error);
+public record ImportDetail(string Id, string TargetNodeId, string FileName, string Status,
+    string Provider, string Model, int CompletedSteps, int TotalSteps, int CharacterCount,
+    int LineCount, DateTime CreatedAt, DateTime UpdatedAt, string? Error,
+    ImportPlan? Plan, IReadOnlyList<string> AppliedNodeIds);

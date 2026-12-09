@@ -261,7 +261,11 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
     public async Task<object> ExportAsync(CancellationToken ct) => new
     {
         FormatVersion = 1, ExportedAt = DateTime.UtcNow, State = await StateAsync(ct),
-        Messages = await db.Messages.AsNoTracking().OrderBy(m => m.CreatedAt).ToListAsync(ct)
+        Messages = await db.Messages.AsNoTracking().OrderBy(m => m.CreatedAt).ToListAsync(ct),
+        Imports = (await db.Imports.AsNoTracking().OrderBy(i => i.CreatedAt).ToListAsync(ct)).Select(i => new
+        {
+            Detail = Atlas.Api.Ingestion.ImportRules.Detail(i), i.Markdown, i.ContentHash, i.Attempt
+        }).ToArray()
     };
 
     private Task<ResearchNode> RequireNodeAsync(string id, CancellationToken ct) => GetNodeAsync(id, ct);

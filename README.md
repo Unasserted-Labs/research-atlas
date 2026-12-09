@@ -1,4 +1,4 @@
-# Research Atlas — V0
+# Research Atlas — V0.1
 
 A personal, locally hosted research workspace built with **.NET 10, Aspire 17, Microsoft Agent Framework, React, and TypeScript**. Research grows as a tree you direct. Conversations are separate, persistent histories attached to a selected scope.
 
@@ -100,7 +100,7 @@ dotnet user-secrets set "OpenAI:ApiKey" "YOUR_API_KEY" --project src/Atlas.Api
 
 `OPENAI_API_KEY` and `OpenAI__ApiKey` environment variables are also supported. API usage is billed through the API account, separately from ChatGPT. No key input is exposed in the browser.
 
-Provider/model changes are blocked while research is queued or running or a model call is active. Cancel or finish that work before changing the billing provider. Pending proposals do not prevent a provider change; approval uses the provider selected at approval time.
+Provider/model changes are blocked while research or import analysis is queued/running or a model call is active. Cancel or finish that work before changing the billing provider. Pending proposals do not prevent a provider change; approval uses the provider selected at approval time.
 
 ### Model behavior
 
@@ -109,6 +109,16 @@ Each research job creates a fresh Microsoft Agent Framework agent and performs o
 Returned source URLs must have appeared in the provider's web-search results or citation annotations. Model-invented URLs are discarded; a live research result without observed sources fails. This verifies source provenance, not that every claim is logically supported by its cited page. Excerpts are clearly labelled researcher paraphrases, and findings without supporting references are marked unverified/low confidence.
 
 Chat uses saved scoped evidence and history. It does not perform web search. When you explicitly ask it to research something, it can add pending proposals for your review. It cannot approve proposals or launch children by itself.
+
+## Import research from ChatGPT or personal notes
+
+Select the workspace root or any topic, then choose **Import research**. Upload an ordinary `.md` file or paste a research dump. Atlas saves the original, analyzes it in bounded chunks, and proposes nested topics with findings, decisions, hypotheses, rejected approaches, unresolved questions, and a brief describing where you left off.
+
+Review the proposed tree, rename or exclude branches, and associate material with existing topics before applying it. Imported evidence retains references to the original file's lines and is labelled unverified. Follow-up investigations enter the existing approval inbox; importing never launches them automatically.
+
+The **Imports** view preserves pending drafts, progress, failures, and completed imports. Repeated application is idempotent, and analysis failures retain the original file for an explicit retry. Use a connected model provider for semantic organization; Demo mode offers clearly labelled local Markdown organization.
+
+See [the import guide](docs/importing-research.md) and the [copyable ChatGPT export prompt](docs/chatgpt-research-export-prompt.md). No special export format is required. The current text limit is 1 MiB of UTF-8 data per import.
 
 ## Scope and conversation rules
 
@@ -145,7 +155,7 @@ Defaults in `src/Atlas.Api/appsettings.json`:
 | Maximum research depth, workspace root = 0 | 8 |
 | Maximum nodes per workspace | 200 |
 | Research runs per root topic, including descendants | 20 |
-| Model requests per root topic, including chat and descendants | 100 |
+| Model requests per root topic, including imports, chat, and descendants | 100 |
 | Proposed children per run | 4 maximum; live prompt returns up to 3 |
 | Research context | 32,000 characters |
 
@@ -162,6 +172,7 @@ This is a modular monolith: one API/worker process and one application database.
 - `Atlas.Api/Data`: persistence entities and EF Core model.
 - `Atlas.Api/Research`: scope construction, application operations, budgets, and durable worker.
 - `Atlas.Api/Providers`: Microsoft Agent Framework adapter, direct Responses transport, official ChatGPT OAuth, and demo provider.
+- `Atlas.Api/Ingestion`: durable Markdown imports, chunked organization, provenance, reviewed application, and continuation context.
 - `Atlas.Api/KnowledgeGraph`: optional Omnigraph projection.
 - `Atlas.Web`: React/Vite UI.
 - `tests/Atlas.Api.Tests`: actual HTTP/SQLite tests plus fake-transport provider tests.
@@ -196,6 +207,6 @@ See [verification results](docs/verification.md) for what was actually exercised
 
 This is for one person, one workspace, and one API instance. The workspace root represents your account concept; there is no multi-user login or public-hosted authorization layer. The server defaults to loopback addresses and local-origin checks.
 
-The schema uses EF `EnsureCreated` for a fresh V0 database. EF migrations, multiple API workers, document/PDF upload, deletion/moving of branches, export import, semantic cross-topic retrieval, graph revision review/merge, and scheduled refresh are not implemented. Source links and paraphrases are saved; full web pages are not archived.
+Fresh databases use EF `EnsureCreated`; an additive startup upgrade preserves existing V0 databases when adding import storage and provenance fields. A general EF migration history, multiple API workers, PDF/binary document ingestion, deletion/moving of branches, export restoration, semantic cross-topic retrieval, graph revision review/merge, and scheduled refresh are not implemented. Original imported Markdown is preserved; full web pages are not archived.
 
 Optional next work should follow actual use of the research loop: richer ingestion, reliable synthesis over large scopes, a migration path, and retrieval over the accumulated graph.

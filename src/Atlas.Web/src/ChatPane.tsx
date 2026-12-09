@@ -4,8 +4,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, errorMessage, nodeScope, safeUrl } from './api';
 import type { ChatMessage, ProviderInfo, ResearchNode, Scope } from './types';
+import type { SourceSelection } from './ImportResearch';
 
-export default function ChatPane({ selected, nodes, provider, onClose }: { selected: ResearchNode; nodes: ResearchNode[]; provider: ProviderInfo; onClose?: () => void }) {
+export default function ChatPane({ selected, nodes, provider, onClose, onSource }: { selected: ResearchNode; nodes: ResearchNode[]; provider: ProviderInfo; onClose?: () => void; onSource?: (selection: SourceSelection) => void }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [scope, setScope] = useState<Scope | null>(null);
   const [content, setContent] = useState('');
@@ -55,7 +56,7 @@ export default function ChatPane({ selected, nodes, provider, onClose }: { selec
       {loading ? <div className="chat-loading"><LoaderCircle className="spin" size={19}/><span>Opening conversation…</span></div> : messages.length === 0 ? <div className="chat-welcome"><span className="welcome-orbit"><Sparkles size={26}/></span><h3>Follow your curiosity.</h3><p>Ask a question, connect ideas, or make sense of what you’ve discovered.</p><div className="chat-suggestions">{prompts.map(prompt => <button key={prompt} disabled={!provider.configured} onClick={() => void send(prompt)}><span>{prompt}</span><ArrowUpRight size={13}/></button>)}</div><span className="chat-scope-note"><ShieldCheck size={13}/> Grounded in your selected scope</span></div> : messages.map(message => <article key={message.id} className={`chat-message ${message.role}`}>
         <div className="message-meta">{message.role === 'assistant' ? <><span className="mini-ai-avatar"><Sparkles size={11}/></span><strong>Atlas</strong></> : <><span className="user-avatar">Y</span><strong>You</strong></>}<span>{new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
         <div className="message-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href && safeUrl(href)} target="_blank" rel="noopener noreferrer">{children}</a> }}>{message.content}</ReactMarkdown></div>
-        {message.citations.length > 0 && <div className="message-citations">{message.citations.map((id, index) => { const source = sources.find(s => s.id === id); const href = source && safeUrl(source.url); return source && href ? <a key={id} href={href} target="_blank" rel="noopener noreferrer"><BookOpen size={11}/>{index + 1}. {source.title}</a> : null; })}</div>}
+        {message.citations.length > 0 && <div className="message-citations">{message.citations.map((id, index) => { const source = sources.find(s => s.id === id); const href = source && safeUrl(source.url); return source && href ? source.origin === 'importedMarkdown' && source.importId && onSource ? <button className="import-line-link" key={id} onClick={() => onSource({importId:source.importId!,fileName:source.title,startLine:source.startLine,endLine:source.endLine})}><FileText size={11}/>{index + 1}. Original · {source.title}</button> : <a key={id} href={href} target="_blank" rel="noopener noreferrer"><BookOpen size={11}/>{index + 1}. {source.title}{source.origin === 'importedCitation' && <span className="source-unverified-label">Unverified pointer</span>}</a> : null; })}</div>}
       </article>)}
       {pending && <div className="assistant-thinking"><span className="mini-ai-avatar"><Sparkles size={12}/></span><span>Looking through this scope</span><span className="typing-dots"><i/><i/><i/></span></div>}
       <div ref={bottom}/>
