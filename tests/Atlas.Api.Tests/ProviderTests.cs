@@ -236,9 +236,9 @@ public sealed class ProviderTests
     }
 
     [Theory]
-    [InlineData("research matter lattices", 1)]
-    [InlineData("Please investigate: bonded voxels", 1)]
-    [InlineData("What do we know about matter lattices?", 0)]
+    [InlineData("research evidence retrieval", 1)]
+    [InlineData("Please investigate: scoped retrieval", 1)]
+    [InlineData("What do we know about evidence retrieval?", 0)]
     public async Task Demo_chat_only_proposes_for_explicit_research_requests(string question, int expected)
     {
         using var fixture = new AuthFixture();
@@ -265,12 +265,12 @@ public sealed class ProviderTests
             Assert.False(body.RootElement.TryGetProperty("tools", out _));
             Assert.Contains("human approval", body.RootElement.GetProperty("instructions").GetString());
             var output = new ChatOutput("Proposed; approval is required.", ["allowed", "not-in-scope"],
-                [new("Matter lattice", "How should matter be represented?", "You requested a new investigation.")]);
+                [new("Evidence retrieval", "How should evidence be represented?", "You requested a new investigation.")]);
             return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(output) },
                 new { type = "response.completed", response = new { output = Array.Empty<object>() } });
         });
         var engine = new ResearchEngine(settings, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)));
-        var result = await engine.ChatAsync(new("Research matter lattices", "", "SOURCE [allowed] An existing source", []), default);
+        var result = await engine.ChatAsync(new("Research evidence retrieval", "", "SOURCE [allowed] An existing source", []), default);
         Assert.Equal(["allowed"], result.CitedSourceIds);
         Assert.Single(result.Proposals!);
     }
