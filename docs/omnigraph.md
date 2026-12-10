@@ -13,6 +13,7 @@ This adapter and the supplied configuration were verified with **Omnigraph 0.18.
 | Finding | `Finding` | `HasFinding` |
 | Research suggestion and decision | `ResearchProposal` | `ProposedUnder`, `BecameTopic` |
 | Chat message | `ConversationMessage` | `ConversationIn` |
+| Applied Markdown import | `ImportDocument` | `ImportedInto`; evidence sources point back through `ImportedFrom` |
 
 The root node also carries workspace instructions. Stable record and edge IDs let the adapter reconcile the complete state with a `merge` load without multiplying rows. It runs when data changes, checks again every 15 seconds, and supports an explicit sync request. V0 retains historical evidence and has no deletion endpoint.
 
@@ -30,13 +31,13 @@ omnigraph lint --schema infra/omnigraph/research.pg --query infra/omnigraph/quer
 omnigraph cluster validate --config infra/omnigraph
 ```
 
-Expected validation: two read queries, no lint errors, and six valid cluster resources. The default-deny notice for external Blob references is expected; this schema stores text and links, not external Blob cells.
+Expected validation: three read queries, no lint errors, and seven valid cluster resources. The default-deny notice for external Blob references is expected; this schema stores text and links, not external Blob cells.
 
 The source files are:
 
 - `infra/omnigraph/cluster.yaml`: graph, stored-query, and policy bindings.
 - `infra/omnigraph/research.pg`: typed graph schema.
-- `infra/omnigraph/queries.gq`: immediate child topics and source-backed evidence queries.
+- `infra/omnigraph/queries.gq`: immediate child topics, source-backed evidence, and imported-source provenance queries.
 - `infra/omnigraph/research.policy.yaml`: graph permissions.
 - `infra/omnigraph/cluster.policy.yaml`: separate operator permissions.
 
@@ -144,13 +145,31 @@ Check `GET /api/graph/status`. It reports `disabled`, `waiting`, `synced`, or `e
   "status": "synced",
   "graph": "research",
   "nodeCount": 7,
-  "detail": "Saved topics, findings, sources, decisions, and conversations are projected to Omnigraph."
+  "detail": "Saved topics, findings, source provenance, applied imports, decisions, and conversations are projected to Omnigraph."
 }
 ```
 
 The live response also includes `lastSyncedAt`. Omnigraph errors do not remove saved research or silently turn off approval requirements.
 
 ## Operation and limits
+
+### Upgrade an existing V0 graph
+
+V0.1 adds an `ImportDocument` type, provenance edges, and nullable provenance/category properties on `Source` and `Finding`. The nullable properties allow existing rows to remain valid. The next Atlas projection fills their values from the application database. Pending or failed imports are not projected.
+
+Original Markdown remains in Atlas's database. The graph stores its content hash, file name, line count, source URL, and topic associations. Source records retain their original/imported origin and line ranges; a pointer copied from a research dump is not relabelled as independently retrieved evidence.
+
+Deploy the updated configuration with your normal operator process. For the local setup above, stop the graph server cleanly, then preview and apply against its existing storage root:
+
+```bash
+omnigraph cluster plan --target "$atlas_graph_data" --config infra/omnigraph --as atlas-operator --json
+omnigraph cluster apply --target "$atlas_graph_data" --config infra/omnigraph --as atlas-operator --json
+omnigraph cluster status --target "$atlas_graph_data" --json
+```
+
+Restart the graph server after the apply converges and releases its lock, then request a new Atlas sync. A server-managed deployment can use the official registered-server `cluster plan/apply` workflow instead. Schema evolution and nullable properties are described in the [official schema reference](https://www.omnigraph.dev/docs/schema#schema-changes).
+
+### Storage behavior
 
 Stop the server cleanly before direct storage maintenance. A clean local shutdown releases its cluster lock. If a process exits uncertainly, inspect `cluster status`; establish that the recorded owner has stopped and all its I/O is settled before following the official exact-ID recovery procedure. Do not delete lock files or force-unlock a still-running writer. See the [cluster operations reference](https://github.com/ModernRelay/omnigraph/blob/v0.18.0/docs/user/clusters/index.md).
 
@@ -160,9 +179,9 @@ V0 also does not ingest graph edits back into SQL, run agents on database revisi
 
 ## Verified behavior
 
-A local integration run on 2026-12-09 used the checksum-verified 0.18.0 binaries, a fresh cluster, temporary credentials, and the real .NET API adapter. It verified:
+The original V0 integration run on 2026-12-09 used the checksum-verified 0.18.0 binaries, a fresh cluster, temporary credentials, and the real .NET API adapter. It verified:
 
-- Schema and both stored queries validated.
+- The original schema and its two stored queries validated.
 - Cluster plan/apply converged and released the initial lock.
 - The authenticated server admitted `atlas-app` graph access and denied its cluster inventory request with HTTP 403.
 - Atlas projected seven research nodes and their saved evidence, proposals, and conversations.
@@ -171,3 +190,5 @@ A local integration run on 2026-12-09 used the checksum-verified 0.18.0 binaries
 - Both server and API drained cleanly and exited with code 0.
 
 The automated .NET suite separately covers the application workflow and provider transport; the real-server run above verifies the Omnigraph projection.
+
+The V0.1 import verification additionally validated all three current queries and seven cluster resources, seeded evidence using the old V0 schema, and upgraded that existing graph without losing its source/finding rows. An actual API import remained absent from the projection while in draft, then appeared after application with an exact content hash, four source-provenance rows, and a decision category. Repeating the projection retained one import document and the same relationships. Importing created one pending proposal and zero research jobs. The graph server and API shut down cleanly. See [verification details](verification.md).

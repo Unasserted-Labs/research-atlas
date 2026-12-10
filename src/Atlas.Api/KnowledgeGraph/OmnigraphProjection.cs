@@ -11,6 +11,9 @@ namespace Atlas.Api.KnowledgeGraph;
 public sealed record GraphStatus(bool Enabled, string Status, string Graph,
     DateTime? LastSyncedAt, int NodeCount, string Detail);
 
+public sealed record GraphImport(string Id, string TargetNodeId, string FileName,
+    string ContentHash, int LineCount, DateTime UpdatedAt, string[] AppliedNodeIds);
+
 /// <summary>
 /// An optional, idempotent knowledge projection. SQL remains the durable source
 /// for work and approvals. After a restart the full current state is reconciled,
@@ -87,7 +90,12 @@ public sealed class OmnigraphProjection(
             var workspace = await db.Workspaces.AsNoTracking().SingleAsync(ct);
             var proposals = await db.Proposals.AsNoTracking().ToListAsync(ct);
             var messages = await db.Messages.AsNoTracking().ToListAsync(ct);
-            payload = BuildNdjson(workspace, nodes, proposals, messages);
+            // Drafts stay outside the accepted knowledge graph. The original Markdown
+            // stays in SQL; the graph records its immutable identity and provenance link.
+            var imports = await db.Set<MarkdownImport>().AsNoTracking().Where(i => i.Status == "applied")
+                .Select(i => new GraphImport(i.Id, i.TargetNodeId, i.FileName, i.ContentHash,
+                    i.LineCount, i.UpdatedAt, i.AppliedNodeIds)).ToListAsync(ct);
+            payload = BuildNdjson(workspace, nodes, proposals, messages, imports);
             nodeCount = nodes.Count;
         }
         finally { runtime.Writes.Release(); }
@@ -112,17 +120,28 @@ public sealed class OmnigraphProjection(
             throw new GraphProjectionException("Omnigraph did not confirm a published projection. Local research remains intact.");
         _lastHash = hash;
         _status = _status with { Status = "synced", LastSyncedAt = DateTime.UtcNow, NodeCount = nodeCount,
-            Detail = "Saved topics, findings, sources, decisions, and conversations are projected to Omnigraph." };
+            Detail = "Saved topics, findings, source provenance, applied imports, decisions, and conversations are projected to Omnigraph." };
     }
 
     public static string BuildNdjson(Workspace workspace, IReadOnlyList<ResearchNode> nodes,
-        IReadOnlyList<Proposal> proposals, IReadOnlyList<ChatMessage> messages)
+        IReadOnlyList<Proposal> proposals, IReadOnlyList<ChatMessage> messages,
+        IReadOnlyList<GraphImport>? imports = null)
     {
         var lines = new List<string>();
         var edges = new List<string>();
         void Node(string type, string id, object data) => lines.Add(JsonSerializer.Serialize(new { type, id, data }));
         void Edge(string edge, string from, string to) => edges.Add(JsonSerializer.Serialize(new
             { edge, id = $"{edge}:{from}:{to}", from, to, data = new { } }));
+        var importIds = (imports ?? []).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        var nodeIds = nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var import in (imports ?? []).OrderBy(i => i.Id))
+        {
+            Node("ImportDocument", import.Id, new { slug = import.Id, title = import.FileName,
+                contentHash = import.ContentHash, lineCount = import.LineCount,
+                sourceUrl = $"/api/imports/{import.Id}/source", importedAt = import.UpdatedAt.ToString("O") });
+            foreach (var id in import.AppliedNodeIds.Append(import.TargetNodeId).Where(nodeIds.Contains).Distinct().Order())
+                Edge("ImportedInto", import.Id, id);
+        }
         foreach (var node in nodes.OrderBy(n => n.Id))
         {
             Node("ResearchNode", node.Id, new { slug = node.Id, title = node.Title, question = node.Question,
@@ -131,12 +150,18 @@ public sealed class OmnigraphProjection(
             if (node.ParentId is not null) Edge("Contains", node.ParentId, node.Id);
             foreach (var source in node.Sources.OrderBy(s => s.Id))
             {
-                Node("Source", source.Id, new { slug = source.Id, title = source.Title, url = source.Url, excerpt = source.Excerpt });
+                Node("Source", source.Id, new { slug = source.Id, title = source.Title, url = source.Url,
+                    excerpt = source.Excerpt, origin = source.Origin, importId = source.ImportId,
+                    startLine = source.StartLine, endLine = source.EndLine, importedAt = source.ImportedAt?.ToString("O") });
                 Edge("HasSource", node.Id, source.Id);
+                if (source.ImportId is not null && importIds.Contains(source.ImportId))
+                    Edge("ImportedFrom", source.Id, source.ImportId);
             }
             foreach (var finding in node.Findings.OrderBy(f => f.Id))
             {
-                Node("Finding", finding.Id, new { slug = finding.Id, text = finding.Text, confidence = finding.Confidence });
+                Node("Finding", finding.Id, new { slug = finding.Id, text = finding.Text,
+                    confidence = finding.Confidence, kind = finding.Kind, importId = finding.ImportId,
+                    startLine = finding.StartLine, endLine = finding.EndLine });
                 Edge("HasFinding", node.Id, finding.Id);
                 foreach (var id in finding.SourceIds.Order()) Edge("Supports", id, finding.Id);
             }

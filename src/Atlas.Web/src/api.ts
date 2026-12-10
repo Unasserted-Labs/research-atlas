@@ -28,6 +28,8 @@ export const api = {
 };
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
 export function safeUrl(url: string): string | undefined {
+  // Only our saved import originals are allowed as local reference links.
+  if (/^\/api\/imports\/[0-9a-f-]{36}\/source(?:\?(?:startLine|endLine)=[1-9][0-9]*(?:&(?:startLine|endLine)=[1-9][0-9]*)?)?$/i.test(url)) return url;
   try { const result = new URL(url); return ['http:', 'https:'].includes(result.protocol) ? result.href : undefined; } catch { return undefined; }
 }
 export function nodeScope(nodes: ResearchNode[], rootId: string): ResearchNode[] {

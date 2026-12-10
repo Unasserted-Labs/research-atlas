@@ -27,3 +27,10 @@ jobs:
         working-directory: src/Atlas.Web
       - run: npm run build
         working-directory: src/Atlas.Web
+      - run: dotnet build src/Atlas.Api/Atlas.Api.csproj --no-restore --configuration Debug
+      - run: npm ci
+        working-directory: tests/Atlas.Browser
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/Atlas.Browser
+      - run: npm test
+        working-directory: tests/Atlas.Browser

@@ -1,5 +1,6 @@
 using Atlas.Api.Research;
 using Atlas.Api.Data;
+using Atlas.Api.Ingestion;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,6 +23,7 @@ public static class ProviderExtensions
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<ChatGptAuthService>();
         services.AddSingleton<IResearchEngine, ResearchEngine>();
+        services.AddSingleton<IImportPlanner, ImportPlanner>();
         return services;
     }
 
@@ -91,6 +93,8 @@ public static class ProviderExtensions
                 {
                     if (await db.Jobs.AnyAsync(x => x.Status == "queued" || x.Status == "running", ct))
                         throw new ProviderException("Finish or cancel queued and running research before changing provider settings.", 409);
+                    if (await db.Imports.AnyAsync(x => x.Status == "queued" || x.Status == "analyzing", ct))
+                        throw new ProviderException("Finish or cancel queued and analyzing imports before changing provider settings.", 409);
                     for (; slots < limits.Concurrency; slots++)
                         if (!runtime.Executions.Wait(0))
                             throw new ProviderException("Wait for the current chat or research response before changing provider settings.", 409);

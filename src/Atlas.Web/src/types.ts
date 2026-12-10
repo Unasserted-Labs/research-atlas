@@ -1,6 +1,6 @@
 export interface Workspace { id: string; rootNodeId: string; name: string; instructions: string; createdAt: string }
-export interface Finding { id: string; nodeId: string; text: string; sourceIds: string[]; confidence: 'high' | 'medium' | 'low'; createdAt: string }
-export interface Source { id: string; nodeId: string; title: string; url: string; excerpt: string; retrievedAt: string }
+export interface Finding { id: string; nodeId: string; text: string; sourceIds: string[]; confidence: 'high' | 'medium' | 'low'; createdAt: string; kind?: string; importId?: string | null; startLine?: number | null; endLine?: number | null }
+export interface Source { id: string; nodeId: string; title: string; url: string; excerpt: string; retrievedAt: string; origin?: 'web' | 'importedMarkdown' | 'importedCitation'; importedAt?: string | null; importId?: string | null; startLine?: number | null; endLine?: number | null }
 export interface ResearchNode { id: string; parentId: string | null; title: string; question: string; summary: string; kind: 'workspace' | 'topic'; status: 'idle' | 'queued' | 'researching' | 'complete' | 'failed'; depth: number; createdAt: string; updatedAt: string; findings: Finding[]; sources: Source[] }
 export interface Proposal { id: string; parentNodeId: string; title: string; question: string; rationale: string; status: 'pending' | 'approved' | 'rejected' | 'deferred'; createdAt: string; nodeId: string | null }
 export interface ResearchJob { id: string; nodeId: string; status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'; createdAt: string; startedAt: string | null; completedAt: string | null; error: string | null; provider: string }

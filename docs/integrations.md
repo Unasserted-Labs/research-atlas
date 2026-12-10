@@ -1,4 +1,4 @@
-# Research Atlas V0: model connections
+# Research Atlas V0.1: model connections
 
 V0 is a local, single-workspace application. The workspace root is independent of the model account you connect. Signing into ChatGPT authorizes inference; it does not import your ChatGPT conversations or create a multi-user Atlas login.
 
@@ -10,9 +10,11 @@ V0 is a local, single-workspace application. The workspace root is independent o
 | `chatgpt` | Microsoft Agent Framework backed by the official Sign in with ChatGPT Responses flow | The connected account's eligible ChatGPT plan allowance |
 | `openai` | Microsoft Agent Framework backed by the public OpenAI Responses API with a server-side API key | That API account's separate API billing |
 
-The application never automatically switches billing providers. A provider change is rejected while a research job is queued/running or a chat response is executing. Authentication, eligibility, quota, and temporary subscription-availability failures pause the selected live provider. Resolve the issue and explicitly save provider settings to resume. A failed or interrupted request is not automatically retried.
+The application never automatically switches billing providers. A provider change is rejected while research or import analysis is queued/running or a chat response is executing. Authentication, eligibility, quota, and temporary subscription-availability failures pause the selected live provider. Resolve the issue and explicitly save provider settings to resume. A failed or interrupted request is not automatically retried.
 
 All live research asks the provider to use hosted web search and return a JSON-schema result. Scoped chat uses the already saved research, without a new web search. When explicitly asked to investigate a new question, chat can create bounded pending proposals under the selected node; only human approval creates the child topic and research job. Ordinary questions do not create research work. Every live invocation goes through Microsoft Agent Framework's `AsAIAgent` and an `IChatClient` implementation. The custom transport exists to enforce the narrower ChatGPT subscription request contract; it is not an unofficial ChatGPT backend integration.
+
+Markdown import analysis uses the same selected connection and Agent Framework transport, with structured output and **no web-search tools**. It organizes the supplied document and references its original lines. It does not retrieve URLs copied into that document or promote them to verified sources. Each chunk/reconciliation request consumes the existing model-request allowance; applying a reviewed import creates pending follow-ups without making new research requests. Demo mode organizes actual Markdown locally and consumes no model allowance. See [the import guide](importing-research.md).
 
 ## Connect a ChatGPT subscription
 
