@@ -119,6 +119,8 @@ public static partial class AgentActionCatalog
             async (s, a, ct) => await App<CampaignApplication>(s).ControlAsync(a.Id, new("cancel", a.ExpectedVersion), ct)),
         Action<OperatorIdRequest<CampaignBudgetChange>>("campaign.budget", "Deliberately revise an investigation's allowance. Saving it does not resume work.", true, false,
             async (s, a, ct) => await App<CampaignApplication>(s).BudgetAsync(a.Id, a.Request, ct)),
+        Action<OperatorIdRequest<SetCampaignMilestoneRequest>>("campaign.milestone", "Set the next testable milestone within the same objective and approved research areas. Reassesses the current evidence without replacing the overall goal.", true, true,
+            async (s, a, ct) => await App<CampaignApplication>(s).SetMilestoneAsync(a.Id, a.Request, ct)),
         Action<OperatorCampaignAreaArgs>("campaign.decide", "Approve, reject or defer a proposed research area using owner-delegated authority. Approval authorizes its routine work.", true, true,
             async (s, a, ct) => await App<CampaignApplication>(s).DecideAsync(a.CampaignId, a.ScopeId, new(a.Decision, a.MaxTasks), ct)),
         Action<OperatorCampaignDiscussionArgs>("campaign.discuss", "Open an independent explanation chat about a proposed area.", true, false,

@@ -34,9 +34,11 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             var campaigns = await db.Set<ResearchCampaign>().AsNoTracking().Where(c => c.WorkspaceId == workspace.Id).ToListAsync(ct);
             foreach (var campaign in campaigns) CampaignApplication.StopClock(campaign);
             var campaignIds = campaigns.Select(c => c.Id).ToArray();
+            var reviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct);
+            await CampaignLifecycleLedger.PopulateLineageAsync(db, reviews, ct);
             return new
             {
-                FormatVersion = 9, ExportedAt = DateTime.UtcNow,
+                FormatVersion = 10, ExportedAt = DateTime.UtcNow,
                 State = new
                 {
                     Workspace = workspace, Nodes = nodes,
@@ -55,8 +57,14 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                 CampaignConversations = await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => campaignIds.Contains(l.CampaignId)).ToListAsync(ct),
                 CampaignInvocations = await db.Set<CampaignInvocation>().AsNoTracking().Where(i => campaignIds.Contains(i.CampaignId)).ToListAsync(ct),
                 CampaignEvidenceReceipts = await db.Set<CampaignEvidenceReceipt>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct),
-                CampaignReviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct),
+                CampaignReviews = reviews,
                 CampaignPolicies = await db.Set<CampaignPolicyState>().AsNoTracking().Where(p => campaignIds.Contains(p.CampaignId)).ToListAsync(ct),
+                CampaignMilestones = await db.Set<CampaignMilestone>().AsNoTracking().Where(m => campaignIds.Contains(m.CampaignId)).ToListAsync(ct),
+                CampaignHypotheses = await db.Set<CampaignHypothesis>().AsNoTracking().Where(h => campaignIds.Contains(h.CampaignId)).ToListAsync(ct),
+                CampaignExperiments = await db.Set<CampaignExperimentSpecification>().AsNoTracking().Where(e => campaignIds.Contains(e.CampaignId)).ToListAsync(ct),
+                CampaignExperimentResults = await db.Set<CampaignExperimentResult>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct),
+                CampaignResearchDecisions = await db.Set<CampaignResearchDecision>().AsNoTracking().Where(d => campaignIds.Contains(d.CampaignId)).ToListAsync(ct),
+                CampaignReviewLineage = await db.Set<CampaignReviewLineage>().AsNoTracking().Where(l => campaignIds.Contains(l.CampaignId)).ToListAsync(ct),
                 Messages = await db.Messages.AsNoTracking().Where(m => ids.Contains(m.NodeId)).OrderBy(m => m.CreatedAt).ToListAsync(ct),
                 Imports = imports.Select(i => new { Detail = ImportRules.Detail(i), i.Markdown, i.ContentHash, i.InstructionsHash, i.Attempt }).ToArray(),
                 Goals = await db.ResearchGoals.AsNoTracking().Where(g => g.WorkspaceId == workspace.Id).OrderBy(g => g.CreatedAt).ToListAsync(ct),

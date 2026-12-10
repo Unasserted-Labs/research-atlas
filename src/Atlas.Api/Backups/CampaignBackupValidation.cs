@@ -8,10 +8,10 @@ internal static class CampaignBackupValidation
     internal static IEnumerable<string> Ids(BackupSnapshot data) => data.Campaigns.Select(c => c.Id)
         .Concat(data.CampaignScopes.Select(s => s.Id)).Concat(data.CampaignTasks.Select(t => t.Id))
         .Concat(data.CampaignEvents.Select(e => e.Id)).Concat(data.CampaignConversations.Select(l => l.Id))
-        .Concat(CampaignObservabilityBackup.Ids(data));
+        .Concat(CampaignObservabilityBackup.Ids(data)).Concat(CampaignLifecycleBackup.Ids(data));
     internal static IEnumerable<object> Records(BackupSnapshot data) => data.Campaigns.Cast<object>()
         .Concat(data.CampaignScopes).Concat(data.CampaignTasks).Concat(data.CampaignEvents).Concat(data.CampaignConversations)
-        .Concat(CampaignObservabilityBackup.Records(data));
+        .Concat(CampaignObservabilityBackup.Records(data)).Concat(CampaignLifecycleBackup.Records(data));
 
     internal static void Validate(BackupSnapshot data)
     {
@@ -104,6 +104,7 @@ internal static class CampaignBackupValidation
         foreach (var link in data.CampaignConversations)
         { if (!campaigns.ContainsKey(link.CampaignId)) throw AtlasProblem.Invalid("A campaign conversation link references a missing objective."); Conversation(link.ConversationId); }
         CampaignObservabilityBackup.Validate(data);
+        CampaignLifecycleBackup.Validate(data);
         if (data.CampaignConversations.GroupBy(l => (l.CampaignId, l.ConversationId)).Any(g => g.Count() > 1)) throw AtlasProblem.Invalid("The backup repeats a linked campaign conversation.");
         foreach (var message in data.Messages)
         {
@@ -129,6 +130,7 @@ internal static class CampaignBackupValidation
     internal static void Remap(BackupSnapshot data, Func<string, string> map)
     {
         CampaignObservabilityBackup.Remap(data, map);
+        CampaignLifecycleBackup.Remap(data, map);
         string? Maybe(string? id) => id is null ? null : map(id);
         foreach (var campaign in data.Campaigns)
         {

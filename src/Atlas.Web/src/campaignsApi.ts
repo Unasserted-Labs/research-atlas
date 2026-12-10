@@ -37,15 +37,35 @@ export interface CampaignEvidenceReceipt {
   id: string; requestId: string; campaignId: string; nodeId: string; title: string; findingId?: string | null;
   status: 'received' | 'accepted' | 'evaluated' | 'applied' | 'rejected'; receivedAt: string; acceptedAt?: string | null; evaluatedAt?: string | null; appliedAt?: string | null; rejectedAt?: string | null; lastReviewId?: string | null; assessment?: string;
 }
+export interface CampaignReusedEvidenceAssessment {
+  receiptId: string; findingId: string; priorReviewId: string; title: string; evaluatedAt: string;
+  assessment: string; reviewSummary: string; reviewSummaryTruncated: boolean; provenance: string;
+}
 export interface CampaignReview {
   id: string; phase: string; status: string; summary: string; decisionRationale: string;
   includedEvidenceIds: string[]; evaluatedEvidenceIds: string[]; appliedEvidenceIds: string[]; omittedEvidenceIds: string[];
+  investigationTaskIds?: string[]; newInvestigationTaskIds?: string[]; freshResearchPerformed?: boolean | null;
+  reusedEvidenceAssessments?: CampaignReusedEvidenceAssessment[];
   createdAt: string; completedAt?: string | null;
 }
+export interface CampaignPolicy {
+  source: 'global' | 'explicit' | 'legacy'; enableModelCallLimit: boolean; enableResearchCallLimit: boolean; enableTaskLimit: boolean; enableDurationLimit: boolean;
+  maxModelCalls: number | null; maxResearchCalls: number | null; maxTasks: number | null; maxDurationMinutes: number | null; stopOnNoProgress: boolean; noProgressRoundLimit: number;
+}
+export interface CampaignMilestone { id: string; title: string; question: string; status: string; successCriteria: string; outcomeSummary: string; createdAt: string; updatedAt: string }
+export interface CampaignHypothesis { id: string; milestoneId?: string | null; title: string; statement: string; status: string; evidenceReceiptIds: string[]; limitations: string }
+export interface CampaignExperiment {
+  id: string; milestoneId?: string | null; hypothesisId?: string | null; nodeId: string; title: string; question: string; setup: string; procedure: string;
+  measurements: string; successCriteria: string; failureCriteria: string; limitations: string; requiredArtifacts: string[];
+  priorExperimentId?: string | null; repeatReason?: string | null; status: string; createdAt: string;
+}
+export interface CampaignDecision { id: string; milestoneId?: string | null; action: 'reuse' | 'investigate' | 'experiment' | 'implement' | 'reconsider' | 'conclude' | 'blocked'; rationale: string; question: string; reviewId: string; createdAt: string }
+export interface CampaignExperimentResult { id: string; campaignId: string; experimentId: string; receiptId: string; claimedOutcome: string; observedOutcome: string; codeRevision?: string | null; limitations: string; artifactUrls: string[]; receivedAt: string }
+export interface CampaignLifecycle { milestones: CampaignMilestone[]; hypotheses: CampaignHypothesis[]; experiments: CampaignExperiment[]; results?: CampaignExperimentResult[]; decisions: CampaignDecision[]; currentMilestoneId?: string | null; nextAction?: CampaignDecision | null }
 export interface CampaignDetail {
   campaign: ResearchCampaign; scopes: CampaignScope[]; tasks: CampaignTask[]; events: CampaignEvent[];
   conversations?: { id: string; campaignId: string; conversationId: string; createdAt: string }[];
-  accounting?: CampaignAccounting; evidenceReceipts?: CampaignEvidenceReceipt[]; reviews?: CampaignReview[];
+  accounting?: CampaignAccounting; evidenceReceipts?: CampaignEvidenceReceipt[]; reviews?: CampaignReview[]; policy?: CampaignPolicy; lifecycle?: CampaignLifecycle;
 }
 export const defaultCampaignBudget: CampaignBudget = { maxModelCalls:12, maxResearchCalls:6, maxTasks:8, maxDurationMinutes:30 };
 export const campaignLabels: Record<CampaignStatus, string> = {queued:'Preparing research',running:'Research in progress',awaitingApproval:'Needs your approval',paused:'Paused',concluded:'Conclusion reached',needsExperiment:'An experiment is needed',budgetExhausted:'Budget reached',noProgress:'Needs a new direction',failed:'Needs attention',cancelled:'Cancelled'};
@@ -59,5 +79,6 @@ export const campaignsApi = {
   budget: (campaign: ResearchCampaign, budget: CampaignBudget, contextProfile?: ContextProfile) => request<CampaignDetail>(`/campaigns/${campaign.id}/budget`,{method:'POST',body:JSON.stringify({expectedVersion:campaign.version,...budget,contextProfile})}),
   discuss: (campaignId: string, scopeId: string) => request<Conversation>(`/campaigns/${campaignId}/scopes/${scopeId}/discussion`,{method:'POST',body:'{}'}),
   link: (campaignId: string, conversationId: string) => request<CampaignDetail>(`/campaigns/${campaignId}/conversations`,{method:'POST',body:JSON.stringify({conversationId})}),
+  milestone: (campaign: ResearchCampaign, value: { title: string; question: string; successCriteria: string }) => request<CampaignDetail>(`/campaigns/${campaign.id}/milestones`, { method: 'POST', body: JSON.stringify({ expectedVersion: campaign.version, ...value }) }),
 };
 export function activeMinutes(campaign: ResearchCampaign) { return (campaign.activeSeconds + (campaign.activeSince ? Math.max(0, (Date.now() - serverDate(campaign.activeSince).getTime()) / 1000) : 0)) / 60; }

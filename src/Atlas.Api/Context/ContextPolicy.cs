@@ -76,6 +76,11 @@ public sealed class ContextPolicy(IConfiguration configuration, IResearchEngine 
         return id;
     }
     public static int EstimateTokens(string? text) => string.IsNullOrEmpty(text) ? 0 : checked((Encoding.UTF8.GetByteCount(text) + 2) / 3);
+    // A structured campaign payload becomes a JSON string in Responses input.content.
+    // Account for that outer escaping as well as the inner structured value, matching
+    // the conservative serialized-request guard at the actual provider boundary.
+    internal static int EstimateStructuredPromptTokens(object value) => EstimateTokens(
+        JsonSerializer.Serialize(JsonSerializer.Serialize(value, PromptJson), PromptJson));
     public static string Message(string? text)
     {
         // Whitespace, indentation and trailing newlines may be meaningful research material.

@@ -9,7 +9,7 @@ export interface AgentSubmission { id: string; grantId: string; scopeNodeId: str
 interface AgentPayload { idempotencyKey: string; nodeId?: string | null }
 export interface AgentCampaignBudget { maxModelCalls: number; maxResearchCalls: number; maxTasks: number; maxDurationMinutes: number }
 export interface AgentCampaignPayload extends AgentPayload { title: string; objective: string; budget: AgentCampaignBudget; contextProfile?: ContextProfile }
-export interface AgentExperimentPayload extends AgentPayload { title: string; question: string; setup: string; procedure: string; expectedOutcome: string; observedOutcome: string; outcome: 'passed' | 'failed' | 'inconclusive'; artifactUrls: string[]; codeRevision?: string | null; limitations?: string | null; campaignId?: string | null }
+export interface AgentExperimentPayload extends AgentPayload { title: string; question: string; setup: string; procedure: string; expectedOutcome: string; observedOutcome: string; outcome: 'passed' | 'failed' | 'inconclusive'; artifactUrls: string[]; codeRevision?: string | null; limitations?: string | null; campaignId?: string | null; experimentId?: string | null; milestoneId?: string | null }
 export interface AgentInvestigationPayload extends AgentPayload { title: string; question: string; rationale: string }
 export interface AgentEvidencePayload extends AgentPayload { title: string; text: string; kind: string; url?: string | null }
 export interface AgentImportPayload extends AgentPayload { fileName: string; markdown: string; instructions?: string | null }

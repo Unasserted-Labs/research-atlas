@@ -5,12 +5,18 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Atlas.Api.Campaigns;
+using Atlas.Api.Context;
+using Atlas.Api.Data;
 using Atlas.Api.Providers;
 using Atlas.Api.Research;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Atlas.Api.Tests;
@@ -263,6 +269,242 @@ public sealed class ProviderTests
         var output = await engine.ChatAsync(new(question, "", "", []), default);
         Assert.Equal(expected, output.Proposals?.Count ?? 0);
         Assert.Contains("demo", output.Content);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Demo_campaign_retains_reported_experiments_without_repeating_or_verifying_them(bool sameMilestone)
+    {
+        using var fixture = new AuthFixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = fixture.Directory }).Build();
+        var engine = new ResearchEngine(new ProviderSettings(config), fixture.Auth, config,
+            new FixedClientFactory(new HttpClient(new StubHandler(_ => throw new InvalidOperationException("Demo must not make a network call")))));
+        var milestone = new CampaignMilestone { Title = "Preserve moved references", Question = "Do citation identifiers survive a document move?", SuccessCriteria = "Every citation remains resolvable." };
+        var experiment = new CampaignExperimentSpecification { MilestoneId = sameMilestone ? milestone.Id : Guid.NewGuid().ToString(), Status = "reported" };
+        var receiptId = Guid.NewGuid().ToString();
+        var input = new CampaignReviewInput(new() { ScopeNodeId = "root", Objective = "Retain source provenance throughout an evolving archive." }, "",
+            new(["root"], [], 0, 0, false, "", []), [], [new() { Status = "completed", Question = "Which identity rules preserve references?" }])
+        {
+            Lifecycle = new([milestone], [], [experiment], [new() { ExperimentId = experiment.Id, ReceiptId = receiptId, ClaimedOutcome = "passed", ObservedOutcome = "One reference was lost." }], [], milestone.Id, null),
+            AcceptedEvidence = new([new(receiptId, "request", "finding", "Archive move report", "An unverified agent report claims pass but records a lost reference.", true, DateTime.UtcNow)], [])
+        };
+        var output = await engine.ReviewCampaignAsync(input, default);
+        Assert.Empty(output.Conclusion);
+        Assert.Equal("Retain source provenance throughout an evolving archive.", input.Campaign.Objective);
+        if (sameMilestone)
+        {
+            Assert.Equal("noProgress", output.Status); Assert.Equal("blocked", output.NextDecision?.Action);
+            Assert.Empty(output.Experiments); Assert.Empty(output.Scopes); Assert.Empty(output.Tasks);
+            var assessment = Assert.Single(output.EvidenceAssessments);
+            Assert.Equal(receiptId, assessment.ReceiptId); Assert.Equal("evaluated", assessment.Disposition);
+            Assert.Contains("unverified", assessment.Assessment); Assert.Equal("blocked", output.MilestoneAssessment?.Status);
+            Assert.Equal(milestone.Id, output.MilestoneAssessment?.MilestoneId);
+        }
+        else
+        {
+            Assert.Equal("needsExperiment", output.Status); Assert.Equal("experiment", output.NextDecision?.Action);
+            Assert.Equal(milestone.Question, Assert.Single(output.Experiments).Question);
+            Assert.Null(output.MilestoneAssessment);
+        }
+    }
+
+    [Theory]
+    [InlineData('x', 47000, true)]
+    [InlineData('\\', 30000, false)]
+    public async Task Accepted_report_packet_and_work_ledger_fit_the_actual_nested_responses_envelope(char fill, int length, bool complete)
+    {
+        using var host = new CampaignHost(); using var owner = host.CreateClient(); var setup = await host.Setup(owner);
+        using var scope = host.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        var campaign = new ResearchCampaign { WorkspaceId = setup.Workspace, ScopeNodeId = setup.Root, ConversationId = setup.Conversation,
+            Objective = "Assess the archive durability measurements.", Provider = "openai", Model = "test-model", Phase = "synthesizing" };
+        var finding = new Finding { NodeId = setup.Root, Kind = "experiment", Text = new string(fill, length) };
+        var receipt = new CampaignEvidenceReceipt { CampaignId = campaign.Id, NodeId = setup.Root, FindingId = finding.Id, RequestId = "escaped-report",
+            Title = "Recorded durability result", Status = "accepted", AcceptedAt = DateTime.UtcNow };
+        db.AddRange(campaign, finding, receipt); await db.SaveChangesAsync();
+        var packet = await CampaignEvidenceLedger.PrepareAsync(db, campaign, 64000, default, inputTokenBudget: 22000);
+        Assert.Equal(complete, Assert.Single(packet.Evidence).Complete);
+        using var fixture = new AuthFixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = fixture.Directory, ["OpenAI:ApiKey"] = "test-api-key" }).Build();
+        var settings = new ProviderSettings(config); settings.Update("openai", "test-model");
+        var dispatches = 0;
+        var handler = new StubHandler(async request =>
+        {
+            dispatches++; var serialized = await request.Content!.ReadAsStringAsync();
+            Assert.True(ContextPolicy.EstimateTokens(serialized) <= 32768);
+            using var envelope = JsonDocument.Parse(serialized);
+            using var prompt = JsonDocument.Parse(envelope.RootElement.GetProperty("input")[0].GetProperty("content").GetString()!);
+            var supplied = prompt.RootElement.GetProperty("AcceptedExperimentReports")[0];
+            Assert.Equal(packet.Evidence[0].Text, supplied.GetProperty("Text").GetString());
+            Assert.Equal(complete, supplied.GetProperty("Complete").GetBoolean());
+            var result = new CampaignReview("noProgress", "The packet coverage is explicit.", "", "", [], [], [], [])
+            { NextDecision = new("blocked", "Keep unread evidence pending until a complete assessment is possible.", "", []) };
+            return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(result) },
+                new { type = "response.completed", response = new { id = "encoded-packet", output = Array.Empty<object>(), usage = new { input_tokens = 123, output_tokens = 20 } } });
+        });
+        var engine = new ResearchEngine(settings, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)));
+        var areas = Enumerable.Range(0, 20).Select(_ => new CampaignScope { NodeId = setup.Root, Status = "approved",
+            Question = new string('\\', 1000), Boundaries = new string('\\', 1000) }).ToArray();
+        var tasks = Enumerable.Range(0, 60).Select(_ => new CampaignTask { NodeId = setup.Root, Status = "completed",
+            Question = new string('\\', 800), Summary = new string('\\', 1600) }).ToArray();
+        var input = new CampaignReviewInput(campaign, "Use controlled measurements and preserve limitations.", new([setup.Root], [], 1, 0, false, "", []), areas, tasks)
+        {
+            AcceptedEvidence = packet, InputTokenBudget = 32768, ModelContextTokens = 65536, OutputReserveTokens = 8192,
+            Knowledge = new((_, _, _) => throw new InvalidOperationException("This response does not request a lookup."), _ => Task.CompletedTask)
+        };
+        var output = await engine.ReviewCampaignAsync(input, default);
+        Assert.Equal(1, dispatches); Assert.True(output.IncludedTaskIds.Count < tasks.Length);
+        Assert.Contains("some campaign history was omitted", output.Summary);
+        Assert.Equal(length, (await db.Findings.AsNoTracking().SingleAsync()).Text.Length);
+    }
+
+    [Theory]
+    [InlineData(40000, false)]
+    [InlineData(32000, true)]
+    public async Task Batched_campaign_carries_a_prior_failure_into_the_actual_next_request_without_claiming_a_raw_reread(int reportLength, bool verifyBackup)
+    {
+        using var host = new CampaignHost(); using var owner = host.CreateClient(); var setup = await host.Setup(owner);
+        using var worker = host.Worker(); using var auth = new AuthFixture();
+        const string criticalFailure = "The acknowledged final record was lost after restart; the buffered-write durability claim failed.";
+        const string laterObservation = "The explicit-flush variant retained every acknowledged record in this controlled trial.";
+        var firstText = new string('x', reportLength - criticalFailure.Length) + criticalFailure;
+        var secondText = new string('y', reportLength - laterObservation.Length) + laterObservation;
+        string campaignId, firstReceiptId, secondReceiptId, firstFindingId;
+        using (var scope = host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+            var campaign = new ResearchCampaign { WorkspaceId = setup.Workspace, ScopeNodeId = setup.Root, ConversationId = setup.Conversation,
+                Objective = "Compare the controlled archive durability reports and retain the observed limitations.", Provider = host.Engine.Info.Mode,
+                Model = host.Engine.Info.Model, Phase = "synthesizing" };
+            var first = new Finding { NodeId = setup.Root, Kind = "experiment", Confidence = "low", Text = firstText };
+            var second = new Finding { NodeId = setup.Root, Kind = "experiment", Confidence = "low", Text = secondText };
+            var receipt1 = new CampaignEvidenceReceipt { CampaignId = campaign.Id, NodeId = setup.Root, FindingId = first.Id,
+                RequestId = "buffered-write-result", Title = "Buffered write trial", Status = "accepted", AcceptedAt = DateTime.UtcNow.AddMinutes(-2) };
+            var receipt2 = new CampaignEvidenceReceipt { CampaignId = campaign.Id, NodeId = setup.Root, FindingId = second.Id,
+                RequestId = "explicit-flush-result", Title = "Explicit flush trial", Status = "accepted", AcceptedAt = DateTime.UtcNow.AddMinutes(-1) };
+            db.AddRange(campaign, first, second, receipt1, receipt2); await db.SaveChangesAsync();
+            campaignId = campaign.Id; firstReceiptId = receipt1.Id; secondReceiptId = receipt2.Id; firstFindingId = first.Id;
+        }
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = auth.Directory, ["OpenAI:ApiKey"] = "test-api-key" }).Build();
+        var selection = new ProviderSettings(config); selection.Update("openai", "test-model"); var dispatches = 0;
+        var handler = new StubHandler(async request =>
+        {
+            var number = Interlocked.Increment(ref dispatches); var serialized = await request.Content!.ReadAsStringAsync();
+            Assert.True(ContextPolicy.EstimateTokens(serialized) <= 32768);
+            using var envelope = JsonDocument.Parse(serialized);
+            using var prompt = JsonDocument.Parse(envelope.RootElement.GetProperty("input")[0].GetProperty("content").GetString()!);
+            var reports = prompt.RootElement.GetProperty("AcceptedExperimentReports").EnumerateArray().ToArray();
+            var complete = Assert.Single(reports, r => r.GetProperty("Complete").GetBoolean());
+            CampaignReview output;
+            if (number == 1)
+            {
+                Assert.Equal(firstReceiptId, complete.GetProperty("ReceiptId").GetString());
+                Assert.EndsWith(criticalFailure, complete.GetProperty("Text").GetString());
+                Assert.Empty(prompt.RootElement.GetProperty("PriorExperimentAssessments").EnumerateArray());
+                output = new("continue", criticalFailure + " Compare the remaining report before choosing the next step.", "", "", [], [], [], [])
+                { EvidenceAssessments = [new(firstReceiptId, "evaluated", criticalFailure + " This reported failure was not independently reproduced.")] };
+            }
+            else
+            {
+                Assert.Equal(2, number); Assert.Equal(secondReceiptId, complete.GetProperty("ReceiptId").GetString());
+                var oldRaw = Assert.Single(reports, r => r.GetProperty("ReceiptId").GetString() == firstReceiptId);
+                Assert.False(oldRaw.GetProperty("Complete").GetBoolean()); Assert.DoesNotContain(criticalFailure, oldRaw.GetProperty("Text").GetString());
+                var carried = Assert.Single(prompt.RootElement.GetProperty("PriorExperimentAssessments").EnumerateArray());
+                Assert.Equal(firstReceiptId, carried.GetProperty("ReceiptId").GetString()); Assert.Equal(firstFindingId, carried.GetProperty("FindingId").GetString());
+                Assert.Contains(criticalFailure, carried.GetProperty("Assessment").GetString()); Assert.Contains(criticalFailure, carried.GetProperty("ReviewSummary").GetString());
+                Assert.False(string.IsNullOrWhiteSpace(carried.GetProperty("PriorReviewId").GetString()));
+                Assert.NotEqual(default, carried.GetProperty("EvaluatedAt").GetDateTime());
+                Assert.Contains("not a new reading", carried.GetProperty("Provenance").GetString());
+                output = new("concluded", "The earlier failure and current controlled result distinguish the two write paths.",
+                    "Prefer explicit flush for the next bounded prototype; reuse the prior failure assessment without claiming an independent replay.", "", [], [], [], [])
+                {
+                    EvidenceAssessments = [new(secondReceiptId, "applied", laterObservation + " This remains an externally reported trial.")],
+                    NextDecision = new("conclude", "The carried earlier assessment rejects the buffered claim; the newly read report supports the bounded correction.", "", [firstReceiptId, secondReceiptId]),
+                    Hypotheses = [new(null, "Buffered-write durability", "Acknowledging buffered writes is sufficient for restart durability.", "contradicted",
+                        [firstReceiptId, secondReceiptId], "The earlier report is reused through its derived assessment; neither trial was independently verified.")]
+                };
+            }
+            return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(output) },
+                new { type = "response.completed", response = new { id = "batch-" + number, output = Array.Empty<object>(), usage = new { input_tokens = 100, output_tokens = 20 } } });
+        });
+        var engine = new ResearchEngine(selection, auth.Auth, config, new FixedClientFactory(new HttpClient(handler)));
+        host.Lead.Handler = engine.ReviewCampaignAsync;
+        await worker.StartAsync(default);
+        try
+        {
+            CampaignDetail? done = null;
+            for (var attempt = 0; attempt < 400; attempt++)
+            {
+                var detail = (await owner.GetFromJsonAsync<CampaignDetail>($"/api/campaigns/{campaignId}"))!;
+                Assert.True(detail.Campaign.Status != "failed", detail.Campaign.Error);
+                if (detail.Campaign.Status == "concluded") { done = detail; break; }
+                await Task.Delay(25);
+            }
+            Assert.NotNull(done); Assert.Equal(2, dispatches); Assert.Equal(0, done.Campaign.ResearchCallsUsed);
+            var firstReview = Assert.Single(done.Reviews, r => r.EvaluatedEvidenceIds.Contains(firstReceiptId));
+            var finalReview = Assert.Single(done.Reviews, r => r.EvaluatedEvidenceIds.Contains(secondReceiptId));
+            var snapshot = Assert.Single(finalReview.ReusedEvidenceAssessments); Assert.Equal(firstReview.Id, snapshot.PriorReviewId);
+            Assert.Equal(firstReceiptId, snapshot.ReceiptId); Assert.DoesNotContain(firstReceiptId, finalReview.IncludedEvidenceIds);
+            Assert.DoesNotContain(firstReceiptId, finalReview.EvaluatedEvidenceIds); Assert.DoesNotContain(firstReceiptId, finalReview.AppliedEvidenceIds);
+            Assert.Equal(firstReview.Id, done.EvidenceReceipts.Single(r => r.Id == firstReceiptId).LastReviewId);
+            Assert.All(done.EvidenceReceipts, r => Assert.Equal("applied", r.Status));
+            Assert.Equal(2, done.Lifecycle!.NextAction!.EvidenceReceiptIds.Length);
+            Assert.Equal("contradicted", Assert.Single(done.Lifecycle.Hypotheses).Status);
+            using var scope = host.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+            Assert.Equal(firstText, (await db.Findings.AsNoTracking().SingleAsync(f => f.Id == firstFindingId)).Text);
+            var campaign = await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == campaignId);
+            var unsupportedReview = new CampaignReviewReceipt { CampaignId = campaignId, ObjectiveVersion = 1 };
+            var unsupported = new CampaignReview("concluded", "A historical receipt alone is not supplied evidence.", "Unsupported reuse.", "", [], [], [], [])
+            { NextDecision = new("conclude", "This attempts to use an assessment that was not in the model packet.", "", [firstReceiptId]) };
+            await CampaignEvidenceLedger.CompleteReviewUnderGateAsync(db, campaign, unsupportedReview, unsupported, CampaignEvidencePacket.Empty, new HashSet<string>(), default);
+            Assert.Empty(unsupportedReview.ReusedEvidenceAssessments);
+            var unsupportedError = await Assert.ThrowsAsync<AtlasProblem>(() => CampaignLifecycleLedger.ApplyReviewUnderGateAsync(db, campaign,
+                unsupportedReview, unsupported, null, new HashSet<string> { setup.Root }, [], default));
+            Assert.Contains("actually supplied", unsupportedError.Message);
+            if (!verifyBackup) return; // The legacy backup contract caps each stored finding at 32k characters.
+            var backup = (await owner.GetFromJsonAsync<JsonElement>("/api/export"))!;
+            var validation = await owner.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup });
+            Assert.True(validation.IsSuccessStatusCode, await validation.Content.ReadAsStringAsync());
+            foreach (var corruption in new[] { "foreignReview", "missingRawEvaluation", "wrongFindingType" })
+            {
+                var broken = JsonNode.Parse(backup.GetRawText())!.AsObject();
+                var reviews = broken["campaignReviews"]!.AsArray();
+                var later = reviews.Single(r => r!["reusedEvidenceAssessments"]!.AsArray().Count > 0)!;
+                var prior = reviews.Single(r => r!["id"]!.GetValue<string>() == snapshot.PriorReviewId)!;
+                var carried = later["reusedEvidenceAssessments"]![0]!;
+                if (corruption == "foreignReview")
+                {
+                    var foreignCampaign = broken["campaigns"]![0]!.DeepClone(); var foreignCampaignId = Guid.NewGuid().ToString();
+                    foreignCampaign["id"] = foreignCampaignId; broken["campaigns"]!.AsArray().Add(foreignCampaign);
+                    var foreignReview = prior.DeepClone(); var foreignReviewId = Guid.NewGuid().ToString();
+                    foreignReview["id"] = foreignReviewId; foreignReview["campaignId"] = foreignCampaignId;
+                    foreignReview["includedEvidenceIds"] = new JsonArray(); foreignReview["evaluatedEvidenceIds"] = new JsonArray(); foreignReview["appliedEvidenceIds"] = new JsonArray();
+                    foreignReview["omittedEvidenceIds"] = new JsonArray(); reviews.Add(foreignReview); carried["priorReviewId"] = foreignReviewId;
+                }
+                else if (corruption == "missingRawEvaluation") prior["evaluatedEvidenceIds"] = new JsonArray();
+                else carried["findingId"] = setup.Conversation;
+                var rejected = await owner.PostAsJsonAsync("/api/workspaces/restore", new { backup = broken });
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+                Assert.Equal(1, await db.Workspaces.CountAsync());
+            }
+            var restoredResponse = await owner.PostAsJsonAsync("/api/workspaces/restore", new { backup });
+            Assert.True(restoredResponse.IsSuccessStatusCode, await restoredResponse.Content.ReadAsStringAsync());
+            var restored = await restoredResponse.Content.ReadFromJsonAsync<JsonElement>(); var workspace = restored.GetProperty("workspace").GetProperty("id").GetString()!;
+            using var copy = host.CreateClient(); copy.DefaultRequestHeaders.Add("X-Atlas-Workspace", workspace);
+            var exported = (await copy.GetFromJsonAsync<JsonElement>("/api/export"))!;
+            var restoredCampaignId = exported.GetProperty("campaigns")[0].GetProperty("id").GetString()!;
+            var restoredDetail = (await copy.GetFromJsonAsync<CampaignDetail>($"/api/campaigns/{restoredCampaignId}"))!;
+            var copiedSnapshot = Assert.Single(restoredDetail.Reviews.SelectMany(r => r.ReusedEvidenceAssessments));
+            Assert.NotEqual(snapshot.ReceiptId, copiedSnapshot.ReceiptId); Assert.NotEqual(snapshot.FindingId, copiedSnapshot.FindingId);
+            Assert.NotEqual(snapshot.PriorReviewId, copiedSnapshot.PriorReviewId); Assert.Equal(snapshot.Assessment, copiedSnapshot.Assessment);
+            Assert.Contains(restoredDetail.Reviews, r => r.Id == copiedSnapshot.PriorReviewId && r.EvaluatedEvidenceIds.Contains(copiedSnapshot.ReceiptId));
+            validation = await copy.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup = exported });
+            Assert.True(validation.IsSuccessStatusCode, await validation.Content.ReadAsStringAsync());
+        }
+        finally { await worker.StopAsync(default); }
     }
 
     [Fact]

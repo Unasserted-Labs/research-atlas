@@ -50,7 +50,7 @@ Approve new areas and meaningful changes of direction. The proposal should expla
 - **Reject:** record that you do not want to pursue that direction.
 - **Discuss:** ask for an explanation without authorizing work.
 
-Approvals establish scope. Emergency ceilings limit how long an approved run can continue if it gets stuck or unusually expensive. They are configured once in Settings, not negotiated for every task. A campaign also stops when the question is answered, an experiment is needed, or repeated work adds no useful progress.
+Approvals establish scope. Optional owner ceilings limit calls, tasks, or active time and are configured once in Settings. New installations leave these ceilings disabled. Independent no-progress detection stops repeated work without new evidence or a meaningful decision. A campaign also stops when the question is answered or an experiment is needed.
 
 ## Pause, experiment, and continue
 
@@ -66,7 +66,9 @@ After saving the results, send `/resume` or choose **Resume**. Atlas reassesses 
 
 ## What usage and coverage mean
 
-The defaults allow 96 model attempts, 64 research-enabled attempts, 48 tasks, and 180 active minutes per new objective. Summary maintenance has a separate shared limit of 100 calls per UTC day. A research-enabled attempt can contain multiple provider web searches. Reported token/search usage is shown when available; unknown usage is not treated as zero. Atlas preserves a final synthesis opportunity instead of spending every available call on searching.
+New objectives follow global preferences, with optional ceilings disabled on new installations. Existing configured ceilings are retained during migration. No-progress detection defaults to three rounds. Summary maintenance has a separate shared limit of 100 calls per UTC day. Usage is broken down by purpose; research-enabled calls are a subset of total model calls, and external experiments are separate. A research-enabled attempt can contain multiple provider searches. Reported token/search usage is shown when available; unknown usage is not treated as zero. When a finite model ceiling is enabled, Atlas preserves a final synthesis opportunity.
+
+Each research brief also identifies the evidence it included, evaluated, applied, or omitted and whether newly completed investigations contributed to it. Accepting a report does not prove that it informed a decision. Open the report receipt to see its actual handoff state and assessment.
 
 Context estimates use UTF-8 bytes divided by three, not a provider tokenizer. When a model's capacity is configured, automatic context uses it with output space reserved; otherwise the input fallback is 65,536 estimated tokens. That fallback is an application allowance, not proof of a provider's capacity. The full request is checked before sending, and a question that does not fit is rejected with an explanation instead of being shortened silently.
 

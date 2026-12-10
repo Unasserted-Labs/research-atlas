@@ -127,6 +127,7 @@ public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignSc
     public CampaignPolicyDetail? Policy { get; init; }
     public IReadOnlyList<CampaignEvidenceReceipt> EvidenceReceipts { get; init; } = [];
     public IReadOnlyList<CampaignReviewReceipt> Reviews { get; init; } = [];
+    public CampaignLifecycle? Lifecycle { get; init; }
 }
 
 public record ProposedCampaignScope(string NodeId, bool CreateTopic, string Title, string Description, string Question,
@@ -140,6 +141,7 @@ public record CampaignReviewInput(ResearchCampaign Campaign, string Instructions
     public int? ModelContextTokens { get; init; }
     public int OutputReserveTokens { get; init; } = 8192;
     public CampaignEvidencePacket AcceptedEvidence { get; init; } = CampaignEvidencePacket.Empty;
+    public CampaignLifecycle Lifecycle { get; init; } = CampaignLifecycle.Empty;
 }
 public record CampaignReview(string Status, string Summary, string Conclusion, string PrototypeBrief,
     IReadOnlyList<string> CitedSourceIds, IReadOnlyList<string> OpenQuestions,
@@ -148,6 +150,14 @@ public record CampaignReview(string Status, string Summary, string Conclusion, s
 {
     public IReadOnlyList<CampaignEvidenceAssessment> EvidenceAssessments { get; init; } = [];
     public string DecisionRationale { get; init; } = "";
+    public ProposedCampaignDecision? NextDecision { get; init; }
+    public IReadOnlyList<ProposedCampaignHypothesis> Hypotheses { get; init; } = [];
+    public IReadOnlyList<ProposedCampaignExperiment> Experiments { get; init; } = [];
+    public CampaignMilestoneAssessment? MilestoneAssessment { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> IncludedTaskIds { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TaskLineageRecorded { get; init; }
 }
 public interface ICampaignReasoner
 {

@@ -61,8 +61,17 @@ public sealed class CampaignReviewReceipt
     public string[] EvaluatedEvidenceIds { get; set; } = [];
     public string[] AppliedEvidenceIds { get; set; } = [];
     public string[] OmittedEvidenceIds { get; set; } = [];
+    public CampaignPriorEvidenceAssessment[] ReusedEvidenceAssessments { get; set; } = [];
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? CompletedAt { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string[] InvestigationTaskIds { get; set; } = [];
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string[] NewInvestigationTaskIds { get; set; } = [];
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool? FreshResearchPerformed { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string? MilestoneId { get; set; }
 }
 
 public record CampaignPurposeUsage(string Purpose, int Calls, int Completed, int Failed, int Incomplete, int ResearchEnabledCalls);
@@ -76,8 +85,15 @@ public record CampaignAccounting(int ModelCalls, int ResearchCalls, int Investig
 public record CampaignEvidenceInput(string ReceiptId, string RequestId, string FindingId, string Title,
     string Text, bool Complete, DateTime AcceptedAt, string Provenance = "Externally reported; acceptance is not independent verification.");
 public record CampaignEvidenceAssessment(string ReceiptId, string Disposition, string Assessment);
+public record CampaignPriorEvidenceAssessment(string ReceiptId, string FindingId, string PriorReviewId, string Title,
+    DateTime EvaluatedAt, string Assessment, string ReviewSummary, bool ReviewSummaryTruncated)
+{
+    public string Provenance => "Derived from an earlier Atlas assessment of externally reported evidence. This is not a new reading of the original report or independent verification.";
+}
 public record CampaignEvidencePacket(IReadOnlyList<CampaignEvidenceInput> Evidence, IReadOnlyList<string> OmittedReceiptIds)
 {
+    public IReadOnlyList<CampaignPriorEvidenceAssessment> PriorAssessments { get; init; } = [];
+    public int OmittedPriorAssessments { get; init; }
     public static CampaignEvidencePacket Empty { get; } = new([], []);
 }
 
@@ -112,5 +128,6 @@ public sealed class CampaignReviewReceiptConfiguration : IEntityTypeConfiguratio
         CampaignData.Array(entity.Property(x => x.EvaluatedEvidenceIds));
         CampaignData.Array(entity.Property(x => x.AppliedEvidenceIds));
         CampaignData.Array(entity.Property(x => x.OmittedEvidenceIds));
+        CampaignData.Array(entity.Property(x => x.ReusedEvidenceAssessments));
     }
 }

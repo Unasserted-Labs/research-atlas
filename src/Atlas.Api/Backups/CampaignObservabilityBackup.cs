@@ -66,13 +66,32 @@ internal static class CampaignObservabilityBackup
             Campaign(review.CampaignId, review.ObjectiveVersion);
             InputRules.Text(review.Summary, "Research review summary", 16000, false);
             InputRules.Text(review.DecisionRationale, "Research decision rationale", 8000, false);
-            if (review.IncludedEvidenceIds is null || review.EvaluatedEvidenceIds is null || review.AppliedEvidenceIds is null || review.OmittedEvidenceIds is null)
+            if (review.IncludedEvidenceIds is null || review.EvaluatedEvidenceIds is null || review.AppliedEvidenceIds is null || review.OmittedEvidenceIds is null
+                || review.ReusedEvidenceAssessments is null)
                 throw AtlasProblem.Invalid("Research review evidence coverage is missing.");
             foreach (var id in review.IncludedEvidenceIds.Concat(review.EvaluatedEvidenceIds).Concat(review.AppliedEvidenceIds).Concat(review.OmittedEvidenceIds))
                 if (!receipts.TryGetValue(id, out var receipt) || receipt.CampaignId != review.CampaignId)
                     throw AtlasProblem.Invalid("A research review references another objective's experiment.");
             if (review.EvaluatedEvidenceIds.Except(review.IncludedEvidenceIds).Any() || review.AppliedEvidenceIds.Except(review.EvaluatedEvidenceIds).Any())
                 throw AtlasProblem.Invalid("Research review coverage does not support its evidence transitions.");
+            if (review.ReusedEvidenceAssessments.Length > 8 || review.ReusedEvidenceAssessments.Any(a => a is null)
+                || review.ReusedEvidenceAssessments.Select(a => a.ReceiptId).Distinct().Count() != review.ReusedEvidenceAssessments.Length)
+                throw AtlasProblem.Invalid("A research review has invalid prior-assessment provenance.");
+            foreach (var assessment in review.ReusedEvidenceAssessments)
+            {
+                InputRules.Text(assessment.Assessment, "Prior evidence assessment", 4000);
+                InputRules.Text(assessment.Title, "Prior assessment title", 300);
+                InputRules.Text(assessment.ReviewSummary, "Prior review summary", 1000, false);
+                if (!receipts.TryGetValue(assessment.ReceiptId, out var receipt) || receipt.CampaignId != review.CampaignId
+                    || receipt.FindingId != assessment.FindingId || receipt.EvaluatedAt is null || receipt.EvaluatedAt != assessment.EvaluatedAt
+                    || !findings.ContainsKey(assessment.FindingId)
+                    || !reviews.TryGetValue(assessment.PriorReviewId, out var prior) || prior.CampaignId != review.CampaignId
+                    || prior.Id == review.Id || prior.ObjectiveVersion > review.ObjectiveVersion || prior.CompletedAt is null
+                    || prior.Status is not ("completed" or "partial") || prior.CompletedAt > review.CreatedAt
+                    || !prior.EvaluatedEvidenceIds.Contains(assessment.ReceiptId) || assessment.EvaluatedAt > prior.CompletedAt
+                    || review.EvaluatedEvidenceIds.Contains(assessment.ReceiptId))
+                    throw AtlasProblem.Invalid("A reused assessment has no matching earlier raw-evidence evaluation in this campaign.");
+            }
         }
         if (data.CampaignPolicies.GroupBy(p => p.CampaignId).Any(g => g.Count() > 1))
             throw AtlasProblem.Invalid("The backup repeats a campaign execution policy.");
@@ -106,6 +125,8 @@ internal static class CampaignObservabilityBackup
             review.Id = map(review.Id); review.CampaignId = map(review.CampaignId);
             review.IncludedEvidenceIds = review.IncludedEvidenceIds.Select(map).ToArray(); review.EvaluatedEvidenceIds = review.EvaluatedEvidenceIds.Select(map).ToArray();
             review.AppliedEvidenceIds = review.AppliedEvidenceIds.Select(map).ToArray(); review.OmittedEvidenceIds = review.OmittedEvidenceIds.Select(map).ToArray();
+            review.ReusedEvidenceAssessments = review.ReusedEvidenceAssessments.Select(a => a with
+                { ReceiptId = map(a.ReceiptId), FindingId = map(a.FindingId), PriorReviewId = map(a.PriorReviewId) }).ToArray();
             // Fingerprints refer to the original identity graph. Restoring a
             // historical review must not turn it into an execution cache.
             review.BasisHash = ""; review.DecisionHash = "";

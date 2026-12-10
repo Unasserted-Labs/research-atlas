@@ -24,7 +24,7 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is < 1 or > 9) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 9.");
+            if (version is < 1 or > 10) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 10.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
@@ -58,6 +58,23 @@ internal static class BackupReader
             }
             if (version >= 8) RequireFields(value, "campaignInvocations", "campaignEvidenceReceipts", "campaignReviews", "campaignPolicies");
             if (version >= 9) foreach (var message in Array(value, "messages")) RequireFields(message, "discovery");
+            if (version >= 10)
+            {
+                RequireFields(value, "campaignMilestones", "campaignHypotheses", "campaignExperiments", "campaignExperimentResults", "campaignResearchDecisions", "campaignReviewLineage");
+                foreach (var milestone in Array(value, "campaignMilestones")) RequireFields(milestone,
+                    "campaignId", "objectiveVersion", "title", "question", "successCriteria", "status", "outcomeSummary", "createdAt", "updatedAt");
+                foreach (var hypothesis in Array(value, "campaignHypotheses")) RequireFields(hypothesis,
+                    "campaignId", "milestoneId", "title", "statement", "status", "evidenceReceiptIds", "limitations", "createdAt", "updatedAt");
+                foreach (var experiment in Array(value, "campaignExperiments")) RequireFields(experiment,
+                    "campaignId", "milestoneId", "hypothesisId", "nodeId", "title", "question", "setup", "procedure", "measurements", "successCriteria", "failureCriteria",
+                    "limitations", "requiredArtifacts", "priorExperimentId", "repeatReason", "specificationKey", "status", "reviewId", "createdAt");
+                foreach (var result in Array(value, "campaignExperimentResults")) RequireFields(result,
+                    "campaignId", "experimentId", "receiptId", "claimedOutcome", "observedOutcome", "codeRevision", "limitations", "artifactUrls", "receivedAt");
+                foreach (var decision in Array(value, "campaignResearchDecisions")) RequireFields(decision,
+                    "campaignId", "milestoneId", "reviewId", "action", "rationale", "question", "evidenceReceiptIds", "investigationTaskIds", "experimentIds", "createdAt");
+                foreach (var lineage in Array(value, "campaignReviewLineage")) RequireFields(lineage,
+                    "campaignId", "reviewId", "milestoneId", "investigationTaskIds", "newInvestigationTaskIds", "freshResearchPerformed");
+            }
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -81,6 +98,12 @@ internal static class BackupReader
                 CampaignReviews = Records<CampaignReviewReceipt>(Array(value, "campaignReviews")),
                 CampaignPolicies = Array(value, "campaignPolicies").Select(p => p.Deserialize<CampaignPolicyState>(Json)
                     ?? throw AtlasProblem.Invalid("A campaign policy is missing.")).ToList(),
+                CampaignMilestones = Records<CampaignMilestone>(Array(value, "campaignMilestones")),
+                CampaignHypotheses = Records<CampaignHypothesis>(Array(value, "campaignHypotheses")),
+                CampaignExperiments = Records<CampaignExperimentSpecification>(Array(value, "campaignExperiments")),
+                CampaignExperimentResults = Records<CampaignExperimentResult>(Array(value, "campaignExperimentResults")),
+                CampaignResearchDecisions = Records<CampaignResearchDecision>(Array(value, "campaignResearchDecisions")),
+                CampaignReviewLineage = Records<CampaignReviewLineage>(Array(value, "campaignReviewLineage")),
                 Calls = Records<ModelCall>(Array(value, "calls")),
                 Goals = Records<ResearchGoal>(Array(value, "goals")), Activities = Records<ResearchActivity>(Array(value, "activities")),
                 GoalLinks = Records<GoalProposalLink>(Array(value, "goalLinks")),

@@ -20,6 +20,7 @@ public static class CampaignEndpoints
         routes.MapGet("/api/campaigns/scopes/{scopeId}", (string scopeId, CampaignApplication application, CancellationToken ct) => application.DetailForScopeAsync(scopeId, ct));
         routes.MapPost("/api/campaigns/{id}/conversations", (string id, LinkCampaignConversation request, CampaignApplication application, CancellationToken ct) => application.LinkConversationAsync(id, request, ct));
         routes.MapPost("/api/campaigns/{id}/control", (string id, CampaignControlRequest request, CampaignApplication application, CancellationToken ct) => application.ControlAsync(id, request, ct));
+        routes.MapPost("/api/campaigns/{id}/milestones", (string id, SetCampaignMilestoneRequest request, CampaignApplication application, CancellationToken ct) => application.SetMilestoneAsync(id, request, ct));
         routes.MapPost("/api/campaigns/{id}/budget", (string id, CampaignBudgetChange request, CampaignApplication application, CancellationToken ct) => application.BudgetAsync(id, request, ct));
         routes.MapPost("/api/campaigns/{id}/scopes/{scopeId}/decision", (string id, string scopeId, CampaignScopeDecision request, CampaignApplication application, CancellationToken ct) => application.DecideAsync(id, scopeId, request, ct));
         routes.MapPost("/api/campaigns/{id}/scopes/{scopeId}/discussion", (string id, string scopeId, CampaignApplication application, CancellationToken ct) => application.DiscussAsync(id, scopeId, ct));

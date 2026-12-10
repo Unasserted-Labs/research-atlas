@@ -17,3 +17,6 @@
 .agent-submission-result-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .agent-submission-result-actions .button{text-align:left}
 @media(max-width:480px){.agent-campaign-budget{grid-template-columns:1fr 1fr;gap:8px}.agent-campaign-budget>div{padding:10px}.agent-experiment-outcome span:last-child{margin-left:0}}
+.agent-linked-experiment small { display:block; font-size:13px; color:var(--muted); margin-top:5px; overflow-wrap:anywhere; }
+.agent-linked-experiment details { border-top:1px solid var(--line); padding-top:12px; margin-top:14px; }
+.agent-linked-experiment summary { cursor:pointer; font-size:14px; margin-bottom:14px; }
