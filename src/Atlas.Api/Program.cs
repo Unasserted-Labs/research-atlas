@@ -45,6 +45,7 @@ builder.Services.AddConversations();
 builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
 builder.Services.AddGlobalSettings();
+builder.Services.AddOperatorSettingsActions();
 builder.Services.AddKnowledgeSummaries(builder.Configuration);
 builder.Services.AddScoped<KnowledgeReader>();
 builder.Services.AddScoped<KnowledgeSessionFactory>();

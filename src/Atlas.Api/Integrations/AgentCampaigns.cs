@@ -48,7 +48,8 @@ public sealed partial class AgentApplication
         return SubmitAsync(grant, request.IdempotencyKey, request.NodeId, "requestResearch", "campaign", normalized, ct, identity);
     }
 
-    public Task<AgentRequestDetail> SubmitExperimentAsync(IntegrationGrant grant, AgentExperimentRequest request, CancellationToken ct)
+    public Task<AgentRequestDetail> SubmitExperimentAsync(IntegrationGrant grant, AgentExperimentRequest request, CancellationToken ct,
+        string? operatorWorkspaceId = null)
     {
         if (request.Outcome is not ("passed" or "failed" or "inconclusive"))
             throw AtlasProblem.Invalid("Report the observed experiment outcome as passed, failed, or inconclusive.");
@@ -65,7 +66,8 @@ public sealed partial class AgentApplication
             CodeRevision = InputRules.Text(request.CodeRevision, "Code revision", 200, false),
             Limitations = InputRules.Text(request.Limitations, "Experiment limitations", 4000, false), ArtifactUrls = artifacts.Distinct(StringComparer.Ordinal).ToArray()
         };
-        return SubmitAsync(grant, request.IdempotencyKey, request.NodeId, "submitEvidence", "experiment", normalized, ct);
+        return SubmitAsync(grant, request.IdempotencyKey, request.NodeId, "submitEvidence", "experiment", normalized, ct,
+            operatorWorkspaceId: operatorWorkspaceId);
     }
 
     public async Task<object> GetTopicAsync(IntegrationGrant grant, string? nodeId, string? question, CancellationToken ct)
@@ -117,7 +119,10 @@ public sealed partial class AgentApplication
             Scopes = scopeViews, Tasks = taskViews, PendingApprovals = pending.Length,
             Omitted = new { Scopes = scopes.Count - scopeViews.Length, Tasks = tasks.Count - taskViews.Length },
             Truncated = campaign.Objective != objective || campaign.Summary != summary || scopeViews.Length < scopes.Count || taskViews.Length < tasks.Count || scopes.Any(s => s.Boundaries.Length > 800) || tasks.Any(t => t.Summary.Length > 800),
-            Notice = "The owner reviews new areas and budget changes in Atlas. No tool grants permission. Research-call counts are not exact search/token caps; missing usage is unknown, not zero. Poll status sparingly; awaitingApproval requires human action."
+            Notice = (GrantTokens.HasFullControl(grant)
+                ? "Full Atlas control is enabled. Use list_atlas_actions and perform_atlas_action to decide pending areas, accept experiment reports, and explicitly resume this same campaign. "
+                : "The owner reviews new areas and budget changes in Atlas. This scoped connection cannot approve work; awaitingApproval requires an owner or an authorized full-control delegate. ")
+                + "Research-call counts are not exact search/token caps; missing usage is unknown, not zero. Poll status sparingly."
         };
     }
 
@@ -145,8 +150,12 @@ public sealed partial class AgentApplication
             OpenQuestions = questions, CitedSourceIds = sourceIds, Sources = sources, campaign.ContextTruncated,
             Omitted = new { CitationIds = campaign.CitedSourceIds.Length - sourceIds.Length, SourceRecords = campaign.CitedSourceIds.Length - sources.Length, OpenQuestions = campaign.OpenQuestions.Length - questions.Length },
             Truncated = campaign.Objective != objective || campaign.Summary != summary || campaign.Conclusion != conclusion || campaign.PrototypeBrief != brief || campaign.OpenQuestions.Length > questions.Length || campaign.OpenQuestions.Any(q => q.Length > 400) || sources.Length < campaign.CitedSourceIds.Length,
-            Notice = complete ? "Use this saved synthesis to plan a bounded prototype. Preserve limitations, alternatives and citations. A proposed experiment is not a demonstrated result. Submit actual results with submit_experiment for owner review."
-                : "This campaign has not reached a conclusion. Saved partial work is not an implementation recommendation. Inspect status and wait for the required research or human decisions."
+            Notice = complete ? "Use this saved synthesis to plan a bounded prototype. Preserve limitations, alternatives and citations. A proposed experiment is not a demonstrated result. "
+                + (GrantTokens.HasFullControl(grant)
+                    ? "Submit actual results with submit_experiment, accept the unverified report through the action catalog, then explicitly resume this same campaign to reassess the measurements."
+                    : "Submit actual results with submit_experiment for owner review; the owner or a full-control delegate can accept them and explicitly resume the same campaign.")
+                : "This campaign has not reached a conclusion. Saved partial work is not an implementation recommendation. Inspect status for active work and pending decisions. "
+                    + (GrantTokens.HasFullControl(grant) ? "Use the action catalog to decide pending areas or continue research when appropriate." : "A scoped connection waits for owner decisions or an authorized full-control delegate.")
         };
     }
 
@@ -166,10 +175,13 @@ public sealed partial class AgentApplication
         return value[..low];
     }
 
-    private async Task<ResearchCampaign> RequireAgentCampaignAsync(IntegrationGrant grant, string id, string? experimentNodeId, CancellationToken ct)
+    private async Task<ResearchCampaign> RequireAgentCampaignAsync(IntegrationGrant grant, string id, string? experimentNodeId, CancellationToken ct,
+        string? operatorWorkspaceId = null)
     {
-        var scope = (await authorization.ScopeAsync(grant, ct)).Select(n => n.Id).ToHashSet();
-        var campaign = await db.Set<ResearchCampaign>().AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.WorkspaceId == grant.WorkspaceId, ct)
+        var workspaceId = operatorWorkspaceId ?? grant.WorkspaceId;
+        var scope = (operatorWorkspaceId is null ? await authorization.ScopeAsync(grant, ct)
+            : (await authorization.OperatorScopeAsync(grant, operatorWorkspaceId, ct)).Nodes).Select(n => n.Id).ToHashSet();
+        var campaign = await db.Set<ResearchCampaign>().AsNoTracking().FirstOrDefaultAsync(c => c.Id == id && c.WorkspaceId == workspaceId, ct)
             ?? throw AtlasProblem.NotFound("Research objective in the granted scope");
         if (!scope.Contains(campaign.ScopeNodeId)) throw AtlasProblem.NotFound("Research objective in the granted scope");
         // Moving an old task out of the grant cannot expose its saved summary through an objective that stayed behind.
@@ -177,7 +189,7 @@ public sealed partial class AgentApplication
         if (touched.Any(n => !scope.Contains(n))) throw AtlasProblem.NotFound("Research objective in the current granted scope");
         if (experimentNodeId is not null)
         {
-            var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == grant.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
+            var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == workspaceId && n.ArchivedAt == null).ToListAsync(ct);
             if (!ContextBuilder.Descendants(nodes, campaign.ScopeNodeId).Any(n => n.Id == experimentNodeId))
                 throw AtlasProblem.Invalid("Attach experiment results inside this research objective's scope.");
         }

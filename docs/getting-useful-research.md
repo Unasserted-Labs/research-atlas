@@ -58,7 +58,9 @@ Send `/pause` or choose **Pause** to stop further research calls while retaining
 
 When Atlas produces a prototype brief, run the smallest useful experiment in your coding environment and record actual observations and measurements. The brief's success/failure criteria are a proposal to test, not proof that an approach works.
 
-A supported local MCP coding client can search saved knowledge, request an objective, read its result, and submit an experiment report. Owner acceptance saves that report as agent-supplied, unverified evidence. Atlas does not run code, fetch artifacts, certify the result, or automatically continue research when the report arrives.
+A supported local MCP coding client can search saved knowledge, request an objective, read its result, and submit an experiment report. Acceptance saves that report as agent-supplied, unverified evidence. Atlas does not run code, fetch artifacts, certify the result, or implicitly continue research when the report arrives.
+
+To let a trusted coding agent manage the whole cycle, open **Settings → Connections → Edit permissions** and enable **Full Atlas control**. The existing token continues working. The agent can then approve research areas, accept its own measurements, and explicitly resume the same campaign through the action catalog. It can repeat research and prototypes toward the objective without requiring you to accept each step. This permission applies across every workspace and private chat; scoped connections continue to require your decisions.
 
 After saving the results, send `/resume` or choose **Resume**. Atlas reassesses the same objective with the new evidence and current global settings. Completed work and spent counters are preserved. If the emergency ceiling has been reached, increase it in Settings and explicitly resume; saving settings alone does not restart work. See [local coding-agent connections](local-agent-tools.md) for setup and the complete tool contract.
 

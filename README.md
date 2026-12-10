@@ -157,11 +157,11 @@ See [objective-driven campaigns](docs/research-campaigns.md) for controls, appro
 
 ## Connect a coding agent
 
-Open **Settings → Connections** to create a named, revocable connection for a workspace or narrower branch. The default capability is read-only. Copy the generated configuration into an MCP client that can launch a local stdio server; the configuration uses the same executable with `--mcp`.
+Open **Settings → Connections** to create a named, revocable connection. The default capability is read-only within a workspace or narrower branch. Enable **Full Atlas control** to delegate workbench actions across every workspace, including private chats and operational settings. Existing connections can be upgraded or downgraded with **Edit permissions**, preserving their token and original default scope. Copy the generated configuration into an MCP client that can launch a local stdio server; the configuration uses the same executable with `--mcp`.
 
-The tools can retrieve saved knowledge and maintained summaries, drill into original evidence for a specific question, request a durable research objective, inspect its progress and prototype brief, and submit observed experiment results when granted those capabilities. An accepted objective creates a Research conversation and campaign. The owner approves meaningful research areas, then bounded routine investigations proceed inside those areas. A coding agent can use the saved result to build a prototype and return its measurements for review; accepting those measurements retains an unverified report and does not automatically resume research. Existing investigation, evidence and Markdown tools remain available. Private chat attachments and conversations are excluded from these external grants.
+The tools can retrieve saved knowledge and maintained summaries, drill into original evidence for a specific question, request a durable research objective, inspect its progress and prototype brief, and submit observed experiment results when granted those capabilities. An accepted objective creates a Research conversation and campaign. Scoped connections retain owner review and exclude private conversations and attachments from their knowledge tools.
 
-An agent cannot approve its own request or research area, accept its own evidence/import/experiment, select a billing provider, or administer Atlas. Requests remain reviewable without starting work. See the [complete research-to-code cycle and example agent prompt](docs/local-agent-tools.md#research-to-code-workflow).
+A trusted full-control agent can discover workbench actions through `list_atlas_actions`, execute them with `perform_atlas_action`, and inspect durable results with `get_atlas_action`. It can approve meaningful research areas, accept its own experiment report, and explicitly resume the same campaign with those measurements. This supports a continuous research → prototype → evidence → research cycle without a new owner click at each step. Accepted reports remain unverified evidence. Global settings, chats, imports, tree organization, and workspace actions use the same application services as the UI. Connection permissions, credentials, and interactive account sign-in remain owner-controlled. See the [complete research-to-code cycle and example agent prompt](docs/local-agent-tools.md#research-to-code-workflow).
 
 The connection uses an isolated loopback agent listener with server-enforced scope and capabilities. It does not sandbox arbitrary code already running under the same OS account. It also does not imply local stdio support in every ChatGPT desktop edition. See [local agent setup, tools, and security boundaries](docs/local-agent-tools.md).
 
@@ -254,7 +254,7 @@ This is a modular monolith: one API/worker process and one application database.
 - `Atlas.Api/Workspaces`: explicit workspace selection, tree edits, archive, evidence associations, and audit/undo.
 - `Atlas.Api/Organization`: durable previews for reorganizing existing knowledge without duplicating its evidence.
 - `Atlas.Api/Backups`: format-1–7 validation, complete exports, and isolated restoration with remapped IDs.
-- `Atlas.Api/Integrations`: revocable scoped grants, the isolated local agent API, and reviewable submissions.
+- `Atlas.Api/Integrations`: revocable scoped or full-control grants, the isolated local agent API, delegated workbench actions, and reviewable submissions.
 - `Atlas.Api/Mcp`: official SDK stdio tools that call only the isolated agent API.
 - `Atlas.Api/Hosting`: single-executable startup, data paths, and embedded frontend serving.
 - `Atlas.Api/KnowledgeGraph`: optional Omnigraph projection.

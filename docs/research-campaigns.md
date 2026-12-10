@@ -2,11 +2,11 @@
 
 A campaign is the durable work behind a research request. In the main chat, send `/research <objective>` or a clear instruction to investigate. Atlas saves the objective and uses the global research defaults without a separate destination or budget form. Starting through an explicit command does not also spend a chat-model call. Less explicit requests can produce a reviewable action card; the model cannot execute that suggestion itself.
 
-The initial lead-researcher call reads saved knowledge without web tools. It can answer from existing evidence, identify the experiment needed next, stop when further research lacks value, or propose a small number of research areas. New areas require human approval. Creating a chat, following existing research, opening a side discussion, or sharing an answer does not start research.
+The initial lead-researcher call reads saved knowledge without web tools. It can answer from existing evidence, identify the experiment needed next, stop when further research lacks value, or propose a small number of research areas. New areas require approval by the owner or a coding-agent connection explicitly granted Full Atlas control. Creating a chat, following existing research, opening a side discussion, or sharing an answer does not start research.
 
 ## Approval grants a bounded area
 
-An area proposal explains the concept, its question, the uncertainty it addresses, expected outcome, boundaries, exclusions, and one to three initial tasks. It points to an existing topic or asks to create a genuinely new conceptual topic beneath an existing parent. Topic creation happens only when the user approves that area.
+An area proposal explains the concept, its question, the uncertainty it addresses, expected outcome, boundaries, exclusions, and one to three initial tasks. It points to an existing topic or asks to create a genuinely new conceptual topic beneath an existing parent. Topic creation happens only when the owner or authorized full-control delegate approves that area.
 
 Approval permits routine tasks within the stated area, using the global research task allowance rather than a new per-area budget form. With the default settings, an approved area can use the run's remaining allowance of up to 48 tasks; all areas still share that run's task and call ceilings. Papers, observations, experiments, and individual results attach to their concept. They do not automatically produce map branches. A worker cannot approve a new field or bypass a rejected direction.
 
@@ -79,6 +79,6 @@ All owner requests use `X-Atlas-Workspace` selection and the existing local-orig
 | `POST /api/campaigns/{id}/scopes/{scopeId}/discussion` | Create/reopen a discussion without authorizing work. |
 | `POST /api/campaigns/{id}/conversations` | Attach an existing compatible conversation; no new model call or campaign. |
 
-The application exposes `StageCreateUnderGateAsync` so owner review can create a new conversation, accept an external request, and stage its campaign in one transaction. That helper neither acquires another write gate nor saves independently. Agent-supplied requests do not call it until the owner has accepted the request.
+The application exposes `StageCreateUnderGateAsync` so review can create a new conversation, accept an external request, and stage its campaign in one transaction. That helper neither acquires another write gate nor saves independently. Agent-supplied requests do not call it until the owner or an explicitly authorized full-control delegate accepts the request. Full-control agents can also accept experiment reports and explicitly resume that existing campaign; the report retains its unverified provenance and continuation preserves spent work.
 
 Demo mode exercises the orchestration with illustrative content and no live inference or web search. Controlled integration tests verify authorization, loops, budgets, state changes, citation checks, and portable history. They do not establish the usefulness or scientific correctness of a live model's plan.

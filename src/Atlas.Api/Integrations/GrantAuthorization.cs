@@ -9,7 +9,17 @@ namespace Atlas.Api.Integrations;
 public static class GrantTokens
 {
     public const string Prefix = "atlas_agent_";
-    public static readonly HashSet<string> Capabilities = ["read", "requestResearch", "submitEvidence", "submitImport"];
+    public const string ControlCapability = "controlAtlas";
+    public static readonly HashSet<string> Capabilities = ["read", "requestResearch", "submitEvidence", "submitImport", ControlCapability];
+    public static bool HasFullControl(IntegrationGrant grant) => grant.Capabilities.Contains(ControlCapability, StringComparer.Ordinal);
+    public static string[] NormalizeCapabilities(IReadOnlyList<string>? capabilities)
+    {
+        if (capabilities is null || capabilities.Count == 0 || capabilities.Count > Capabilities.Count
+            || capabilities.Any(c => !Capabilities.Contains(c)) || capabilities.Distinct(StringComparer.Ordinal).Count() != capabilities.Count)
+            throw AtlasProblem.Invalid("Choose at least one recognized capability without duplicates.");
+        IEnumerable<string> normalized = capabilities.Contains(ControlCapability, StringComparer.Ordinal) ? Capabilities : capabilities;
+        return normalized.Order(StringComparer.Ordinal).ToArray();
+    }
     public static string Create() => Prefix + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     public static GrantSummary Summary(IntegrationGrant grant) => new(grant.Id, grant.WorkspaceId, grant.ScopeNodeId,
@@ -35,13 +45,18 @@ public sealed class GrantAuthorization(AtlasDb db, WorkRuntime runtime)
         {
             var grant = await db.Set<IntegrationGrant>().SingleOrDefaultAsync(g => g.TokenHash == hash && g.RevokedAt == null, ct)
                 ?? throw GrantTokens.Unauthorized();
-            await ScopeAsync(grant, ct); grant.LastUsedAt = DateTime.UtcNow; await db.SaveChangesAsync(ct); return grant;
+            // Full control is installation-wide. Its original scope is a default
+            // location, and archiving it must not prevent restoring it through a tool.
+            if (!GrantTokens.HasFullControl(grant)) await ScopeAsync(grant, ct);
+            grant.LastUsedAt = DateTime.UtcNow; await db.SaveChangesAsync(ct); return grant;
         }
         finally { runtime.Writes.Release(); }
     }
     public async Task<IReadOnlyList<ResearchNode>> ScopeAsync(IntegrationGrant grant, CancellationToken ct)
     {
-        if (!await db.Set<IntegrationGrant>().AnyAsync(g => g.Id == grant.Id && g.TokenHash == grant.TokenHash && g.RevokedAt == null, ct)) throw GrantTokens.Unauthorized();
+        var current = await CurrentAsync(grant, ct);
+        if (grant.Capabilities.Except(current.Capabilities, StringComparer.Ordinal).Any())
+            throw new AtlasProblem(403, "Agent permissions changed", "This connection's permissions were reduced while the request was pending. Start a new request with its current permissions.");
         if (!await db.Workspaces.AnyAsync(w => w.Id == grant.WorkspaceId && w.ArchivedAt == null, ct)) throw AtlasProblem.Conflict("Restore the granted workspace before using this connection.");
         var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == grant.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
         if (nodes.All(n => n.Id != grant.ScopeNodeId)) throw AtlasProblem.Conflict("The granted research scope is archived or unavailable.");
@@ -52,9 +67,33 @@ public sealed class GrantAuthorization(AtlasDb db, WorkRuntime runtime)
         RequireCapability(grant, capability);
         return (await ScopeAsync(grant, ct)).FirstOrDefault(n => n.Id == (id ?? grant.ScopeNodeId)) ?? throw AtlasProblem.NotFound("Research topic in the granted scope");
     }
+    public async Task<IntegrationGrant> RequireCurrentCapabilityAsync(IntegrationGrant grant, string capability, CancellationToken ct)
+    {
+        // Use a fresh row even when this request already tracks a grant. Operator
+        // reservations call this under the shared write gate before delegating work.
+        var current = await CurrentAsync(grant, ct);
+        RequireCapability(current, capability);
+        return current;
+    }
+    internal async Task<(Workspace Workspace, IReadOnlyList<ResearchNode> Nodes)> OperatorScopeAsync(
+        IntegrationGrant grant, string workspaceId, CancellationToken ct)
+    {
+        // The submission caller holds Writes. Full control selects a workspace
+        // explicitly without changing the stored grant's default anchor.
+        await RequireCurrentCapabilityAsync(grant, GrantTokens.ControlCapability, ct);
+        var workspace = await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(w => w.Id == workspaceId && w.ArchivedAt == null, ct)
+            ?? throw AtlasProblem.NotFound("Active research workspace");
+        var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == workspaceId && n.ArchivedAt == null).ToListAsync(ct);
+        if (nodes.All(n => n.Id != workspace.RootNodeId)) throw AtlasProblem.Conflict("The selected workspace root is unavailable.");
+        return (workspace, ContextBuilder.Descendants(nodes, workspace.RootNodeId));
+    }
+    private async Task<IntegrationGrant> CurrentAsync(IntegrationGrant grant, CancellationToken ct) =>
+        await db.Set<IntegrationGrant>().AsNoTracking().SingleOrDefaultAsync(g => g.Id == grant.Id && g.TokenHash == grant.TokenHash && g.RevokedAt == null, ct)
+            ?? throw GrantTokens.Unauthorized();
     public static void RequireCapability(IntegrationGrant grant, string capability)
     {
-        if (!grant.Capabilities.Contains(capability, StringComparer.Ordinal))
+        if (!grant.Capabilities.Contains(capability, StringComparer.Ordinal)
+            && !(GrantTokens.HasFullControl(grant) && GrantTokens.Capabilities.Contains(capability)))
             throw new AtlasProblem(403, "Agent capability denied", "This connection does not grant " + capability + ". Change its grant in the human Settings interface.");
     }
 }

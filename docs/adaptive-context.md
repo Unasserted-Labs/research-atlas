@@ -14,7 +14,7 @@ Choose **Keep full text as an attachment** to convert an oversized draft into a 
 | Chat attachment | Complete downloadable original, preserved in chat exports and workspace backups. | Discuss a draft or inspect a handoff before importing it. |
 | **Import research** | Immutable original with source-line provenance, reviewed topics, and associated evidence. | Knowledge that future chats and investigations should reuse throughout the workspace. |
 
-Attachments remain private conversation context. Import their material before asking a research campaign to use it as workspace knowledge. An attachment cannot silently become workspace instructions, a verified finding, or an executable research command. External MCP grants do not read private conversations or attachments.
+Attachments remain private conversation context. Import their material before asking a research campaign to use it as workspace knowledge. An attachment cannot silently become workspace instructions, a verified finding, or an executable research command. Scoped MCP knowledge tools do not read private conversations or attachments. An owner can explicitly delegate Full Atlas control, which includes private conversations across all workspaces through the action catalog.
 
 Unsent drafts and chosen files survive view/chat/workspace switches in the current browser session. Reloading or closing the page can discard them. Sent originals are persisted by Atlas.
 
@@ -70,6 +70,6 @@ Actual provider usage is shown only when reported. Global usage counts are UTC-d
 
 ## Compatibility APIs and persisted preferences
 
-The global owner endpoints are `GET /api/settings`, `PATCH /api/settings`, and `GET /api/settings/usage`. PATCH includes `expectedVersion` plus each complete section being changed: `research`, `memory`, or `context`. A stale version returns a conflict. Preferences are saved atomically in `global-settings.json` under the configured application data directory, separately from research backups and provider credentials. External agent grants cannot administer these endpoints.
+The global owner endpoints are `GET /api/settings`, `PATCH /api/settings`, and `GET /api/settings/usage`. PATCH includes `expectedVersion` plus each complete section being changed: `research`, `memory`, or `context`. A stale version returns a conflict. Preferences are saved atomically in `global-settings.json` under the configured application data directory, separately from research backups and provider credentials. These owner HTTP endpoints reject external agent credentials. A connection explicitly granted Full Atlas control can administer the same operational preferences through the isolated action catalog and shared application services; scoped grants cannot.
 
 Older explicit `economy`, `balanced`, `extended`, and `maximum` profile values remain accepted by compatibility APIs and preserved in historical records. Manual compaction and summary-refresh APIs remain available for deliberate maintenance or retry. The former workspace summary-settings endpoint reads and changes the installation-wide summary policy when global settings are enabled. These compatibility fields do not reintroduce per-chat or per-topic operational configuration into the main UI.

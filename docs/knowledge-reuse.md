@@ -34,4 +34,4 @@ The execution fingerprints are disposable cache metadata. They are cleared when 
 - `GET /api/knowledge/search?query=...&nodeId=...&limit=12` searches saved knowledge within an owner-selected workspace. `nodeId` defaults to its root. Results include type, node, provenance references, relevance reason, and truncation.
 - `GET /api/knowledge/topics/{id}?question=...` returns the saved topic and bounded evidence context. The optional question ranks evidence for a particular investigation.
 
-The local-agent equivalents enforce the grant's current subtree and response-size allowance. Neither inspection endpoint starts research.
+The focused local-agent equivalents enforce the grant's current subtree and response-size allowance. Full-control delegates can inspect another workspace through the action catalog. Neither inspection endpoint starts research.
