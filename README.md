@@ -1,10 +1,10 @@
-# Research Atlas — V0.3
+# Research Atlas — V0.4
 
 A personal, locally hosted research system with multiple independent workspaces, built with **.NET 10, Aspire 17, Microsoft Agent Framework, React, and TypeScript**. Research grows as a tree you direct. Conversations are separate, persistent histories attached to a selected scope.
 
 ## The experience
 
-Start **New chat** to create an independent conversation. **Ask** is the default: discuss, understand, or compare saved research without creating proposals or launching investigations. **Research** can propose work for approval. Conversations have names, explicit knowledge scopes, and persistent histories; browsing a different topic does not silently change an existing conversation's scope.
+Start **New chat** to create an independent conversation. **Ask** is the default: discuss, understand, or compare saved research without creating proposals or launching investigations. **Research** starts a bounded campaign toward an explicit objective. Conversations have names, explicit knowledge scopes, and persistent histories; browsing a different topic does not silently change an existing conversation's scope.
 
 - **Chat:** the primary view, with saved conversations in the collapsible sidebar. Copy messages or export the conversation as Markdown or JSON.
 - **Knowledge:** an interactive research map and typed evidence. Drag to pan, scroll or pinch to zoom, press **F** to fit, switch to list view, or drill into a node. Use **Chat about this topic** to start a new scoped conversation.
@@ -118,11 +118,11 @@ The model connection is shared across workspaces. Provider/model changes are blo
 
 ### Model behavior
 
-Each research job creates a fresh Microsoft Agent Framework agent and performs one bounded Responses request with hosted web search. A job returns a summary, findings, source references, and proposed follow-up questions. The worker validates the structured result before saving it atomically.
+A campaign alternates a lead researcher with bounded investigations. The lead first reviews saved evidence without web-search tools, then proposes meaningful areas for approval. Approved areas permit routine questions within their task and campaign allowances. After the batch finishes, the lead synthesizes the results against the objective and decides whether to conclude, propose a concrete experiment, continue within approved areas, or ask for an expansion. Investigations use Microsoft Agent Framework with a bounded Responses request and hosted web search; validated evidence is saved atomically.
 
 Returned source URLs must have appeared in the provider's web-search results or citation annotations. Model-invented URLs are discarded; a live research result without observed sources fails. This verifies source provenance, not that every claim is logically supported by its cited page. Excerpts are clearly labelled researcher paraphrases, and findings without supporting references are marked unverified/low confidence.
 
-Chat uses saved scoped evidence and history. It does not perform web search. When you explicitly ask it to research something, it can add pending proposals for your review. It cannot approve proposals or launch children by itself.
+Ask chats and campaign-linked discussions explain saved scoped evidence and history without web search or creating work. Campaign controls explicitly start, pause, resume, redirect, or cancel execution. Existing one-shot research jobs and proposal histories remain available for compatibility; opening a chat does not replay them.
 
 ## Import and organize existing research
 
@@ -138,13 +138,17 @@ The **Imports** view preserves original files, drafts, progress, failures, and a
 
 See [importing research](docs/importing-research.md), [workspaces and organization](docs/workspaces-and-organization.md), and the [optional ChatGPT export prompt](docs/chatgpt-research-export-prompt.md).
 
-## Resume an investigation
+## Start or resume directed research
 
-Select **All research** for the whole workspace, or select a narrower topic, then choose **Resume research**. Supply the objective you want to make progress on. Atlas reviews the saved context, distinguishes established knowledge, experiments, rejected approaches, and unanswered questions, and proposes a small set of useful next investigations. It can place proposals under relevant existing topics within the selected scope.
+Choose **New chat**, select its knowledge scope, switch to **Research**, and describe the objective. Confirm the scope and limits in the campaign dialog. The first planning pass reviews saved knowledge before proposing any new investigation. Its context-coverage notice reports when the review is bounded; it does not assume omitted research is missing.
 
-This is an explicit assessment of saved material. It makes one model request with the chosen provider and no web-search tools, records its outcome in the conversation, and waits for approval before any proposed investigation starts. A context-coverage notice identifies a bounded or partial review. Use a narrower topic when you need detailed coverage of a large archive.
+Approve a meaningful area with clear boundaries, expected outcome, and a task allowance. Routine follow-ups inside that allowance can run autonomously. Findings, papers, and experiments attach to the relevant conceptual topic; only approving an explicitly new concept adds a map branch. Use **Discuss this area in Ask mode** to understand a proposal before deciding.
 
-Approving a proposal creates its topic and queues research. Completion returns the outcome and linked evidence to its originating conversation and the relevant parent conversations. Later scoped chat can use that saved child research. Atlas does not make a separate paid synthesis call merely to announce that a job finished, and unfinished work is never stored as a finding.
+The originating chat shows the campaign summary, pending decisions, work, new and reused evidence, and final result. **Research progress** provides the full task and event history. The campaign can conclude, stop with a prototype brief, or explain why more research would not help. It reserves a final synthesis call and enforces model-attempt, research-attempt, task, and active-time limits. Reported token/search usage is shown when available; missing usage stays unknown.
+
+Use **Resume campaign** after saving new experimental evidence, or **Use existing research** to attach another conversation to the same campaign. Neither a new chat nor a change to Ask mode restarts or pauses its background work. **Pause**, **Cancel**, and **Redirect** are explicit controls; redirecting retains previous evidence and spent allowance while superseding old area permissions.
+
+See [objective-driven campaigns](docs/research-campaigns.md) for controls, approval boundaries, useful stop states, and budget behavior.
 
 ## Connect a coding agent
 
@@ -181,7 +185,7 @@ For API clients, scoped requests use **`X-Atlas-Workspace: <workspace-id>`**. Om
 
 ## Export and restore a workspace
 
-**Export workspace** produces a format-3 JSON backup of the selected workspace, including conversations, evidence, original Markdown, instruction history, import plans, proposals, jobs, research objectives, conversation activity, exact result references, request reservations, associations, and structural history. Provider credentials and agent grants are excluded.
+**Export workspace** produces a format-5 JSON backup of the selected workspace, including independent conversations, evidence, original Markdown, instruction history, import plans, proposals, jobs, research objectives, conversation activity, exact result references, request reservations, associations, and structural history. It also preserves objective-driven campaigns, approved research areas, tasks, measured usage, linked conversations, and typed area references. Provider credentials and agent grants are excluded. Restored campaigns stay paused until explicitly resumed; see [research campaigns](docs/research-campaigns.md).
 
 **Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1, 2, and 3, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
 
@@ -262,7 +266,7 @@ The browser test starts isolated temporary demo data, the real .NET API, and Vit
 
 See [verification results](docs/verification.md) for what was actually exercised, including external-service limits.
 
-## V0.3 boundaries
+## Current boundaries
 
 This is for one person, multiple workspaces, and one API instance. There is no multi-user login or public-hosted authorization layer. The server defaults to loopback addresses and local-origin checks. A workspace-selection header is not an access-control credential.
 

@@ -2,9 +2,9 @@
 
 ## Export one complete workspace
 
-Select a workspace and choose **Export workspace**. `GET /api/export` returns a consistent format-3 JSON snapshot of that workspace, including archived research.
+Select a workspace and choose **Export workspace**. `GET /api/export` returns a consistent format-5 JSON snapshot of that workspace, including archived research.
 
-The file contains workspace instructions, nodes/categories, findings, sources, proposals/jobs, per-node messages/citations, original Markdown and plans, separate import instructions and revision history, research goals and goal/proposal associations, activity deliveries, exact new/reused run results, request reservations, semantic relations, evidence associations, structural history, and organization previews. Provider tokens, API keys, sign-in registration secrets, Data Protection keys, integration grants/token hashes, and pending external-agent request payloads are excluded. An opaque external request ID may remain as historical provenance; it cannot grant access. A research backup does not back up the separate model connection.
+The file contains workspace instructions, nodes/categories, findings, sources, proposals/jobs, conversations and messages/citations, original Markdown and plans, separate import instructions and revision history, research goals and goal/proposal associations, activity deliveries, exact new/reused run results, request reservations, semantic relations, evidence associations, structural history, and organization previews. It also includes objective-driven campaigns, area approvals, tasks, measured usage, campaign-linked conversations, and their history. Provider tokens, API keys, sign-in registration secrets, Data Protection keys, integration grants/token hashes, and pending external-agent request payloads are excluded. An opaque external request ID may remain as historical provenance; it cannot grant access. A research backup does not back up the separate model connection.
 
 External source records contain their stored URLs and excerpts/paraphrases, not complete web pages. Original imported Markdown is included verbatim with its hash.
 
@@ -25,7 +25,9 @@ The file limit is **16 MiB of UTF-8 JSON**. Configured workspace node/depth limi
 | --- | --- |
 | Format 1 | Accepts earlier exports. Missing V0.2 ownership/category/budget fields are reconstructed from the existing tree. Original documents and provenance are preserved when present. Request reservations and structural history omitted by the old exporter cannot be reconstructed. |
 | Format 2 | Also preserves categories, archives, original budget attribution, request reservations, associations, and structural/organization history. |
-| Format 4 | Current exports. Also preserves research goals, shared proposal/goal links, origin messages, activity deliveries, exact new/reused result IDs, and import instruction versions/history. Older Atlas versions reject this format instead of silently discarding these records. |
+| Format 3 | Also preserves research goals, shared proposal/goal links, origin messages, activity deliveries, exact new/reused result IDs, and import instruction versions/history. |
+| Format 4 | Also preserves independent conversations, selected knowledge scopes, proposal discussions, and typed chat references. |
+| Format 5 | Current exports. Also preserves objective-driven campaigns, scope approvals, tasks and exact evidence IDs, usage, events, linked conversations, and typed campaign-area chat references. Older Atlas versions reject this format instead of silently discarding these records. |
 
 Unsupported versions fail validation. Existing source/claim labels are preserved as supplied; restore does not retrieve URLs, verify findings, or promote imported notes to verified evidence.
 
@@ -37,6 +39,8 @@ Validation checks record IDs, ownership, one rooted acyclic hierarchy, depth/arc
 
 Queued/running research or assessments, pending conversation replies, and queued/analyzing imports become failed reference records with an explanation. Start a new run or explicitly retry the preserved import when ready. Ordinary application startup may resume previously approved queued work in its existing database; backup restoration never does.
 
+Campaigns have stricter restart behavior: queued/running campaigns pause on application startup, and restored queued/running/awaiting-approval campaigns are paused as well. Interrupted campaign tasks are marked failed; none is replayed automatically. Explicitly resume after reviewing saved work. The export snapshots consumed active time so time spent in the backup file does not use the campaign allowance. See [research campaigns](research-campaigns.md).
+
 Organization previews that were queued, analyzing, or ready become failed. Generate a new preview against the restored tree. Completed/applied research stays available. Earlier audit records are retained for inspection but cannot undo across the restore boundary; later edits have their own current history.
 
 Format-2/3 reservations and immutable budget membership are remapped into the new workspace. Moving restored topics cannot reset that membership. Format 1 cannot recover usage records that were never exported.
@@ -45,7 +49,7 @@ Format-2/3 reservations and immutable budget membership are remapped into the ne
 
 | Endpoint | Body/result |
 | --- | --- |
-| `GET /api/export` | Selected-workspace format-3 document; use `X-Atlas-Workspace` for ambiguous or archived selection |
+| `GET /api/export` | Selected-workspace format-5 document; use `X-Atlas-Workspace` for ambiguous or archived selection |
 | `POST /api/workspaces/restore/validate` | `{backup:<export object>,name?:"New name"}` → `{valid,formatVersion,workspaceName,counts,warnings}` |
 | `POST /api/workspaces/restore` | Same request → `{workspace,counts,warnings,remappedIds}` |
 

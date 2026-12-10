@@ -1,0 +1,414 @@
+using System.Collections.Concurrent;
+using Atlas.Api.Data;
+using Atlas.Api.Research;
+using Microsoft.EntityFrameworkCore;
+
+namespace Atlas.Api.Campaigns;
+
+public sealed class CampaignRuntime
+{
+    private readonly ConcurrentDictionary<string, (string Campaign, CancellationTokenSource Cancellation)> running = new();
+    public void Register(string key, string campaignId, CancellationTokenSource cancellation) => running[key] = (campaignId, cancellation);
+    public void Remove(string key) => running.TryRemove(key, out _);
+    public void Cancel(string campaignId)
+    {
+        foreach (var operation in running.Values.Where(v => v.Campaign == campaignId))
+            try { operation.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
+    }
+}
+
+internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds);
+
+public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runtime, CampaignRuntime campaignRuntime,
+    ResearchLimits limits, ILogger<CampaignWorker> logger) : BackgroundService
+{
+    private readonly DateTime startupTime = DateTime.UtcNow;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await RecoverInterruptedAsync(stoppingToken);
+        var active = new List<Task>();
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                active.RemoveAll(task => task.IsCompleted);
+                if (active.Count < limits.Concurrency)
+                {
+                    var claim = await ClaimAsync(stoppingToken);
+                    if (claim is not null) { active.Add(ExecuteClaimAsync(claim, stoppingToken)); continue; }
+                }
+                await Task.Delay(350, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        finally { await Task.WhenAll(active); }
+    }
+
+    public async Task RecoverInterruptedAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var interrupted = await db.Set<ResearchCampaign>().Where(c => (c.Status == "running" || c.Status == "queued") && c.UpdatedAt < startupTime).ToListAsync(ct);
+            foreach (var campaign in interrupted)
+            {
+                // A database restart is never permission to replay a paid campaign call.
+                if (campaign.Status == "running") campaign.UsageComplete = false;
+                CampaignApplication.StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
+                campaign.Error = "The application restarted. Review completed work and explicitly resume this campaign.";
+                campaign.UpdatedAt = DateTime.UtcNow;
+                foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync(ct))
+                { task.Status = "failed"; task.CompletedAt = DateTime.UtcNow; task.Error = "Interrupted by application restart; no automatic retry."; }
+                Event(db, campaign, "paused", campaign.Error);
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    private async Task<CampaignClaim?> ClaimAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
+        var budgets = scope.ServiceProvider.GetRequiredService<BudgetService>();
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var candidates = await db.Set<ResearchCampaign>().Where(c => c.Status == "queued" || c.Status == "running")
+                .OrderBy(c => c.UpdatedAt).Take(40).ToListAsync(ct);
+            foreach (var campaign in candidates)
+            {
+                if (campaign.LeaseId is not null) continue;
+                try
+                {
+                    var node = await db.Nodes.FirstOrDefaultAsync(n => n.Id == campaign.ScopeNodeId && n.WorkspaceId == campaign.WorkspaceId, ct);
+                    var conversation = await db.Set<Conversation>().FirstOrDefaultAsync(c => c.Id == campaign.ConversationId && c.WorkspaceId == campaign.WorkspaceId, ct);
+                    if (node is null || node.ArchivedAt is not null || conversation is null || conversation.ArchivedAt is not null
+                        || await db.Workspaces.AnyAsync(w => w.Id == campaign.WorkspaceId && w.ArchivedAt != null, ct))
+                        throw AtlasProblem.Conflict("The campaign's workspace, conversation, or scope is archived or unavailable.");
+                    var activeNodes = await db.Nodes.Where(n => n.WorkspaceId == campaign.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
+                    if (!conversation.ScopeNodeIds.SelectMany(id => ContextBuilder.Descendants(activeNodes, id)).Any(n => n.Id == campaign.ScopeNodeId))
+                        throw AtlasProblem.Conflict("The originating conversation no longer includes this campaign's fixed knowledge scope. Restore its scope before resuming.");
+                    if (!engine.Info.Configured || campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model)
+                        throw AtlasProblem.Conflict("Reconnect the original campaign provider and model, then explicitly resume.");
+                    if (!CampaignApplication.HasBudget(campaign))
+                    { await StopBudgetAsync(db, campaign, ct); continue; }
+                    var tasks = await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == campaign.Version).OrderBy(t => t.CreatedAt).ToListAsync(ct);
+                    var queued = tasks.FirstOrDefault(t => t.Status == "queued");
+                    if (queued is not null && (campaign.ResearchCallsUsed >= campaign.MaxResearchCalls || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1))
+                    {
+                        foreach (var task in tasks.Where(t => t.Status == "queued"))
+                        { task.Status = "cancelled"; task.CompletedAt = DateTime.UtcNow; task.Error = "Remaining model allowance reserved for the campaign synthesis."; }
+                        Event(db, campaign, "budgetReserved", "The research-call allowance is exhausted. Remaining model allowance is reserved for a useful synthesis.");
+                        queued = null;
+                    }
+                    if (queued is not null)
+                    {
+                        var area = await db.Set<CampaignScope>().SingleAsync(s => s.Id == queued.ScopeId, ct);
+                        if (area.Status != "approved" || area.ObjectiveVersion != campaign.Version)
+                            throw AtlasProblem.Conflict("A queued task has no current human-approved research area.");
+                        if (!ContextBuilder.Descendants(activeNodes, campaign.ScopeNodeId).Any(n => n.Id == queued.NodeId) || queued.NodeId != area.NodeId)
+                            throw AtlasProblem.Conflict("The approved area moved outside this campaign. Review its scope before resuming.");
+                        var target = activeNodes.Single(n => n.Id == queued.NodeId);
+                        await budgets.ReserveCallAsync(target, "campaignResearch", ct);
+                        campaign.ModelCallsUsed++; campaign.ResearchCallsUsed++; campaign.Phase = "researching";
+                        campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow; campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
+                        queued.Status = "running"; queued.StartedAt = DateTime.UtcNow;
+                        Event(db, campaign, "taskRunning", $"Investigating within the approved area: {queued.Question}", area.Id, queued.Id);
+                        await db.SaveChangesAsync(ct);
+                        return new(campaign.Id, campaign.Version, Guid.NewGuid().ToString(), queued.Id, Remaining(campaign));
+                    }
+                    if (tasks.Any(t => t.Status == "running")) { await db.SaveChangesAsync(ct); continue; }
+                    await budgets.ReserveCallAsync(node, campaign.Phase == "planning" ? "campaignPlanning" : "campaignSynthesis", ct);
+                    campaign.ModelCallsUsed++; campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow;
+                    campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
+                    campaign.LeaseId = Guid.NewGuid().ToString();
+                    if (campaign.Phase != "planning") campaign.Phase = "synthesizing";
+                    Event(db, campaign, campaign.Phase, campaign.Phase == "planning" ? "Reviewing existing knowledge before proposing research areas." : "Comparing completed work with the objective and deciding whether further research would help.");
+                    await db.SaveChangesAsync(ct);
+                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign));
+                }
+                catch (AtlasProblem problem)
+                {
+                    if (campaign.Status == "running") campaign.UsageComplete = false;
+                    campaignRuntime.Cancel(campaign.Id);
+                    foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync(ct))
+                    { task.Status = "cancelled"; task.CompletedAt = DateTime.UtcNow; task.Error = problem.Message; }
+                    CampaignApplication.StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
+                    campaign.Error = problem.Message; campaign.UpdatedAt = DateTime.UtcNow;
+                    Event(db, campaign, "paused", problem.Message); await db.SaveChangesAsync(ct);
+                }
+            }
+            return null;
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    private async Task ExecuteClaimAsync(CampaignClaim claim, CancellationToken stoppingToken)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        cancellation.CancelAfter(TimeSpan.FromSeconds(Math.Max(0.1, Math.Min(limits.TimeoutSeconds, claim.RemainingSeconds))));
+        campaignRuntime.Register(claim.LeaseId, claim.CampaignId, cancellation);
+        var acquired = false;
+        try
+        {
+            await runtime.Executions.WaitAsync(cancellation.Token); acquired = true;
+            using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+            var campaign = await db.Set<ResearchCampaign>().AsNoTracking().SingleAsync(c => c.Id == claim.CampaignId, cancellation.Token);
+            if (!Current(campaign, claim)) return;
+            var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
+            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
+                throw AtlasProblem.Conflict("The campaign's provider changed before its call began. Reconnect the original provider and resume explicitly.");
+            var workspace = await db.Workspaces.AsNoTracking().SingleAsync(w => w.Id == campaign.WorkspaceId, cancellation.Token);
+            if (claim.TaskId is null)
+            {
+                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildAsync(campaign.ScopeNodeId, cancellation.Token);
+                var areas = await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
+                var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
+                var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks), cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                await CompleteReviewAsync(claim, review, context, cancellation.Token);
+            }
+            else
+            {
+                var task = await db.Set<CampaignTask>().AsNoTracking().SingleAsync(t => t.Id == claim.TaskId, cancellation.Token);
+                if (task.Status != "running") return;
+                var area = await db.Set<CampaignScope>().AsNoTracking().SingleAsync(s => s.Id == task.ScopeId, cancellation.Token);
+                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildAsync(task.NodeId, cancellation.Token);
+                var instructions = workspace.Instructions + "\n\nThis task belongs to an approved research area. Stay within its boundaries. Do not explore new areas or start work. " +
+                    "Research the one assigned question; use saved evidence first and distinguish observations, hypotheses, conflicting claims, and experiment results. " +
+                    "Return no automatic follow-up proposals: the campaign lead will decide what uncertainty remains. " +
+                    "A useful result narrows a decision or specifies a test; accumulating unrelated theory is not success.";
+                var question = $"Campaign objective: {campaign.Objective}\nApproved area: {area.Title}\nPurpose: {area.Description}\nBoundaries: {area.Boundaries}\nExpected outcome: {area.ExpectedOutcome}\nAssigned uncertainty: {task.Question}";
+                var output = await engine.ResearchAsync(new(task.Title, question, instructions, context.Text), cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
+                await CompleteTaskAsync(claim, output, context, cancellation.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            await FailAsync(claim, stoppingToken.IsCancellationRequested ? "The application stopped during this attempt. Resume explicitly after reviewing saved work." : "This attempt was cancelled or exceeded its time allowance. No automatic retry was made.");
+        }
+        catch (Exception error)
+        {
+            logger.LogWarning("Campaign {CampaignId} attempt failed with {ExceptionType}; provider content omitted", claim.CampaignId, error.GetType().Name);
+            await FailAsync(claim, error is AtlasProblem problem ? problem.Message : "This research attempt could not finish. Review the provider connection and explicitly resume.");
+        }
+        finally
+        {
+            campaignRuntime.Remove(claim.LeaseId);
+            if (acquired) runtime.Executions.Release();
+        }
+    }
+
+    private async Task CompleteReviewAsync(CampaignClaim claim, CampaignReview output, ScopeContext context, CancellationToken ct)
+    {
+        if (output is null || output.Status is not ("continue" or "concluded" or "needsExperiment" or "noProgress")
+            || string.IsNullOrWhiteSpace(output.Summary) || output.Summary.Length > 12000 || output.Conclusion is null || output.Conclusion.Length > 16000
+            || output.PrototypeBrief is null || output.PrototypeBrief.Length > 16000 || output.CitedSourceIds is null || output.OpenQuestions is null || output.Scopes is null || output.Tasks is null
+            || output.CitedSourceIds.Any(id => !context.AllowedSourceIds.Contains(id)) || output.Scopes.Count > 3 || output.Tasks.Count > 3
+            || output.OpenQuestions.Count > 12 || output.OpenQuestions.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 2000)
+            || output.Status == "concluded" && string.IsNullOrWhiteSpace(output.Conclusion)
+            || output.Status == "needsExperiment" && string.IsNullOrWhiteSpace(output.PrototypeBrief))
+            throw new AtlasProblem(502, "Invalid campaign review", "The lead researcher returned an incomplete or out-of-scope review. No new work was scheduled.");
+        using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        var campaignLimits = scope.ServiceProvider.GetRequiredService<CampaignLimits>();
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var campaign = await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == claim.CampaignId, ct);
+            if (!Current(campaign, claim)) return;
+            if (!HasTime(campaign)) { await StopBudgetAsync(db, campaign, ct); return; }
+            var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == campaign.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
+            var permitted = ContextBuilder.Descendants(nodes, campaign.ScopeNodeId).Select(n => n.Id).ToHashSet();
+            var areas = await db.Set<CampaignScope>().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == campaign.Version).ToListAsync(ct);
+            var tasks = await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id).ToListAsync(ct);
+            var stagedTasks = 0; var stagedScopes = 0;
+            // A user may approve another pending area while the lead is synthesizing.
+            // That newly authorized work was absent from the review snapshot and takes precedence.
+            var newlyApprovedWork = tasks.Any(t => t.ObjectiveVersion == campaign.Version && t.Status == "queued");
+            if (newlyApprovedWork)
+                output = output with { Status = "continue", Conclusion = "", PrototypeBrief = "", Scopes = [], Tasks = [],
+                    Summary = output.Summary + "\nAn additional area was approved during this review. Atlas will complete that authorized work before its next synthesis." };
+            var cannotContinue = output.Status == "continue" && (campaign.ResearchCallsUsed >= campaign.MaxResearchCalls
+                || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1 || !newlyApprovedWork && tasks.Count >= campaign.MaxTasks);
+            if (output.Status == "continue" && !newlyApprovedWork && campaign.NoProgressRounds >= 2)
+                output = output with { Status = "noProgress", Summary = output.Summary + "\nTwo successive investigations added no new evidence. Atlas stopped instead of expanding the research indefinitely.", Scopes = [], Tasks = [] };
+            if (output.Status == "continue" && !cannotContinue)
+            {
+                foreach (var proposed in output.Scopes)
+                {
+                    ValidateScope(proposed, permitted);
+                    if (areas.Any(s => s.NodeId == proposed.NodeId && CampaignApplication.QuestionKey(s.Question) == CampaignApplication.QuestionKey(proposed.Question))) continue;
+                    if (areas.Count >= 40) continue;
+                    var area = new CampaignScope
+                    {
+                        CampaignId = campaign.Id, ObjectiveVersion = campaign.Version, NodeId = proposed.NodeId, CreateTopic = proposed.CreateTopic,
+                        Title = proposed.Title.Trim(), Description = proposed.Description.Trim(), Question = proposed.Question.Trim(),
+                        ExpectedOutcome = proposed.ExpectedOutcome.Trim(), Boundaries = proposed.Boundaries.Trim(),
+                        TaskQuestions = proposed.TaskQuestions.Select(q => q.Trim()).GroupBy(CampaignApplication.QuestionKey).Select(g => g.First()).Take(campaignLimits.TasksPerScope).ToArray(), MaxTasks = campaignLimits.TasksPerScope
+                    };
+                    db.Add(area); areas.Add(area); stagedScopes++;
+                    Event(db, campaign, "scopeProposed", $"Approval requested: {area.Title}. {area.Description}", area.Id);
+                }
+                foreach (var proposed in output.Tasks)
+                {
+                    var area = areas.FirstOrDefault(s => s.Id == proposed.ScopeId && s.Status == "approved" && s.ObjectiveVersion == campaign.Version)
+                        ?? throw new AtlasProblem(502, "Scope approval required", "The lead researcher requested a task outside an approved area. No new tasks were saved.");
+                    if (!permitted.Contains(area.NodeId)) throw AtlasProblem.Conflict("An approved area moved outside the campaign scope.");
+                    var question = InputRules.Text(proposed.Question, "Investigation question", 4000);
+                    var key = CampaignApplication.QuestionKey(question);
+                    if (tasks.Any(t => t.ObjectiveVersion == campaign.Version && t.ScopeId == area.Id && t.QuestionKey == key)) continue;
+                    if (area.TasksStarted >= area.MaxTasks || tasks.Count >= campaign.MaxTasks) continue;
+                    var task = new CampaignTask { CampaignId = campaign.Id, ObjectiveVersion = campaign.Version, NodeId = area.NodeId,
+                        ScopeId = area.Id, Title = area.Title, Question = question, QuestionKey = key };
+                    db.Add(task); tasks.Add(task); area.TasksStarted++; stagedTasks++;
+                    Event(db, campaign, "taskQueued", $"Within approved area: {question}", area.Id, task.Id);
+                }
+            }
+            campaign.Summary = output.Summary.Trim(); campaign.Conclusion = output.Conclusion.Trim(); campaign.PrototypeBrief = output.PrototypeBrief.Trim();
+            campaign.CitedSourceIds = output.CitedSourceIds.Distinct().ToArray(); campaign.OpenQuestions = output.OpenQuestions.ToArray();
+            campaign.ContextTruncated |= context.Truncated; campaign.UpdatedAt = DateTime.UtcNow; campaign.Error = null; campaign.LeaseId = null;
+            ApplyUsage(campaign, output.Usage);
+            if (output.Status != "continue")
+            {
+                campaign.Status = output.Status; campaign.CompletedAt = DateTime.UtcNow; CampaignApplication.StopClock(campaign);
+                Event(db, campaign, output.Status, output.Status == "needsExperiment" ? output.PrototypeBrief : output.Conclusion.Length > 0 ? output.Conclusion : output.Summary);
+            }
+            else if (cannotContinue)
+            {
+                campaign.Status = "budgetExhausted"; campaign.Error = "The authorized task/research allowance is exhausted. Review this synthesis, then explicitly increase the budget and resume if more work is useful.";
+                CampaignApplication.StopClock(campaign); Event(db, campaign, "budgetExhausted", campaign.Summary + "\n" + campaign.Error);
+            }
+            else if (stagedTasks > 0 || newlyApprovedWork)
+            { campaign.Status = "queued"; campaign.Phase = "researching"; Event(db, campaign, "synthesized", output.Summary); }
+            else if (areas.Any(s => s.Status == "pending"))
+            { campaign.Status = "awaitingApproval"; CampaignApplication.StopClock(campaign); Event(db, campaign, "awaitingApproval", output.Summary); }
+            else
+            {
+                campaign.Status = "noProgress"; campaign.CompletedAt = DateTime.UtcNow; CampaignApplication.StopClock(campaign);
+                Event(db, campaign, "noProgress", output.Summary + "\nStopped: the review produced no new authorized investigation or meaningful scope proposal. Review saved work, change the objective, or design a prototype.");
+            }
+            if (context.Truncated) Event(db, campaign, "coverage", "This review used bounded saved context. It does not establish that omitted material was reviewed.");
+            await db.SaveChangesAsync(ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    private async Task CompleteTaskAsync(CampaignClaim claim, ResearchOutput output, ScopeContext context, CancellationToken ct)
+    {
+        if (output is null || string.IsNullOrWhiteSpace(output.Summary) || output.Sources is null || output.Findings is null || output.Summary.Length > 20000)
+            throw new AtlasProblem(502, "Invalid research result", "The research result was incomplete. No evidence was saved.");
+        using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var campaign = await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == claim.CampaignId, ct);
+            var task = await db.Set<CampaignTask>().SingleAsync(t => t.Id == claim.TaskId, ct);
+            if (!Current(campaign, claim) || task.Status != "running" || task.ObjectiveVersion != campaign.Version) return;
+            if (!HasTime(campaign)) { await StopBudgetAsync(db, campaign, ct); return; }
+            var area = await db.Set<CampaignScope>().SingleAsync(s => s.Id == task.ScopeId, ct);
+            var node = await db.Nodes.Include(n => n.Findings).Include(n => n.Sources).SingleAsync(n => n.Id == task.NodeId, ct);
+            if (area.Status != "approved" || node.ArchivedAt is not null) throw AtlasProblem.Conflict("The approved task scope is no longer active.");
+            var sourceIds = new Dictionary<int, string>(); var newSources = new HashSet<string>(); var reusedSources = new HashSet<string>();
+            var newFindings = new HashSet<string>(); var reusedFindings = new HashSet<string>();
+            for (var index = 0; index < Math.Min(output.Sources.Count, 12); index++)
+            {
+                var source = output.Sources[index];
+                if (source is null || !InputRules.IsSourceUrl(source.Url) || source.Url.Length > 2048) continue;
+                var existing = node.Sources.FirstOrDefault(s => s.Url == source.Url.Trim() && s.Origin == "web" && s.ImportId is null);
+                if (existing is null)
+                {
+                    existing = new Source { NodeId = node.Id, Title = Bound(source.Title, 300), Url = source.Url.Trim(), Excerpt = Bound(source.Excerpt, 4000) };
+                    node.Sources.Add(existing); newSources.Add(existing.Id);
+                }
+                else if (!newSources.Contains(existing.Id)) reusedSources.Add(existing.Id);
+                sourceIds[index] = existing.Id;
+            }
+            foreach (var finding in output.Findings.Take(12))
+            {
+                if (finding is null || string.IsNullOrWhiteSpace(finding.Text)) continue;
+                var citations = (finding.SourceIndexes ?? []).Where(sourceIds.ContainsKey).Select(i => sourceIds[i]).Distinct().ToArray();
+                var text = Bound(finding.Text, 6000);
+                if (citations.Length == 0 && !text.StartsWith("Unverified", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("Demo", StringComparison.OrdinalIgnoreCase)) text = "Unverified: " + text;
+                var existing = node.Findings.FirstOrDefault(f => f.Text.Equals(text, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null) { if (!newFindings.Contains(existing.Id)) reusedFindings.Add(existing.Id); continue; }
+                var saved = new Finding { NodeId = node.Id, Text = text, SourceIds = citations,
+                    Confidence = citations.Length > 0 && finding.Confidence is "medium" or "high" ? finding.Confidence : "low" };
+                node.Findings.Add(saved); newFindings.Add(saved.Id);
+            }
+            task.Summary = Bound(output.Summary, 12000); task.Status = "completed"; task.CompletedAt = DateTime.UtcNow; task.ContextTruncated = context.Truncated;
+            task.FindingIds = newFindings.ToArray(); task.SourceIds = newSources.ToArray(); task.ReusedFindingIds = reusedFindings.ToArray(); task.ReusedSourceIds = reusedSources.ToArray();
+            task.InputTokens = output.Usage?.InputTokens; task.OutputTokens = output.Usage?.OutputTokens; task.ObservedSearchCalls = output.Usage?.SearchCalls;
+            campaign.TasksCompleted++; campaign.ContextTruncated |= context.Truncated; campaign.UpdatedAt = DateTime.UtcNow;
+            campaign.NoProgressRounds = newFindings.Count + newSources.Count == 0 ? campaign.NoProgressRounds + 1 : 0;
+            ApplyUsage(campaign, output.Usage); node.UpdatedAt = DateTime.UtcNow;
+            Event(db, campaign, "taskCompleted", $"{task.Title}: {task.Summary}\nSaved {newFindings.Count} findings and {newSources.Count} sources; reused {reusedFindings.Count} findings and {reusedSources.Count} sources.", area.Id, task.Id);
+            // The scheduler waits for the whole active batch, then always calls the lead
+            // researcher once to integrate the result. Worker output cannot self-approve work.
+            await db.SaveChangesAsync(ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    private async Task FailAsync(CampaignClaim claim, string message)
+    {
+        using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        await runtime.Writes.WaitAsync();
+        try
+        {
+            var campaign = await db.Set<ResearchCampaign>().FirstOrDefaultAsync(c => c.Id == claim.CampaignId);
+            if (campaign is null || !Current(campaign, claim)) return;
+            if (claim.TaskId is not null)
+            {
+                var task = await db.Set<CampaignTask>().SingleAsync(t => t.Id == claim.TaskId);
+                if (task.Status != "running") return;
+                task.Status = "failed"; task.CompletedAt = DateTime.UtcNow; task.Error = message;
+            }
+            campaignRuntime.Cancel(campaign.Id);
+            foreach (var other in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync())
+            { other.Status = "cancelled"; other.CompletedAt = DateTime.UtcNow; other.Error = "The campaign stopped after another attempt failed."; }
+            CampaignApplication.StopClock(campaign); campaign.Status = HasTime(campaign) ? "failed" : "budgetExhausted";
+            campaign.Error = message; campaign.LeaseId = null; campaign.UpdatedAt = DateTime.UtcNow;
+            campaign.UsageComplete = false; Event(db, campaign, campaign.Status, message, taskId: claim.TaskId);
+            await db.SaveChangesAsync();
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    private async Task StopBudgetAsync(AtlasDb db, ResearchCampaign campaign, CancellationToken ct)
+    {
+        if (campaign.Status == "running") campaign.UsageComplete = false;
+        campaignRuntime.Cancel(campaign.Id); CampaignApplication.StopClock(campaign); campaign.Status = "budgetExhausted";
+        campaign.Error = "The authorized campaign budget is exhausted. Completed work is retained; explicitly increase the limits and resume to continue.";
+        campaign.LeaseId = null; campaign.UpdatedAt = DateTime.UtcNow;
+        foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync(ct))
+        { task.Status = "cancelled"; task.CompletedAt = DateTime.UtcNow; task.Error = campaign.Error; }
+        Event(db, campaign, "budgetExhausted", campaign.Error); await db.SaveChangesAsync(ct);
+    }
+    private static bool Current(ResearchCampaign campaign, CampaignClaim claim) => campaign.Version == claim.Version
+        && campaign.Status is "running" or "queued" && (claim.TaskId is not null || campaign.LeaseId == claim.LeaseId);
+    private static bool HasTime(ResearchCampaign campaign) => Remaining(campaign) > 0;
+    private static double Remaining(ResearchCampaign campaign) => campaign.MaxDurationMinutes * 60 - CampaignApplication.ElapsedSeconds(campaign);
+    private static string Bound(string? value, int max) => WorkflowService.Bound(value, max);
+    private static void ApplyUsage(ResearchCampaign campaign, ResearchUsage? usage)
+    {
+        if (usage?.InputTokens is >= 0) campaign.InputTokens = (campaign.InputTokens ?? 0) + usage.InputTokens;
+        if (usage?.OutputTokens is >= 0) campaign.OutputTokens = (campaign.OutputTokens ?? 0) + usage.OutputTokens;
+        if (usage?.SearchCalls is >= 0) campaign.ObservedSearchCalls = (campaign.ObservedSearchCalls ?? 0) + usage.SearchCalls;
+        if (usage?.InputTokens is null || usage.OutputTokens is null || usage.SearchCalls is null) campaign.UsageComplete = false;
+    }
+    private static void Event(AtlasDb db, ResearchCampaign campaign, string kind, string summary, string? scopeId = null, string? taskId = null) => db.Add(new CampaignEvent
+    { CampaignId = campaign.Id, ObjectiveVersion = campaign.Version, Kind = kind, Summary = summary, ScopeId = scopeId, TaskId = taskId });
+    private static void ValidateScope(ProposedCampaignScope proposed, HashSet<string> permitted)
+    {
+        if (!permitted.Contains(proposed.NodeId)) throw new AtlasProblem(502, "Invalid scope proposal", "The proposed area references a topic outside this campaign.");
+        InputRules.Text(proposed.Title, "Area title", 160); InputRules.Text(proposed.Description, "Area explanation", 2000);
+        InputRules.Text(proposed.Question, "Area question", 4000); InputRules.Text(proposed.ExpectedOutcome, "Expected outcome", 2000);
+        InputRules.Text(proposed.Boundaries, "Area boundaries", 2000);
+        if (proposed.TaskQuestions is null || proposed.TaskQuestions.Count is < 1 or > 3) throw new AtlasProblem(502, "Invalid research plan", "An area must propose one to three bounded investigations.");
+        foreach (var question in proposed.TaskQuestions) InputRules.Text(question, "Investigation question", 4000);
+    }
+}

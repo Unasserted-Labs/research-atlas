@@ -155,6 +155,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 ScopeContext scope;
                 Workspace workspace;
                 List<ChatTurn> history;
+                string effectiveMode;
                 await runtime.Writes.WaitAsync(ct);
                 try
                 {
@@ -181,6 +182,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     RequireProvider(activeProvider);
                     workspace = await selection.RequireAsync(ct);
                     scope = await conversations.BuildContextAsync(conversation, request.IncludeRelated, ct);
+                    effectiveMode = await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct) ? "ask" : conversation.Mode;
                     var old = await db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId).OrderByDescending(m => m.CreatedAt).Take(16).ToListAsync(ct);
                     old.Reverse();
                     history = []; var remaining = 12000;
@@ -202,7 +204,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 ChatOutput response;
                 try
                 {
-                    response = await engine.ChatAsync(new(content, workspace.Instructions, scope.Text, history, conversation.Mode), timeout.Token);
+                    response = await engine.ChatAsync(new(content, workspace.Instructions, scope.Text, history, effectiveMode), timeout.Token);
                     timeout.Token.ThrowIfCancellationRequested();
                 }
                 catch (Exception ex)
@@ -231,7 +233,11 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     var requestedReferences = (response.ProposalIds ?? []).Where(suppliedProposalIds.Contains).Distinct().Take(20).ToArray();
                     assistant.ProposalIds = await db.Proposals.Where(p => requestedReferences.Contains(p.Id) && scope.NodeIds.Contains(p.ParentNodeId))
                         .Select(p => p.Id).ToArrayAsync(ct);
-                    if (conversation.Mode == "research" && response.Proposals is { Count: > 0 })
+                    assistant.CampaignScopeIds = await ConversationCampaignContext.ValidateReferencesAsync(db, conversation, scope, response.CampaignScopeIds, ct);
+                    // The link may have been created while the provider was answering.
+                    // Recheck under the write gate before creating any legacy work.
+                    if (effectiveMode == "research" && !await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct)
+                        && response.Proposals is { Count: > 0 })
                     {
                         var goal = await workflow.StageRequestedAsync(selectedNode, content, "chat", ct, user.Id, requestId,
                             originConversationId: conversationId);

@@ -1,0 +1,144 @@
+using Atlas.Api.Data;
+using Atlas.Api.Research;
+
+namespace Atlas.Api.Campaigns;
+
+public sealed class ResearchCampaign
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string WorkspaceId { get; set; } = "";
+    public string ConversationId { get; set; } = "";
+    public string ScopeNodeId { get; set; } = "";
+    public string Objective { get; set; } = "";
+    public int Version { get; set; } = 1;
+    public string Status { get; set; } = "queued";
+    public string Phase { get; set; } = "planning";
+    public string Summary { get; set; } = "";
+    public string Conclusion { get; set; } = "";
+    public string PrototypeBrief { get; set; } = "";
+    public string[] CitedSourceIds { get; set; } = [];
+    public string[] OpenQuestions { get; set; } = [];
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? RequestId { get; set; }
+    public string RequestFingerprint { get; set; } = "";
+    public int MaxModelCalls { get; set; } = 12;
+    public int MaxResearchCalls { get; set; } = 6;
+    public int MaxTasks { get; set; } = 8;
+    public int MaxDurationMinutes { get; set; } = 30;
+    public int ModelCallsUsed { get; set; }
+    public int ResearchCallsUsed { get; set; }
+    public int TasksCompleted { get; set; }
+    public int NoProgressRounds { get; set; }
+    public long? InputTokens { get; set; }
+    public long? OutputTokens { get; set; }
+    public int? ObservedSearchCalls { get; set; }
+    public bool UsageComplete { get; set; } = true;
+    public bool ContextTruncated { get; set; }
+    public double ActiveSeconds { get; set; }
+    public DateTime? ActiveSince { get; set; }
+    public string? LeaseId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class CampaignScope
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string CampaignId { get; set; } = "";
+    public int ObjectiveVersion { get; set; }
+    public string NodeId { get; set; } = "";
+    public bool CreateTopic { get; set; }
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Question { get; set; } = "";
+    public string ExpectedOutcome { get; set; } = "";
+    public string Boundaries { get; set; } = "";
+    public string[] TaskQuestions { get; set; } = [];
+    public string Status { get; set; } = "pending";
+    public int MaxTasks { get; set; } = 3;
+    public int TasksStarted { get; set; }
+    public string? DiscussionConversationId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? DecidedAt { get; set; }
+}
+
+public sealed class CampaignTask
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string CampaignId { get; set; } = "";
+    public string ScopeId { get; set; } = "";
+    public int ObjectiveVersion { get; set; }
+    public string NodeId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Question { get; set; } = "";
+    public string QuestionKey { get; set; } = "";
+    public string Status { get; set; } = "queued";
+    public string Summary { get; set; } = "";
+    public string[] FindingIds { get; set; } = [];
+    public string[] SourceIds { get; set; } = [];
+    public string[] ReusedFindingIds { get; set; } = [];
+    public string[] ReusedSourceIds { get; set; } = [];
+    public bool ContextTruncated { get; set; }
+    public long? InputTokens { get; set; }
+    public long? OutputTokens { get; set; }
+    public int? ObservedSearchCalls { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? StartedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class CampaignEvent
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string CampaignId { get; set; } = "";
+    public int ObjectiveVersion { get; set; }
+    public string Kind { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string? ScopeId { get; set; }
+    public string? TaskId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class CampaignConversationLink
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString();
+    public string CampaignId { get; set; } = "";
+    public string ConversationId { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public record CampaignBudgetRequest(int MaxModelCalls = 12, int MaxResearchCalls = 6, int MaxTasks = 8, int MaxDurationMinutes = 30);
+public record CreateCampaignRequest(string ConversationId, string ScopeNodeId, string Objective, CampaignBudgetRequest? Budget = null, string? RequestId = null);
+public record CampaignControlRequest(string Action, int ExpectedVersion, string? Objective = null);
+public record CampaignBudgetChange(int ExpectedVersion, int MaxModelCalls, int MaxResearchCalls, int MaxTasks, int MaxDurationMinutes);
+public record CampaignScopeDecision(string Decision, int? MaxTasks = null);
+public record LinkCampaignConversation(string ConversationId);
+public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks, IReadOnlyList<CampaignEvent> Events, IReadOnlyList<CampaignConversationLink>? Conversations = null);
+
+public record ProposedCampaignScope(string NodeId, bool CreateTopic, string Title, string Description, string Question,
+    string ExpectedOutcome, string Boundaries, IReadOnlyList<string> TaskQuestions);
+public record ProposedCampaignTask(string ScopeId, string Question);
+public record CampaignReviewInput(ResearchCampaign Campaign, string Instructions, ScopeContext Context,
+    IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks);
+public record CampaignReview(string Status, string Summary, string Conclusion, string PrototypeBrief,
+    IReadOnlyList<string> CitedSourceIds, IReadOnlyList<string> OpenQuestions,
+    IReadOnlyList<ProposedCampaignScope> Scopes, IReadOnlyList<ProposedCampaignTask> Tasks,
+    ResearchUsage? Usage = null);
+public interface ICampaignReasoner
+{
+    Task<CampaignReview> ReviewCampaignAsync(CampaignReviewInput input, CancellationToken ct);
+}
+
+public sealed class CampaignLimits(IConfiguration configuration)
+{
+    public int MaxModelCalls { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxModelCalls", 100), 3, 500);
+    public int MaxResearchCalls { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxResearchCalls", 50), 1, 250);
+    public int MaxTasks { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxTasks", 50), 1, 250);
+    public int MaxDurationMinutes { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxDurationMinutes", 180), 1, 1440);
+    public int TasksPerScope { get; } = Math.Clamp(configuration.GetValue("Campaigns:TasksPerScope", 3), 1, 10);
+}

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Atlas.Api.Research;
 
 namespace Atlas.Api.Providers;
 
@@ -23,6 +24,10 @@ public sealed class ResponsesChatClient : IChatClient
     private readonly CancellationToken _sessionCancellation;
     private readonly Dictionary<string, ObservedWebSource> _observed = new(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, ObservedWebSource> ObservedSources => _observed;
+    private readonly HashSet<string> _searchCallIds = new(StringComparer.Ordinal);
+    private long? _inputTokens;
+    private long? _outputTokens;
+    public ResearchUsage Usage => new(_inputTokens, _outputTokens, !_webSearch ? 0 : _searchCallIds.Count > 0 ? _searchCallIds.Count : null);
 
     public ResponsesChatClient(HttpClient http, Func<CancellationToken, Task<string>> credential,
         string model, JsonElement schema, bool webSearch, CancellationToken sessionCancellation = default)
@@ -104,6 +109,11 @@ public sealed class ResponsesChatClient : IChatClient
                 case "response.completed":
                     if (item.TryGetProperty("response", out var finalResponse))
                     {
+                        if (finalResponse.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+                        {
+                            if (usage.TryGetProperty("input_tokens", out var inputTokens) && inputTokens.TryGetInt64(out var inputCount) && inputCount >= 0) _inputTokens = inputCount;
+                            if (usage.TryGetProperty("output_tokens", out var outputTokens) && outputTokens.TryGetInt64(out var outputCount) && outputCount >= 0) _outputTokens = outputCount;
+                        }
                         if (finalResponse.TryGetProperty("id", out var id)) responseId = id.GetString();
                         if (finalResponse.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
                         {
@@ -148,6 +158,10 @@ public sealed class ResponsesChatClient : IChatClient
 
     private void CollectSources(JsonElement output)
     {
+        if (output.TryGetProperty("type", out var itemType) && itemType.GetString() == "web_search_call"
+            && output.TryGetProperty("id", out var callId) && callId.ValueKind == JsonValueKind.String
+            && output.TryGetProperty("action", out var searchAction) && searchAction.TryGetProperty("type", out var actionType) && actionType.GetString() == "search")
+            _searchCallIds.Add(callId.GetString()!);
         if (output.TryGetProperty("type", out var type) && type.GetString() == "web_search_call" &&
             output.TryGetProperty("action", out var action) && action.TryGetProperty("sources", out var sources) &&
             sources.ValueKind == JsonValueKind.Array)

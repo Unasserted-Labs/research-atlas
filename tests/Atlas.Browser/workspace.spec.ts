@@ -32,13 +32,13 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await page.getByRole('button', { name: 'New research topic' }).click();
   await page.getByLabel('Topic name').fill('Context retrieval experiment');
   await page.getByLabel('What do you want to understand?').fill('How can scoped retrieval preserve relevant evidence without exceeding context budgets?');
-  // Explicit creation with the checked research option authorizes this one job.
+  // New concepts do not start work. Seed a legacy job to preserve its approval/history regression coverage.
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Context retrieval experiment', exact: true })).toBeVisible();
   let state = await (await scopedGet('/api/state')).json();
   const topic = state.nodes.find((node: any) => node.title === 'Context retrieval experiment');
   if (!state.jobs.some((job: any) => job.nodeId === topic.id)) {
-    await page.getByRole('button', { name: 'Start research', exact: true }).click();
+    await request.post(`/api/nodes/${topic.id}/research`, {headers,data:{}});
   }
   await expect.poll(async () => {
     const current = await (await scopedGet('/api/state')).json();
@@ -86,13 +86,12 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
   const beforeChatProposal = await (await scopedGet('/api/state')).json();
-  await page.getByRole('button', { name: 'Research', exact: true }).click();
   await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(async () => {
     const current = await (await scopedGet('/api/state')).json();
     return current.proposals.filter((proposal: any) => proposal.parentNodeId === state.workspace.rootNodeId).length;
-  }).toBe(1);
+  }).toBe(beforeChatProposal.proposals.filter((proposal: any) => proposal.parentNodeId === state.workspace.rootNodeId).length);
   const afterChatProposal = await (await scopedGet('/api/state')).json();
   expect(afterChatProposal.nodes.length).toBe(beforeChatProposal.nodes.length);
   expect(afterChatProposal.jobs.length).toBe(beforeChatProposal.jobs.length);
@@ -272,7 +271,6 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await page.getByLabel('Topic name', { exact: true }).fill('Task scheduling');
   await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption('problem');
   await page.getByLabel('What do you want to understand?').fill('How should independent investigations share resources?');
-  await page.getByRole('checkbox', { name: /Start researching immediately/ }).uncheck();
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Task scheduling', exact: true })).toBeVisible();
   const scheduling = (await state()).nodes.find((node: any) => node.title === 'Task scheduling');
@@ -385,7 +383,7 @@ test('review organization, undo it, and restore an exported workspace through th
   expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(workspace.rootNodeId);
   expect((await state()).nodes.find((node: any) => node.id === architecture.id).parentId).toBe(workspace.rootNodeId);
   const exported = await (await request.get('/api/export', { headers })).json();
-  expect(exported.formatVersion).toBe(4);
+  expect(exported.formatVersion).toBe(5);
   await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
   await page.getByLabel('Choose workspace backup', { exact: true }).setInputFiles({ name: 'organization-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)) });
   await page.getByRole('button', { name: 'Validate backup', exact: true }).click();
@@ -554,20 +552,19 @@ test('focus chat preserves its scope, draft, history, reading position, and mobi
   expect(errors).toEqual([]);
 });
 
-test('trace a conversation proposal through approval, results, and a saved-knowledge assessment', async ({ page, request }) => {
+test('trace a legacy conversation proposal through approval, results, and reopened history', async ({ page, request }) => {
   test.setTimeout(90000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Causal research workflow', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const state = async () => (await request.get('/api/state', { headers })).json();
+  await request.post(`/api/nodes/${workspace.rootNodeId}/messages`, {headers,data:{content:'Research source provenance for an agentic research assistant.'}});
   await page.goto('/');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: workspace.name }).click();
+  await page.getByRole('button', {name:`Open chat: ${workspace.name}`,exact:true}).click();
   const chat = page.getByRole('complementary', { name: 'Scoped research chat', exact: true });
-  await chat.getByRole('button', { name: 'Research', exact: true }).click();
-  await chat.getByRole('textbox', { name: `Ask about ${workspace.name}`, exact: true }).fill('Research source provenance for an agentic research assistant.');
-  await chat.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(chat.locator('.chat-message.assistant')).toHaveCount(1);
   await expect.poll(async () => (await state()).proposals.length).toBe(1);
   const proposed = (await state()).proposals[0];
@@ -595,17 +592,11 @@ test('trace a conversation proposal through approval, results, and a saved-knowl
   await expect(chat.locator('.conversation-activity.completed')).toBeVisible({ timeout: 15000 });
   const child = completed.nodes.find((node: any) => node.id === completed.jobs[0].nodeId);
   await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: child.title, exact: true }).click();
-  const beforeAssessment = await state();
+  const beforeResume = await state();
   await chat.getByRole('button', { name: 'Resume research', exact: true }).click();
-  await page.getByLabel('Assessment objective', { exact: true }).fill('Review the saved evidence and identify the most useful unresolved provenance question.');
-  await page.getByRole('button', { name: 'Assess saved research', exact: true }).click();
-  await expect.poll(async () => (await state()).jobs.find((job: any) => job.kind === 'assessment')?.status).toBe('completed');
-  await expect(chat.getByRole('region', { name: 'Knowledge assessment completed', exact: true })).toBeVisible({ timeout: 15000 });
-  const assessed = await state();
-  expect(assessed.jobs).toHaveLength(beforeAssessment.jobs.length + 1);
-  expect(assessed.nodes).toHaveLength(beforeAssessment.nodes.length);
-  expect(assessed.jobs.filter((job: any) => job.kind === 'research')).toHaveLength(1);
-  expect(assessed.proposals.filter((proposal: any) => !beforeAssessment.proposals.some((old: any) => old.id === proposal.id)).every((proposal: any) => proposal.status === 'pending')).toBeTruthy();
+  await expect(page.getByRole('dialog')).toContainText('Starting authorizes an assessment of saved knowledge.');
+  await page.getByRole('button', {name:'Cancel',exact:true}).click();
+  expect((await state()).jobs).toHaveLength(beforeResume.jobs.length);
   if (process.env.ATLAS_SCREENSHOT_DIR) await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'v03-causal-activity.png'), fullPage: false, animations: 'disabled', timeout: 30000 });
   expect(errors).toEqual([]);
 });
@@ -649,7 +640,7 @@ test('preserve separate import instructions and reanalyze a ready draft with a v
   expect(after.jobs).toHaveLength(0);
   expect(after.proposals.every((proposal: any) => proposal.status === 'pending')).toBeTruthy();
   await page.locator('.import-next-actions').getByRole('button', { name: 'Resume research', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('This action reviews saved knowledge.');
+  await expect(page.getByRole('dialog')).toContainText('Starting authorizes an assessment of saved knowledge.');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 

@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+test.use({ timezoneId: 'America/Phoenix' });
+
 test('keep independent Ask chats scoped, editable, copyable, and portable while browsing knowledge', async ({ page, request, context }) => {
   test.setTimeout(90000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -77,18 +79,15 @@ test('inspect persisted approval references and discuss a proposal in Ask mode w
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const workspace = await (await request.post('/api/workspaces',{data:{name:'Informed approval decisions',seedExample:false}})).json();
   const headers = {'X-Atlas-Workspace':workspace.id};
+  const original = await (await request.post('/api/conversations',{headers,data:{mode:'research'}})).json();
+  await request.post(`/api/conversations/${original.id}/messages`,{headers,data:{content:'Research citation provenance for a literature review assistant.'}});
+  const proposal = (await (await request.get('/api/state',{headers})).json()).proposals[0];
   await page.addInitScript(id => localStorage.setItem('atlas.workspace',id), workspace.id);
   await page.goto('/');
-  await page.getByRole('button',{name:'Research',exact:true}).click();
-  await page.locator('#chat-input').fill('Research citation provenance for a literature review assistant.');
-  await page.getByRole('button',{name:'Send message',exact:true}).click();
-  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
-  await expect.poll(async () => (await (await request.get('/api/state',{headers})).json()).proposals.length).toBe(1);
-  const proposal = (await (await request.get('/api/state',{headers})).json()).proposals[0];
   await page.getByRole('button',{name:'Ask',exact:true}).click();
   await page.locator('#chat-input').fill('What needs approval?');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
-  await expect(page.locator('.chat-message.assistant')).toHaveCount(2);
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
   const approvalReference = page.locator('.chat-message.assistant').last().getByRole('button',{name:new RegExp(proposal.title)});
   await expect(approvalReference).toBeVisible();
   await approvalReference.click();

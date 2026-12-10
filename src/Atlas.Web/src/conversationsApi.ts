@@ -1,4 +1,4 @@
-import { request, workspaceHeaders } from './api';
+import { request, workspaceHeaders, serverDate } from './api';
 import type { ChatMessage, Proposal, ResearchActivity, ResearchNode, Scope, Source } from './types';
 
 export type ConversationMode = 'ask' | 'research';
@@ -26,10 +26,11 @@ export function scopeTitle(ids: string[], nodes: ResearchNode[]) {
   const titles = ids.map(id => nodes.find(node => node.id === id)?.title || 'Archived topic');
   return titles.length > 1 ? `${titles[0]} + ${titles.length - 1} more` : titles[0];
 }
-export function messageMarkdown(message: ChatMessage, sources: Source[], proposals: Proposal[]) {
+export function messageMarkdown(message: ChatMessage, sources: Source[], proposals: Proposal[], campaignScopes: {id:string;title:string;status:string}[] = []) {
   const references = message.citations.map(id => sources.find(source => source.id === id)).filter((source): source is Source => !!source);
   const approvals = (message.proposalIds || []).map(id => proposals.find(proposal => proposal.id === id)).filter((proposal): proposal is Proposal => !!proposal);
-  return `${message.content}${references.length ? `\n\nSources\n${references.map(source => `- [${source.title}](${source.url})${source.origin && source.origin !== 'web' ? ' (unverified source pointer / imported record)' : ''}`).join('\n')}` : ''}${approvals.length ? `\n\nResearch proposals\n${approvals.map(proposal => `- ${proposal.title} — ${proposal.status}\n  Question: ${proposal.question}\n  Proposal reference: ${proposal.id}`).join('\n')}` : ''}`;
+  const areas = (message.campaignScopeIds || []).map(id => { const scope = campaignScopes.find(item=>item.id===id); return `- ${scope?.title || 'Research area'}${scope ? ` — ${scope.status}` : ''}\n  Research area reference: ${id}`; });
+  return `${message.content}${references.length ? `\n\nSources\n${references.map(source => `- [${source.title}](${source.url})${source.origin && source.origin !== 'web' ? ' (unverified source pointer / imported record)' : ''}`).join('\n')}` : ''}${approvals.length ? `\n\nResearch proposals\n${approvals.map(proposal => `- ${proposal.title} — ${proposal.status}\n  Question: ${proposal.question}\n  Proposal reference: ${proposal.id}`).join('\n')}` : ''}${areas.length ? `\n\nResearch areas\n${areas.join('\n')}` : ''}`;
 }
 export async function copyText(text: string) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
@@ -38,7 +39,7 @@ export async function copyText(text: string) {
 }
 export function downloadBlob(blob: Blob, filename: string) { const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 export function relativeAge(date: string, now = Date.now()) {
-  const minutes = Math.max(0, Math.floor((now - new Date(date).getTime()) / 60000));
+  const minutes = Math.max(0, Math.floor((now - serverDate(date).getTime()) / 60000));
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
   const hours = Math.floor(minutes / 60); if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;

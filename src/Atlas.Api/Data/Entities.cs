@@ -122,6 +122,7 @@ public sealed class ChatMessage
 {
     public string? ConversationId { get; set; }
     public string[] ProposalIds { get; set; } = [];
+    public string[] CampaignScopeIds { get; set; } = [];
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string NodeId { get; set; } = "";
     public string Role { get; set; } = "user";

@@ -30,6 +30,14 @@ Workspace export is **format 4**, with a `conversations` collection and typed co
 
 Each chat can be exported as Markdown or JSON. The export includes all saved messages, their citations and proposal references, the full saved conversation activity, and the referenced local source/proposal records. It identifies proposal statuses at the export time. Chat export is a readable handoff, while workspace export is the restorable backup.
 
+## Campaign conversations
+
+A campaign's originating conversation, explicitly linked conversations, and research-area discussions explain saved campaign state. Their ordinary chat turns use Ask behavior on the server even when the conversation's saved mode remains Research. Starting a campaign, deciding its scope, pausing, resuming, or redirecting it requires the corresponding explicit control. Model-generated legacy proposals are discarded for these chats, including when a campaign is linked while an answer is in flight.
+
+The model receives bounded campaign metadata: the objective, current status, progress and saved synthesis, prototype brief, open questions, and relevant research-area records with their actual status and creation timestamp. A discussion scoped to one area excludes a broader campaign's synthesis. Area references are `ChatMessage.campaignScopeIds`, an array of actual persisted `CampaignScope.id` values. They are accepted only when supplied in context and still valid for the conversation's workspace, campaign association and knowledge scope. Markdown and JSON chat exports preserve these IDs and the referenced areas; JSON adds a `campaignScopes` collection.
+
+While an associated campaign is queued or running, changing its chat's knowledge scope or archiving that chat returns a conflict until research is paused. Switching chat mode to Ask remains available and does not pause a campaign. Changing a paused chat's knowledge scope changes retrieval only: the campaign's fixed scope and human-approved grants remain intact. An area discussion must continue to include its anchored topic.
+
 ## API
 
 All routes require the selected workspace through the existing `X-Atlas-Workspace` rules.

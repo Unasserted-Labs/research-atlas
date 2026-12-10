@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, CheckCircle2, ChevronDown, Clock3, FileText, GitBranch, Inbox, LoaderCircle, MessageSquare, RotateCcw, Search, Sparkles, Square, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { api, errorMessage, safeUrl } from './api';
+import { api, errorMessage, safeUrl, serverDate } from './api';
 import { conversationsApi } from './conversationsApi';
 import { Modal } from './Dialogs';
 import { ProposalCard } from './ProposalQueue';
@@ -77,7 +77,7 @@ export function ResearchActivityCard({ event, jobs, ...actions }: ActivityAction
   const topic = actions.nodes.find(node => node.id === event.researchNodeId);
   const label = (event.kind === 'running' && job?.status !== 'running' ? 'Research started' : eventLabels[event.kind] || event.kind).replace(/^Research(?= (requested|queued|in progress|completed|needs attention|cancelled))/, isAssessment ? 'Knowledge assessment' : 'Research');
   return <section className={`conversation-activity ${event.kind}`} data-activity-id={event.id} data-message-id={`activity:${event.id}`} aria-label={label}>
-    <div className="conversation-activity-heading"><span className="conversation-activity-icon"><ActivityIcon kind={event.kind} active={job?.status === event.kind}/></span><strong>{label}</strong><time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
+    <div className="conversation-activity-heading"><span className="conversation-activity-icon"><ActivityIcon kind={event.kind} active={job?.status === event.kind}/></span><strong>{label}</strong><time dateTime={event.createdAt}>{serverDate(event.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
     <div className="activity-summary markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{event.summary}</ReactMarkdown></div>
     {event.kind === 'completed' && job?.contextTruncated && <p className="field-hint">This run used a bounded selection of saved knowledge. Narrow the scope for a more focused review.</p>}
     <ResearchResults findingIds={event.findingIds} sourceIds={event.sourceIds} nodeIds={event.nodeIds} proposalIds={event.kind === 'completed' ? event.proposalIds : []} {...actions}/>
@@ -116,7 +116,7 @@ export function ResearchRunsView({ jobs, nodes, busy, readOnly, onSelect, onConv
       const assessment = job.kind === 'assessment';
       const labels = { queued: 'Waiting to start', running: assessment ? 'Reviewing saved knowledge' : 'Exploring sources', completed: assessment ? 'Knowledge assessment completed' : 'Research completed', failed: 'Stopped with an error', cancelled: 'Cancelled' };
       const reused = (job.reusedFindingIds?.length || 0) + (job.reusedSourceIds?.length || 0) + (job.reusedNodeIds?.length || 0) + (job.reusedProposalIds?.length || 0);
-      return <article className={`activity-item research-run-card ${job.status}`} key={job.id}><span className="activity-icon"><ActivityIcon kind={job.status}/></span><div className="research-run-main"><div className="research-run-title"><button onClick={() => onSelect(job.nodeId, job.status === 'completed')}>{node?.title || 'Research topic'}<ArrowUpRight size={13}/></button><span className="outline-pill">{assessment ? 'Saved-knowledge assessment' : 'Research run'}</span></div><span>{labels[job.status]} · {job.provider}</span><small>{new Date(job.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
+      return <article className={`activity-item research-run-card ${job.status}`} key={job.id}><span className="activity-icon"><ActivityIcon kind={job.status}/></span><div className="research-run-main"><div className="research-run-title"><button onClick={() => onSelect(job.nodeId, job.status === 'completed')}>{node?.title || 'Research topic'}<ArrowUpRight size={13}/></button><span className="outline-pill">{assessment ? 'Saved-knowledge assessment' : 'Research run'}</span></div><span>{labels[job.status]} · {job.provider}</span><small>{serverDate(job.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small>
         {!job.goalId && <p className="field-hint legacy-run-note">This older run has no recorded original request or exact result changes.</p>}
         {job.summary && <div className="markdown research-run-summary"><ReactMarkdown remarkPlugins={[remarkGfm]}>{job.summary}</ReactMarkdown></div>}
         {job.error && <p className="job-error">{job.error}</p>}
