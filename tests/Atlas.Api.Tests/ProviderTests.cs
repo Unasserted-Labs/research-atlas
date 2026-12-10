@@ -266,7 +266,7 @@ public sealed class ProviderTests
     }
 
     [Fact]
-    public async Task Live_scoped_chat_proposes_work_without_a_search_or_unrecognized_citation()
+    public async Task Live_scoped_chat_offers_optional_search_and_rejects_unrecognized_citations()
     {
         using var fixture = new AuthFixture();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -276,7 +276,8 @@ public sealed class ProviderTests
         var handler = new StubHandler(async request =>
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
-            Assert.False(body.RootElement.TryGetProperty("tools", out _));
+            Assert.Equal("web_search", body.RootElement.GetProperty("tools")[0].GetProperty("type").GetString());
+            Assert.Equal("auto", body.RootElement.GetProperty("tool_choice").GetString());
             Assert.Contains("human approval", body.RootElement.GetProperty("instructions").GetString());
             var output = new ChatOutput("Proposed; approval is required.", ["allowed", "not-in-scope"],
                 [new("Evidence retrieval", "How should evidence be represented?", "You requested a new investigation.")]);
@@ -321,7 +322,7 @@ public sealed class ProviderTests
     }
 
     [Fact]
-    public async Task Ask_transport_uses_no_search_and_filters_unapproved_work_and_invented_review_references()
+    public async Task Ask_transport_offers_optional_search_but_filters_unapproved_work_and_invented_review_references()
     {
         using var fixture = new AuthFixture();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -330,7 +331,8 @@ public sealed class ProviderTests
         var handler = new StubHandler(async request =>
         {
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
-            Assert.False(body.RootElement.TryGetProperty("tools", out _));
+            Assert.Equal("web_search", body.RootElement.GetProperty("tools")[0].GetProperty("type").GetString());
+            Assert.Equal("auto", body.RootElement.GetProperty("tool_choice").GetString());
             Assert.Contains("ConversationMode=ask", body.RootElement.GetProperty("instructions").GetString());
             var output = new ChatOutput("The existing request needs review.", [], [new("Unauthorized", "New work?", "Model mistake")], ["saved-approval", "invented-approval"]);
             return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(output) },
@@ -339,6 +341,43 @@ public sealed class ProviderTests
         var engine = new ResearchEngine(settings, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)));
         var result = await engine.ChatAsync(new("What needs approval?", "", "APPROVAL [saved-approval] Real pending work", [], "ask"), default);
         Assert.Empty(result.Proposals!); Assert.Equal(["saved-approval"], result.ProposalIds);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Conversation_search_follows_global_settings_and_only_observed_sources_enter_discovery(bool searchEnabled)
+    {
+        using var fixture = new AuthFixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = fixture.Directory, ["OpenAI:ApiKey"] = "test-api-key" }).Build();
+        var selection = new ProviderSettings(config); selection.Update("openai", "test-model");
+        var global = new Atlas.Api.Settings.GlobalSettingsStore(selection, config);
+        global.Update(new(global.Current.Version, Conversation: new(searchEnabled)), "test-model");
+        var handler = new StubHandler(async request =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal(searchEnabled, body.RootElement.TryGetProperty("tools", out _));
+            if (searchEnabled) Assert.Equal("auto", body.RootElement.GetProperty("tool_choice").GetString());
+            var result = new ChatOutput("Here are approaches to discuss.", [])
+            {
+                Discovery = new()
+                {
+                    Sources = [new("observed", "Model title", "https://example.org/reference", "Short paraphrase"),
+                        new("invented", "Made up", "https://invented.example/reference", "Unsupported")],
+                    Concepts = [new("concept", "Identifiers", "A stable source reference.", "Which identifier rules fit?", "Retains citations.", "topic", ["observed", "invented"], [])]
+                }
+            };
+            var search = new { type = "web_search_call", id = "search-1", action = new { type = "search", sources = new[] { new { type = "url", url = "https://example.org/reference", title = "Observed reference" } } } };
+            return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(result) },
+                new { type = "response.completed", response = new { output = searchEnabled ? new object[] { search } : [], usage = new { input_tokens = 100, output_tokens = 20 } } });
+        });
+        var engine = new ResearchEngine(selection, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)), global);
+        var answer = await engine.ChatAsync(new("What approaches can preserve citations?", "", "NODE [topic] Sources", [], "ask")
+        { Unified = true, AllowedNodeIds = ["topic"], AllowedSourceIds = [] }, default);
+        Assert.NotNull(answer.Discovery); Assert.Equal(searchEnabled ? 1 : 0, answer.Discovery.Sources.Count);
+        Assert.Equal(searchEnabled ? "webSupported" : "generalExplanation", answer.Discovery.Concepts[0].EvidenceKind);
+        Assert.Equal(searchEnabled ? 1 : 0, answer.Usage!.SearchCalls); Assert.Empty(answer.Proposals!); Assert.Null(answer.ResearchAction);
     }
 
     private static HttpResponseMessage Sse(params object[] events) => new(HttpStatusCode.OK)

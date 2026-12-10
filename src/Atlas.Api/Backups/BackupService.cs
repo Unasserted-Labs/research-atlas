@@ -36,7 +36,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             var campaignIds = campaigns.Select(c => c.Id).ToArray();
             return new
             {
-                FormatVersion = 8, ExportedAt = DateTime.UtcNow,
+                FormatVersion = 9, ExportedAt = DateTime.UtcNow,
                 State = new
                 {
                     Workspace = workspace, Nodes = nodes,
@@ -92,6 +92,8 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             .Concat(CampaignBackupValidation.Ids(snapshot)).Concat(ContextBackupValidation.Ids(snapshot)).Concat(snapshot.ConversationShares.Select(s => s.Id))) Register(id);
         string Map(string id) => ids.TryGetValue(id, out var mapped) ? mapped : throw AtlasProblem.Invalid("The backup contains an unresolved internal reference.");
         string? Maybe(string? id) => id is null ? null : Map(id);
+
+        DiscoveryBackup.Remap(snapshot, Map);
 
         var workspace = snapshot.Workspace;
         workspace.Id = Map(workspace.Id); workspace.RootNodeId = Map(workspace.RootNodeId); workspace.ArchivedAt = null;

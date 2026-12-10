@@ -75,7 +75,7 @@ public sealed class AdaptiveContextTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/conversations/{conversation.Id}/messages", request with { Attachments = [new("notes.md", original + "changed")] })).StatusCode);
         var transcript = (await client.GetFromJsonAsync<JsonObject>($"/api/conversations/{conversation.Id}/export?format=json"))!;
         Assert.Equal(ContextPolicy.Hash(original), ContextPolicy.Hash(transcript["attachments"]![0]!["content"]!.GetValue<string>()));
-        var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!; Assert.Equal(8, backup["formatVersion"]!.GetValue<int>());
+        var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!; Assert.Equal(9, backup["formatVersion"]!.GetValue<int>());
         var restore = await Good<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup }));
         using var restored = factory.CreateClient(); restored.DefaultRequestHeaders.Add("X-Atlas-Workspace", restore.GetProperty("workspace").GetProperty("id").GetString());
         var copy = (await restored.GetFromJsonAsync<JsonObject>("/api/export"))!;

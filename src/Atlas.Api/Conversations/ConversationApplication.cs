@@ -239,6 +239,16 @@ public sealed partial class ConversationApplication(AtlasDb db, WorkspaceScope s
                 if (message.Citations.Length > 0) markdown.AppendLine("Source IDs: " + string.Join(", ", message.Citations)).AppendLine();
                 if (message.ProposalIds.Length > 0) markdown.AppendLine("Proposal IDs: " + string.Join(", ", message.ProposalIds)).AppendLine();
                 if (message.CampaignScopeIds.Length > 0) markdown.AppendLine("Campaign area IDs: " + string.Join(", ", message.CampaignScopeIds)).AppendLine();
+                if (message.Discovery is { } discovery)
+                {
+                    markdown.AppendLine("### Conversation discoveries\n\nThese are AI explanations and possible directions, not independently verified findings.\n");
+                    markdown.AppendLine($"Original conversation: {discovery.OriginConversationId}; original message: {discovery.OriginMessageId}.\n");
+                    foreach (var concept in discovery.Concepts)
+                        markdown.AppendLine($"#### {concept.Title}\n\n{concept.Explanation}\n\nWhy it matters: {concept.WhyItMatters}\n\nQuestion: {concept.Question}\n\nEvidence kind: {concept.EvidenceKind}; existing topic: {concept.RelatedNodeId ?? "none"}; conversation source IDs: {string.Join(", ", concept.SourceIds)}; saved source IDs: {string.Join(", ", concept.SavedSourceIds)}.\n");
+                    foreach (var source in discovery.Sources)
+                        markdown.AppendLine($"- {source.Title}: {source.Url}\n  Conversation source: {source.Id}; provider-observed web result at {AsUtc(source.RetrievedAt):O}. {source.Excerpt}\n");
+                    foreach (var notice in discovery.Notices) markdown.AppendLine(notice).AppendLine();
+                }
             }
             if (memory is not null) markdown.AppendLine("## Derived conversation memory\n\nThis is an AI-derived recall aid, not research evidence; the original turns above are authoritative. It may be stale after scope changes.\n").AppendLine(memory.Content).AppendLine();
             if (shareReceipts.Count > 0) markdown.AppendLine("## Explicit conversation shares\n");

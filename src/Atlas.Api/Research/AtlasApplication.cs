@@ -229,7 +229,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     {
                         InputTokenBudget = prepared.Report.InputTokenBudget, ModelContextTokens = prepared.ModelContextTokens,
                         OutputReserveTokens = prepared.Report.OutputReserveTokens, ConversationId = conversationId,
-                        AllowedNodeIds = scope.NodeIds, Report = prepared.Report, Knowledge = knowledge, Unified = request.Unified
+                        AllowedNodeIds = scope.NodeIds, AllowedSourceIds = scope.AllowedSourceIds,
+                        Report = prepared.Report, Knowledge = knowledge, Unified = request.Unified
                     }, timeout.Token);
                     timeout.Token.ThrowIfCancellationRequested();
                 }
@@ -254,6 +255,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                             .Concat(string.IsNullOrWhiteSpace(memoryNotice) ? [] : new[] { memoryNotice }).Distinct().ToArray() },
                     Citations = (response.CitedSourceIds ?? []).Where(allowed.Contains).Distinct().ToArray()
                 };
+                assistant.Discovery = Discovery.DiscoveryPersistence.Bind(response.Discovery, conversationId, assistant.Id,
+                    scope.NodeIds.ToHashSet(StringComparer.Ordinal), allowed);
                 await runtime.Writes.WaitAsync(ct);
                 try
                 {
