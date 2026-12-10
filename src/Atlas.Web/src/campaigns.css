@@ -82,7 +82,7 @@
 .campaign-evidence-notice > svg { flex-shrink:0; margin-top:3px; }
 .campaign-evidence-notice p { margin:0; font-size:15px; line-height:1.7; }
 .campaign-evidence-notice p + p { margin-top:6px; }
-.campaign-accounting { font-size:15px; line-height:1.7; }
+.campaign-accounting { min-width:0; font-size:15px; line-height:1.7; }
 .campaign-accounting .field-hint,.campaign-evidence-notice .field-hint { font-size:14px; line-height:1.7; color:var(--muted); }
 .campaign-accounting-summary { display:flex; align-items:flex-start; gap:10px; }
 .campaign-accounting-summary > svg { margin-top:5px; flex-shrink:0; }

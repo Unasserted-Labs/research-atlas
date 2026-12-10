@@ -65,6 +65,9 @@ test('run an approved research area to an experiment brief and reuse the same ca
   await expect(accounting.getByRole('table')).toContainText('Lifetime model calls for this research');
   await expect(accounting).toContainText('External coding, benchmarks, and replays do not consume Atlas model calls.');
   expect(detail.accounting.byPurpose.reduce((total:number,row:any)=>total+row.calls,0)).toBe(detail.accounting.modelCalls);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  await page.setViewportSize({width:1536,height:1000});
 
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v04-campaign-result.png'),animations:'disabled',timeout:30000});}
   await page.getByRole('button',{name:'New chat',exact:true}).click();
