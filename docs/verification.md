@@ -1,93 +1,68 @@
-# V0.2 verification — 2026-12-09
+# V0.3 verification — 2026-12-09
 
-The source was built and exercised against the real ASP.NET Core API, React UI, persistent SQLite, and an authenticated Omnigraph server. Model-facing tests use controlled streamed HTTP responses through the actual Microsoft Agent Framework path. No live account authorization, paid inference, or web research was performed.
+This change is reviewed as two stacked PRs: the adjustable layout in [PR #3](https://github.com/Unasserted-Labs/research-atlas/pull/3), followed by research workflow, import instructions, local agent connections, and standalone packaging. All application tests use temporary, synthetic research data. No private research archive, live model credentials, provider tokens, generated database, or executable is committed.
 
-## Results
+The earlier release's graph-server and private development checks remain documented separately in [V0.2 verification](verification-v0.2.md). Those historical checks are not presented as new V0.3 runtime tests.
 
-| Check | Result |
-| --- | --- |
-| Complete .NET solution, including Aspire AppHost | Passed: zero warnings and zero errors |
-| API, provider, import, organization, backup, workspace, and projection suite | Passed: 129 tests; zero failures and zero skipped |
-| React TypeScript check and Vite production build | Passed; Vite reports the existing large-chunk advisory |
-| Browser workflows against the real API | Passed: all four workflows in standard Playwright Chromium CI |
-| Desktop/mobile visual inspection | Neutral light/dark layouts, import review, evidence, and workspace controls inspected |
-| Private development fixture | Passed: restore, organization apply/undo, export validation, and fresh Markdown import |
-| Actual authenticated Omnigraph 0.18.0 | Passed: HTTP contract 0.14, old-schema upgrade, workspace isolation, hierarchy moves, and evidence associations |
-| Legacy SQLite upgrade | Passed: repeated additive upgrade preserves IDs, evidence, and conversations |
-| Full Aspire dashboard/resource orchestration | Not exercised successfully in this environment; see limits below |
-| PostgreSQL runtime | Not exercised here; application tests used SQLite |
-| Live ChatGPT sign-in, eligibility, and inference | Not exercised |
-| Live API-key inference | Not exercised |
+## Verification gates
 
-## Backend and provider coverage
+The normal **Build and verify** workflow performs locked restore, backend tests, the frontend TypeScript/production build, and the complete browser suite against the real API. The **Standalone executable** workflow separately publishes Windows x64 and Linux x64 and runs the same isolated executable smoke on each platform. The PR checks provide the final published-head status and downloadable executable artifacts.
 
-The 129-case suite retains the original research, provider, and ingestion regressions and adds coverage for:
+### Layout PR
 
-- Independent workspaces, explicit selection, cross-workspace rejection, archive/restore, and background execution remaining in its owning workspace.
-- Atomic subtree moves, category changes, descendant depth, cycle/depth/capacity validation, structural-version conflicts, history, and guarded undo.
-- Immutable budget attribution after moves, active-work guards, and cancellation winning over late results.
-- Typed relationships and original evidence associations, archived-owner filtering, and related-topic context included only when requested. A later narrow conversation does not reuse earlier wider related context.
-- Taxonomy-first import planning, fenced and bulleted proposed hierarchies, note categories, shared evidence, cross-chunk organizational parents, bounded existing evidence excerpts, and clearly labelled source versus inferred follow-ups.
-- Durable organization previews, dependency validation, cancellation, stale-plan rejection, atomic application, and undo preserving IDs, evidence, messages, proposals, imports, and budget ownership.
-- Format-1/2 backup round trips, consistent ID/reference remapping, no execution on restore, long default names, archived-tree integrity, malformed references/required fields, duplicate active associations, and rejection before writes.
-- Read-only import history and original-source access in archived scopes, with mutation and workspace-boundary guards retained.
-- Projection ownership checks, stable parent-edge IDs, multiple workspaces, typed relationships, shared evidence, and inactive records after archival/removal.
+- Complete .NET solution, including Aspire AppHost: zero warnings and errors.
+- Existing backend suite: 129 passed.
+- React TypeScript and production build: passed.
+- Standard Playwright Chromium CI: all six browser workflows passed.
+- New layout scenarios verify sidebar persistence, pointer and keyboard chat resizing, viewport clamping, compact details, full-screen chat, unchanged draft/history/DOM, reading-position restoration, and mobile exit controls.
 
-Provider and planner tests invoke the real Agent Framework/Responses adapter through deterministic HTTP transports. They cover completion/error/interruption handling, provenance filtering, model-call reservation, OAuth state/nonce/replay protection, encrypted credential persistence, rotating refresh, quota pause behavior, and scoped research proposals. They establish local integration behavior, not live account availability or the semantic quality of a production model.
+The standard browser download was unavailable locally. Local browser checks used `@sparticuz/chromium` 158 through the existing optional launch configuration. Five of six full-suite scenarios passed there; the older workspace-management sequence reproduced its known fallback-renderer stall. Standard Chromium CI passed all six without a product workaround. Screenshots of the default, collapsed, and focused layout were inspected.
 
-Test hosts disable automatic research/import/organization workers before starting controlled lifecycle workers. The consistent-state regression still verifies that job completion and its evidence appear in the same workspace snapshot.
+### Research workflow and imports
 
-## Additional private-fixture validation
+The combined Release backend suite passed **156 tests**, with zero failures, zero skipped tests, and zero build warnings/errors. This includes the **14 real-listener/MCP integration cases** and all existing provider/import/workspace/organization/backup/projection regressions.
 
-A private development fixture exercised restoration, reviewed organization, undo, export validation, and fresh Markdown import against the real API and temporary SQLite storage in Demo mode. Existing research and evidence identities were preserved during organization, original Markdown was retained exactly, and no research jobs started automatically. The private inputs, generated databases and logs are not included in the repository. Committed tests use synthetic research material. These checks do not establish live model quality.
+Backend checks cover the durable chain from an originating request to proposals, approved jobs, exact new/reused evidence, child proposals, and returning conversation activity. They exercise duplicate requests, repeated approvals, cancelled/failed/interrupted work, scope isolation, and reuse of a proposal by multiple research objectives.
 
-## Browser coverage
+Saved-knowledge assessments use one explicitly requested model invocation with no web-search tools. Provider-contract tests check explanatory proposals, placement under an existing in-scope concept, citation filtering, and bounded-context disclosure. Synthetic fixtures establish wiring and persistence; they do not establish the semantic quality of a live model's proposed research plan.
 
-Playwright starts the real API and Vite with a fresh temporary data directory and the labelled Demo provider. Four scenarios cover:
+Import checks cover separately stored optional instructions, unchanged original Markdown, instruction-aware duplicate detection, versioned reanalysis, and review before application. Backup and upgrade checks cover old data, format-1/2 compatibility, format-3 causal references, consistent remapping, invalid-reference rejection before writes, and no execution on restore. Integration credentials are excluded from workspace exports.
 
-1. Workspace setup, one approved research run, proposal save/return/approval, child-scoped conversation, reload persistence, separate root chat, chat-created proposals without execution, model settings, export, and mobile chat.
-2. Markdown upload, draft review, association with an existing topic, excluded branches, exact original-source inspection, partial application, deduplicated reimport, scoped continuation, readable import text, and mobile import layout.
-3. Persistent Light/Dark/System themes, system-theme changes, multiple-workspace creation and switching, typed manual notes, subtree moves and undo, original evidence associations, archive/restore, cursor-centered wheel zoom, camera stability across polling, remembered selected scope, and workspace rename/archive/restore.
-4. Organization preview without mutation, reviewed apply, evidence preservation, undo, JSON upload/preflight/restore into a new workspace, independent restored IDs, no restored jobs, and dark/mobile workspace controls.
+### Local agent connections
 
-The repository keeps reproducible assertions rather than generated screenshots or browser binaries. Screenshots of light/dark desktop research, import review, mobile chat/imports, and workspace management were inspected during development. The standard browser download was unavailable in this execution environment, so local runs used Chromium 158 from `@sparticuz/chromium` through the optional `ATLAS_BROWSER_LAUNCH_OPTIONS` configuration. CI uses standard Playwright Chromium. Three complete workflows passed locally. In the longer fourth local sequence, the fallback renderer stopped answering input and evaluation requests after the API had successfully restored the workspace. Narrow restore checks passed both before and after zoom. All four complete workflows passed in standard Chromium CI, with no product-code workaround. The optional extra local capture after zoom was removed; wheel, camera stability, workspace persistence, and restore assertions remain intact.
+The integration suite exercises a real second TCP listener and the official MCP SDK client launching a stdio subprocess. It verifies:
 
-## Real Omnigraph verification
+- Missing/malformed credentials, workspace-header bypass attempts, owner-route denial, browser-origin rejection, and revoked grants.
+- Read versus submission capabilities, current subtree boundaries, and only explicitly shared evidence from another branch.
+- Copy-once credentials with only hashes stored, safe port-conflict handling, and no orphaned grant after a bind failure.
+- Durable request idempotence across process restart, changed-payload conflicts, and status tied to the original proposal's job.
+- Human acceptance of evidence and imports, unverified source labels, and zero model calls before acceptance.
+- Aggregate context limits, omitted counts, and shortened-record disclosure.
 
-The gate used checksum-verified Omnigraph 0.18.0 CLI/server binaries, temporary actor credentials, and the actual API projection service. The current schema, five stored queries, and nine cluster resources validate.
+This is a capability boundary for the supplied connection, not an OS sandbox for arbitrary code running under the same user. See [local agent tools](local-agent-tools.md).
 
-The exercise seeded evidence and old hierarchy edges using the V0 schema, stopped the server cleanly, and upgraded its existing storage. It verified that:
+### Standalone executable
 
-- Legacy evidence survived additive schema changes.
-- The first full projection retired only Atlas parent-edge IDs beginning with `Contains:` through the mutation API; an unrelated custom edge remained.
-- Moving and undoing a subtree each produced exactly one current parent edge using the stable child-based ID.
-- Both workspaces remained projected while editing either; archived workspace records remained available with inactive hierarchy edges.
-- Typed relationships retained their kind and notes. Explicit removal left inactive records.
-- Shared evidence pointed to original finding/source records. Archiving and restoring an owner disabled and re-enabled the association; explicit unlinking retained inactive records.
-- All seven findings and seven sources in the fixture remained intact, including the legacy evidence.
-- One applied import had the correct original hash; a draft stayed outside the accepted graph. Repeat merges remained idempotent, and no research jobs started.
-- The application actor remained unable to access cluster administration.
+The published single file is copied to an otherwise empty directory. The smoke check removes SDK and Node locations from `PATH`, then:
 
-Both graph-server lifecycles and the API drained with exit code zero. [Omnigraph setup](omnigraph.md) documents the deployment configuration and old-edge migration.
+1. Starts a temporary demo installation using `--service`, an isolated port, and an explicit data directory.
+2. Loads the embedded HTML and its JavaScript asset through the real server.
+3. Creates a workspace and checks its state through the API.
+4. Launches the same executable with `--mcp`, completes initialization, lists tools, and reads its granted scope.
+5. Confirms a read-only grant cannot request research and that revocation blocks another read.
+6. Restarts the app and verifies that the original workspace remains available.
+7. Confirms the executable's directory did not acquire application data or loose dependencies.
 
-## CI evidence
-
-The implementation commit `ef017f8d95dc8b84e53bb5329f80c2994c8cdc18` passed both the [push workflow](https://github.com/Unasserted-Labs/research-atlas/actions/runs/48421227243) and the [stacked pull-request workflow](https://github.com/Unasserted-Labs/research-atlas/actions/runs/48421418506). The push run reported 129 backend cases and four browser scenarios passing; the browser suite completed in 46.4 seconds. Subsequent verification-note changes do not alter application or test code.
-
-## Environment limits
-
-The complete solution compiled with .NET SDK 10.0.405 and Aspire CLI/bundle 17.0.1. A full Aspire launch could not complete in this sandbox because its auxiliary backchannel requires unavailable Unix-domain sockets; a Docker runtime was also unavailable. Successful compilation does not establish successful Aspire dashboard or PostgreSQL resource startup.
-
-The API/UI were exercised directly with SQLite, and Omnigraph ran separately. Use the documented Aspire command on a normal development machine to verify the default PostgreSQL topology. Live model credentials were not provided, so account authorization and real model output remain unverified.
+Linux x64 was published and passed this full local smoke. Windows x64 cross-publishing also passed; the native Windows run is enforced by the PR packaging workflow. The scripts and CI use separate committed runtime lockfiles, so publishing does not rewrite the ordinary development/test dependency locks.
 
 ## Reproduce
 
-From the repository root with the documented prerequisites installed:
+With the documented .NET/Aspire/Node prerequisites:
 
 ```sh
 dotnet restore ResearchAtlas.slnx --locked-mode
 dotnet build ResearchAtlas.slnx --no-restore
-dotnet test tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj --no-restore --configuration Release
+dotnet test tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj --no-restore
 npm --prefix src/Atlas.Web ci
 npm --prefix src/Atlas.Web run build
 npm --prefix tests/Atlas.Browser ci
@@ -96,4 +71,24 @@ npx playwright install chromium
 npm test
 ```
 
-Browser tests use ports 5173 and 5188 and require the Debug API build. CI runs all 129 backend cases, the frontend production build, and all four browser scenarios. It does not run live OAuth/inference, a real Omnigraph server, or the complete Aspire topology.
+Browser tests require a Debug API build and free ports 5173 and 5188. The test configuration starts isolated temporary data and the demo provider.
+
+For the executable, from the repository root:
+
+```sh
+./scripts/publish-standalone.sh linux-x64
+python scripts/smoke-standalone.py artifacts/standalone/linux-x64/ResearchAtlas
+```
+
+```powershell
+./scripts/publish-standalone.ps1 -Runtime win-x64
+python scripts/smoke-standalone.py artifacts/standalone/win-x64/ResearchAtlas.exe
+```
+
+## Limits of these checks
+
+No live ChatGPT sign-in, plan eligibility, API-key inference, or external web research was exercised. Provider tests use controlled HTTP responses through the actual Microsoft Agent Framework transport. Live account behavior requires the user's eligible account and allowance.
+
+The current environment allows TCP but blocks the Unix sockets used by parallel MSBuild workers. Local .NET commands therefore used `-m:1 -nodeReuse:false -p:UseSharedCompilation=false`. Full Aspire resource orchestration, PostgreSQL runtime, and a new authenticated Omnigraph-server run were not performed for V0.3. The existing projection tests remain in the backend suite.
+
+Windows and Linux executable testing does not establish macOS compatibility. No universal ChatGPT desktop local-stdio support is claimed. Mobile apps, notifications, QR pairing, and remote tunnels are intentionally outside this change.

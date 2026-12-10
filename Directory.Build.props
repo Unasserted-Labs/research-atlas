@@ -6,4 +6,8 @@
     <Deterministic>true</Deterministic>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(AtlasStandalone)' == 'true'">
+    <!-- Runtime and single-file restore inputs differ from the development build. -->
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.standalone.$(RuntimeIdentifier).lock.json</NuGetLockFilePath>
+  </PropertyGroup>
 </Project>

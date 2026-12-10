@@ -33,6 +33,9 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
     public DbSet<EvidenceLink> EvidenceLinks => Set<EvidenceLink>();
     public DbSet<TreeChange> TreeChanges => Set<TreeChange>();
     public DbSet<OrganizationPreview> OrganizationPreviews => Set<OrganizationPreview>();
+    public DbSet<ResearchGoal> ResearchGoals => Set<ResearchGoal>();
+    public DbSet<GoalProposalLink> GoalProposalLinks => Set<GoalProposalLink>();
+    public DbSet<ResearchActivity> ResearchActivities => Set<ResearchActivity>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -57,9 +60,19 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
         ConfigureArray(model.Entity<Finding>().Property(x => x.SourceIds));
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.Citations));
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.ScopeNodeIds));
+        model.Entity<ChatMessage>().HasIndex(x => new { x.NodeId, x.ClientRequestId }).IsUnique().HasFilter("\"ClientRequestId\" IS NOT NULL AND \"Role\" = 'user'");
+        model.Entity<ResearchJob>().HasIndex(x => new { x.NodeId, x.Kind, x.RequestId }).IsUnique().HasFilter("\"RequestId\" IS NOT NULL");
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.NewFindingIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.NewSourceIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.NewNodeIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.ProposalIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.ReusedFindingIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.ReusedSourceIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.ReusedNodeIds));
+        ConfigureArray(model.Entity<ResearchJob>().Property(x => x.ReusedProposalIds));
         model.Entity<MarkdownImport>().ToTable("MarkdownImports");
         model.Entity<MarkdownImport>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.TargetNodeId).OnDelete(DeleteBehavior.Restrict);
-        model.Entity<MarkdownImport>().HasIndex(x => new { x.TargetNodeId, x.ContentHash }).IsUnique();
+        model.Entity<MarkdownImport>().HasIndex(x => new { x.TargetNodeId, x.ContentHash, x.InstructionsHash }).IsUnique();
         model.Entity<MarkdownImport>().HasIndex(x => new { x.Status, x.CreatedAt });
         ConfigureArray(model.Entity<MarkdownImport>().Property(x => x.AppliedNodeIds));
         model.Entity<NodeRelation>().HasIndex(x => new { x.WorkspaceId, x.FromNodeId, x.ToNodeId, x.Kind }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL");
@@ -73,6 +86,19 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
         model.Entity<OrganizationPreview>().HasIndex(x => new { x.Status, x.CreatedAt });
         model.Entity<OrganizationPreview>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
         model.Entity<OrganizationPreview>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.TargetNodeId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<ResearchGoal>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
+        model.Entity<GoalProposalLink>().HasIndex(x => new { x.GoalId, x.ProposalId }).IsUnique();
+        model.Entity<GoalProposalLink>().HasIndex(x => new { x.WorkspaceId, x.ProposalId });
+        model.Entity<ResearchJob>().HasIndex(x => x.ProposalId);
+        model.Entity<ResearchActivity>().HasIndex(x => x.EventKey).IsUnique();
+        model.Entity<ResearchActivity>().HasIndex(x => new { x.WorkspaceId, x.ConversationNodeId, x.CreatedAt });
+        ConfigureArray(model.Entity<ResearchActivity>().Property(x => x.FindingIds));
+        ConfigureArray(model.Entity<ResearchActivity>().Property(x => x.SourceIds));
+        ConfigureArray(model.Entity<ResearchActivity>().Property(x => x.NodeIds));
+        ConfigureArray(model.Entity<ResearchActivity>().Property(x => x.ProposalIds));
+        // Integration modules register their own entity configurations without coupling
+        // the research domain to credentials or agent transport implementations.
+        model.ApplyConfigurationsFromAssembly(typeof(AtlasDb).Assembly);
     }
 
     private static void ConfigureArray(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<string[]> property)

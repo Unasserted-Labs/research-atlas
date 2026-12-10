@@ -1,12 +1,12 @@
-# Research Atlas — V0.2
+# Research Atlas — V0.3
 
 A personal, locally hosted research system with multiple independent workspaces, built with **.NET 10, Aspire 17, Microsoft Agent Framework, React, and TypeScript**. Research grows as a tree you direct. Conversations are separate, persistent histories attached to a selected scope.
 
 ## The experience
 
-- **Left:** a workspace switcher, the selected workspace root, and nested research topics with search and expandable branches.
-- **Center:** an interactive research map, typed evidence, proposal queues, import drafts, organization previews, and job activity. Drag to pan, scroll or pinch to zoom, use the zoom buttons, press **F** to fit, switch to list view, or drill into a node.
-- **Right:** a conversation with the selected topic and its descendants. Select the workspace root to discuss all saved research.
+- **Left:** a collapsible workspace switcher and nested research topics with search and expandable branches.
+- **Center:** a compact scope header, interactive research map, typed evidence, proposal queues, import drafts, organization previews, and job activity. Drag to pan, scroll or pinch to zoom, use the zoom buttons, press **F** to fit, switch to list view, or drill into a node.
+- **Right:** a resizable conversation with the selected topic and its descendants. Expand it to the full workspace without losing its draft or reading position. Select **All research** to use the workspace-root conversation.
 
 Each workspace has its own root, research instructions, topics, evidence, conversations, imports, proposals, and execution history. Switching workspaces changes what you view; approved background research continues in its original workspace. Create, rename, archive, and restore workspaces through the switcher. An optional Agentic Research Systems example demonstrates a multi-level tree; every sample is labelled illustrative.
 
@@ -14,7 +14,17 @@ The UI includes light, dark, and system themes, a neutral reading layout, explic
 
 Ask a scoped chat to research a question to propose a new branch, or create one directly with **New research topic**. An agent-generated proposal never starts work until you approve it. Approved branches can propose further branches. **Saved for later**, **Approved**, and **Rejected** are persistent proposal queues. A saved proposal can return to review without starting work.
 
+Research updates return to the conversation that requested them. The timeline shows queued/running/finished/failed work, the research summary, exact new and reused findings and sources, map changes, and related follow-up proposals. A proposal explains its topic, why the current objective needs it, and the expected outcome. Follow-up research retains its original objective instead of becoming an unexplained branch.
+
+See [workspace layout controls](docs/workspace-layout.md) and [research workflow](docs/research-workflow.md).
+
 **On first launch, the provider is Demo.** It makes no AI or web requests. It demonstrates the actual persistent application workflow with explicitly illustrative responses. Select a live provider to conduct research; later launches restore your saved provider choice.
+
+## Run a standalone executable
+
+The standalone build includes the .NET runtime, API, React UI, and SQLite support in one executable. Start `ResearchAtlas.exe` on Windows or `ResearchAtlas` on Linux to open the local UI. The running app does not require Node, a .NET installation, containers, or the Aspire dashboard. Research and credentials stay in the configured application-data directory, outside the executable.
+
+Build with `./scripts/publish-standalone.ps1` on Windows or `./scripts/publish-standalone.sh` on Linux. The **Standalone executable** Actions workflow produces Windows x64 and Linux x64 artifacts and tests each copied executable in isolation. See [standalone builds and launch options](docs/standalone.md), including service mode, custom data directories, and the local MCP adapter.
 
 ## Quick start with Aspire
 
@@ -116,6 +126,8 @@ Chat uses saved scoped evidence and history. It does not perform web search. Whe
 
 Select the intended workspace and topic, then choose **Import research**. Upload `.md`, `.markdown`, or `.txt`, or paste a research handoff. Atlas saves the exact original before analyzing it. No special export format is required; the current input limit is **1 MiB of UTF-8 text**.
 
+Use the optional **instructions** field to explain what Atlas should do with the material—for example, preserve rejected approaches, group concepts under existing disciplines, and suggest the next practical investigations. Instructions are saved separately from the immutable source Markdown. Reanalysis records its instruction version, and duplicate detection includes the instructions so a changed direction is not mistaken for a repeated upload.
+
 Live imports organize concepts first: domains, problems, method families, methods, and investigations form the tree. Experiments, benchmarks, papers, decisions, rejected approaches, and other evidence are attached to those concepts instead of automatically becoming separate branches. Review the proposed categories and parents, rename or exclude branches, and attach material to existing topics before applying anything.
 
 Follow-up proposals distinguish questions explicitly present in the source from **inferred research gaps**. An inferred gap is an analyst suggestion based on supplied evidence, with a reason and source-line provenance; it is not presented as an existing conclusion or decision. Both kinds wait in the ordinary approval queue. Importing and organizing never launch follow-up research automatically.
@@ -123,6 +135,22 @@ Follow-up proposals distinguish questions explicitly present in the source from 
 The **Imports** view preserves original files, drafts, progress, failures, and accepted results. **Organize** reviews an existing subtree and proposes conceptual parents, moves, and category changes. Its preview shows the changes before application. Existing evidence and conversation IDs remain attached to their topics. Demo offers local, labelled title/heading heuristics; use a connected model for semantic interpretation and gap analysis.
 
 See [importing research](docs/importing-research.md), [workspaces and organization](docs/workspaces-and-organization.md), and the [optional ChatGPT export prompt](docs/chatgpt-research-export-prompt.md).
+
+## Resume an investigation
+
+Select **All research** for the whole workspace, or select a narrower topic, then choose **Resume research**. Supply the objective you want to make progress on. Atlas reviews the saved context, distinguishes established knowledge, experiments, rejected approaches, and unanswered questions, and proposes a small set of useful next investigations. It can place proposals under relevant existing topics within the selected scope.
+
+This is an explicit assessment of saved material. It makes one model request with the chosen provider and no web-search tools, records its outcome in the conversation, and waits for approval before any proposed investigation starts. A context-coverage notice identifies a bounded or partial review. Use a narrower topic when you need detailed coverage of a large archive.
+
+Approving a proposal creates its topic and queues research. Completion returns the outcome and linked evidence to its originating conversation and the relevant parent conversations. Later scoped chat can use that saved child research. Atlas does not make a separate paid synthesis call merely to announce that a job finished, and unfinished work is never stored as a finding.
+
+## Connect a coding agent
+
+Open **Settings → Agent connections** to create a named, revocable connection for a workspace or narrower branch. The default capability is read-only. Copy the generated configuration into an MCP client that can launch a local stdio server; the configuration uses the same executable with `--mcp`.
+
+The tools can search saved research, read a scope and its citations, request an investigation, inspect its status, or submit evidence and Markdown for review when granted those capabilities. An agent cannot approve its own proposal, accept its own evidence/import, select a billing provider, or administer Atlas. Research proposals use the ordinary approval queue; submitted notes and imports are shown for human review before they affect accepted research or consume model allowance.
+
+The connection uses an isolated loopback agent listener with server-enforced scope and capabilities. It does not sandbox arbitrary code already running under the same OS account. It also does not imply local stdio support in every ChatGPT desktop edition. See [local agent setup, tools, and security boundaries](docs/local-agent-tools.md).
 
 ## Manage the research tree
 
@@ -151,9 +179,9 @@ For API clients, scoped requests use **`X-Atlas-Workspace: <workspace-id>`**. Om
 
 ## Export and restore a workspace
 
-**Export workspace** produces a format-2 JSON backup of the selected workspace, including conversations, evidence, original Markdown, import plans, proposals, jobs, request reservations, associations, and structural history. Provider credentials are excluded.
+**Export workspace** produces a format-3 JSON backup of the selected workspace, including conversations, evidence, original Markdown, instruction history, import plans, proposals, jobs, research objectives, conversation activity, exact result references, request reservations, associations, and structural history. Provider credentials and agent grants are excluded.
 
-**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts format 1 and format 2, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. A format-1 file cannot recover request reservations or structural history that the old exporter did not include.
+**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1, 2, and 3, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
 
 Restored queued/running jobs and imports are marked failed with an explicit continuation message. Organization drafts must be regenerated against the restored tree. Restore never restarts paid work automatically. The file limit is **16 MiB**; depth and node limits also apply. See [backup and restore](docs/backups.md) for format compatibility, validation, and operational details.
 
@@ -177,8 +205,8 @@ Defaults in `src/Atlas.Api/appsettings.json`:
 | Research timeout | 180 seconds |
 | Maximum research depth, workspace root = 0 | 8 |
 | Maximum nodes per workspace | 200 |
-| Research runs charged to each original root-topic budget | 20 |
-| Model requests charged to each original root-topic budget, including imports, organization, and chat | 100 |
+| Research and assessment runs charged to each original root-topic budget | 20 |
+| Model requests charged to each original root-topic budget, including assessments, imports, organization, and chat | 100 |
 | Proposed children per run | 4 maximum; live prompt returns up to 3 |
 | Research context | 32,000 characters |
 
@@ -193,12 +221,15 @@ This is a modular monolith: one API/worker process and one application database.
 - `Atlas.AppHost`: Aspire resource topology and service wiring.
 - `Atlas.ServiceDefaults`: OpenTelemetry, service discovery, and health endpoints.
 - `Atlas.Api/Data`: persistence entities and EF Core model.
-- `Atlas.Api/Research`: scope construction, application operations, budgets, and durable worker.
+- `Atlas.Api/Research`: scope construction, objectives and activity, saved-knowledge assessments, application operations, budgets, and durable worker.
 - `Atlas.Api/Providers`: Microsoft Agent Framework adapter, direct Responses transport, official ChatGPT OAuth, and demo provider.
 - `Atlas.Api/Ingestion`: durable Markdown imports, concept taxonomy, gap proposals, provenance, and reviewed application.
 - `Atlas.Api/Workspaces`: explicit workspace selection, tree edits, archive, evidence associations, and audit/undo.
 - `Atlas.Api/Organization`: durable previews for reorganizing existing knowledge without duplicating its evidence.
-- `Atlas.Api/Backups`: format-1/2 validation, complete exports, and isolated restoration with remapped IDs.
+- `Atlas.Api/Backups`: format-1/2/3 validation, complete exports, and isolated restoration with remapped IDs.
+- `Atlas.Api/Integrations`: revocable scoped grants, the isolated local agent API, and reviewable submissions.
+- `Atlas.Api/Mcp`: official SDK stdio tools that call only the isolated agent API.
+- `Atlas.Api/Hosting`: single-executable startup, data paths, and embedded frontend serving.
 - `Atlas.Api/KnowledgeGraph`: optional Omnigraph projection.
 - `Atlas.Web`: React/Vite UI.
 - `tests/Atlas.Api.Tests`: actual HTTP/SQLite tests plus fake-transport provider tests.
@@ -229,14 +260,14 @@ The browser test starts isolated temporary demo data, the real .NET API, and Vit
 
 See [verification results](docs/verification.md) for what was actually exercised, including external-service limits.
 
-## V0.2 boundaries
+## V0.3 boundaries
 
 This is for one person, multiple workspaces, and one API instance. There is no multi-user login or public-hosted authorization layer. The server defaults to loopback addresses and local-origin checks. A workspace-selection header is not an access-control credential.
 
-Fresh databases use EF `EnsureCreated`; additive startup upgrades preserve existing V0/V0.1 data while adding import provenance, workspace membership, categories, archives, immutable budget roots, associations, and structural history. Upgrades do not reset the database. Keep ordinary database backups when updating. PostgreSQL and SQLite remain separate stores; an explicit JSON export/restore creates a portable workspace copy.
+Fresh databases use EF `EnsureCreated`; additive startup upgrades preserve existing V0/V0.1/V0.2 data while adding import provenance, workspace membership, categories, archives, immutable budget roots, associations, structural history, research workflow records, instruction versions, and local integration records. Upgrades do not reset the database or fabricate historical provenance. Keep ordinary database backups when updating. PostgreSQL and SQLite remain separate stores; an explicit JSON export/restore creates a portable workspace copy.
 
-Distributed API workers, permanent deletion, PDF/binary ingestion, automatic semantic retrieval, graph revision review/merge, scheduled refresh, and independent claim verification remain outside this release. Original Markdown is preserved; full external web pages are not archived.
+Distributed API workers, permanent deletion, PDF/binary ingestion, automatic semantic retrieval, graph revision review/merge, scheduled refresh, and independent claim verification remain outside this release. Mobile apps, PWA notifications, QR pairing, and remote tunnels are deferred. Original Markdown is preserved; full external web pages are not archived.
 
 ### Review target
 
-V0.2 is developed on `feature/workspaces-and-knowledge-organization` as a stacked change against `feature/markdown-research-ingestion` (PR #1). Its review base is that feature branch, not `main`. Final build and runtime evidence belongs in [verification results](docs/verification.md); no live-provider success is implied by local Demo workflows.
+The visual layout is reviewed separately in [PR #3](https://github.com/Unasserted-Labs/research-atlas/pull/3), based on `main`. The V0.3 feature PR is stacked on `feature/flexible-workspace-layout`. Merge the layout first, then retarget the feature PR to `main`. Build and runtime evidence belongs in [verification results](docs/verification.md); no live-provider success is implied by local Demo workflows.

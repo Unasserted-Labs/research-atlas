@@ -6,9 +6,20 @@ using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
 using Atlas.Api.Organization;
 using Atlas.Api.Backups;
+using Atlas.Api.Hosting;
+using Atlas.Api.Integrations;
+using Atlas.Api.Mcp;
 using Microsoft.EntityFrameworkCore;
 
-var builder = WebApplication.CreateBuilder(args);
+if (args.Contains("--mcp", StringComparer.Ordinal))
+{
+    Environment.ExitCode = await AtlasMcpHost.RunAsync();
+    return;
+}
+var launch = LocalLaunchOptions.Parse(args);
+if (launch.ShowHelp) { Console.WriteLine(LocalAppHost.Help); return; }
+var builder = WebApplication.CreateBuilder(launch.FrameworkArguments);
+builder.ConfigureLocalHost(launch);
 builder.AddServiceDefaults();
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 32 * 1024 * 1024);
 builder.Services.AddProblemDetails();
@@ -18,10 +29,12 @@ builder.Services.AddScoped<AtlasApplication>();
 builder.Services.AddScoped<ContextBuilder>();
 builder.Services.AddScoped<BudgetService>();
 builder.Services.AddScoped<ProposalService>();
+builder.Services.AddScoped<WorkflowService>();
 builder.Services.AddScoped<ImportApplication>();
 builder.Services.AddWorkspaces();
 builder.Services.AddOrganization(builder.Configuration);
 builder.Services.AddBackups();
+builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
 builder.Services.AddKnowledgeGraph(builder.Configuration);
 builder.Services.AddDbContext<AtlasDb>(options =>
@@ -40,6 +53,7 @@ if (!builder.Configuration.GetValue("Research:DisableWorker", false)) builder.Se
 if (!builder.Configuration.GetValue("Imports:DisableWorker", builder.Configuration.GetValue("Research:DisableWorker", false))) builder.Services.AddHostedService<ImportWorker>();
 
 var app = builder.Build();
+app.RejectAgentAuthorization();
 app.Use(async (context, next) =>
 {
     try
@@ -83,6 +97,8 @@ app.MapImportEndpoints();
 app.MapWorkspaceEndpoints();
 app.MapOrganizationEndpoints();
 app.MapBackupEndpoints();
+app.MapIntegrationEndpoints();
+app.MapEmbeddedUi(launch);
 app.MapGet("/api/state", (AtlasApplication application, CancellationToken ct) => application.StateAsync(ct));
 app.MapPost("/api/setup", (SetupRequest request, AtlasApplication application, CancellationToken ct) => application.SetupAsync(request, ct));
 app.MapPatch("/api/workspace", (WorkspaceRequest request, AtlasApplication application, CancellationToken ct) => application.UpdateWorkspaceAsync(request, ct));
@@ -91,7 +107,10 @@ app.MapPatch("/api/nodes/{id}", (string id, UpdateNodeRequest request, AtlasAppl
 app.MapGet("/api/nodes/{id}/messages", (string id, AtlasApplication application, CancellationToken ct) => application.MessagesAsync(id, ct));
 app.MapPost("/api/nodes/{id}/messages", (string id, MessageRequest request, AtlasApplication application, CancellationToken ct) => application.ChatAsync(id, request, ct));
 app.MapGet("/api/nodes/{id}/scope", (string id, bool? includeRelated, AtlasApplication application, CancellationToken ct) => application.ScopeAsync(id, ct, includeRelated ?? false));
-app.MapPost("/api/nodes/{id}/research", (string id, AtlasApplication application, CancellationToken ct) => application.StartResearchAsync(id, ct));
+app.MapPost("/api/nodes/{id}/research", (string id, StartResearchRequest? request, AtlasApplication application, CancellationToken ct) => application.StartResearchAsync(id, ct, request));
+app.MapPost("/api/nodes/{id}/assess", (string id, AssessmentRequest request, AtlasApplication application, CancellationToken ct) => application.AssessAsync(id, request, ct));
+app.MapGet("/api/nodes/{id}/activity", (string id, WorkflowService workflow, CancellationToken ct) => workflow.ActivityAsync(id, ct));
+app.MapGet("/api/goals/{id}", (string id, WorkflowService workflow, CancellationToken ct) => workflow.GoalAsync(id, ct));
 app.MapPost("/api/proposals/{id}/decision", (string id, DecisionRequest request, AtlasApplication application, CancellationToken ct) => application.DecideAsync(id, request, ct));
 app.MapPost("/api/jobs/{id}/cancel", (string id, AtlasApplication application, CancellationToken ct) => application.CancelAsync(id, ct));
 app.MapGet("/api/export", (BackupService application, CancellationToken ct) => application.ExportAsync(ct));
@@ -102,6 +121,10 @@ await using (var scope = app.Services.CreateAsyncScope())
     await db.Database.EnsureCreatedAsync();
     await ImportSchemaUpgrade.ApplyAsync(db);
     await WorkspaceSchemaUpgrade.ApplyAsync(db);
+    // A saved user message is not a promise to replay a paid call after a process crash.
+    // Run this before accepting HTTP requests, while there can be no active conversations.
+    await db.Messages.Where(m => m.ResponseStatus == "pending")
+        .ExecuteUpdateAsync(setters => setters.SetProperty(m => m.ResponseStatus, "failed"));
     if (db.Database.IsSqlite()) await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
 }
 await app.RunAsync();

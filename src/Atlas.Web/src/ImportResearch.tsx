@@ -31,6 +31,7 @@ export function ImportResearchDialog({ nodes, selected, provider, onClose, onCre
   const [target, setTarget] = useState(selected.id);
   const [fileName, setFileName] = useState('Research handoff.md');
   const [markdown, setMarkdown] = useState('');
+  const [instructions, setInstructions] = useState('');
   const [reading, setReading] = useState(false), [busy, setBusy] = useState(false), [dragging, setDragging] = useState(false);
   const [error, setError] = useState(''), [showPrompt, setShowPrompt] = useState(false), [copied, setCopied] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -55,7 +56,7 @@ export function ImportResearchDialog({ nodes, selected, provider, onClose, onCre
   async function submit() {
     if (busy || reading || !markdown.trim() || tooLarge || !fileName.trim()) return;
     setBusy(true); setError('');
-    try { onCreated(await importsApi.create(target, fileName.trim(), markdown)); }
+    try { onCreated(await importsApi.create(target, fileName.trim(), markdown, instructions)); }
     catch (e) { setError(errorMessage(e)); setBusy(false); }
   }
   return <Modal title="Bring your research with you" subtitle="Turn a Markdown handoff into connected topics, notes, and next questions." onClose={() => { if (!busy) onClose(); }} wide>
@@ -67,6 +68,7 @@ export function ImportResearchDialog({ nodes, selected, provider, onClose, onCre
           <input className="sr-only" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" ref={fileInput} aria-label="Choose research document" disabled={busy || reading} onChange={event => { void readFile(event.target.files?.[0]); event.target.value = ''; }}/>
           {reading ? <LoaderCircle className="spin" size={27}/> : markdown ? <FileText size={27}/> : <FileUp size={28}/>}<strong>{reading ? 'Reading your document…' : markdown ? fileName : 'Drop your research here'}</strong><p>{markdown ? `${formatSize(bytes)} · ${markdown.split(/\r\n|\n|\r/).length.toLocaleString()} lines of research` : 'Markdown and text files, up to 1 MB'}</p><button type="button" className="button secondary small" disabled={busy || reading} onClick={() => fileInput.current?.click()}>{markdown ? 'Choose another file' : 'Browse files'}<ArrowRight size={13}/></button>{markdown && <button type="button" className="text-button" onClick={() => setMode('paste')}>Preview or edit text</button>}
         </div> : <><label>Document name<input value={fileName} onChange={event => setFileName(event.target.value)} maxLength={180} required disabled={busy} placeholder="Research handoff.md"/></label><label>Research Markdown<textarea data-autofocus className="markdown-paste" aria-label="Research Markdown" aria-describedby="import-markdown-size" value={markdown} onChange={event => { setMarkdown(event.target.value); setError(''); }} rows={9} spellCheck={false} disabled={busy} placeholder={'# Research handoff\n\nPaste your notes, conversation export, or research report.\n\nHeadings help, but no special format is required.'}/><span id="import-markdown-size" className={`field-hint ${tooLarge ? 'import-limit-error' : ''}`}>{formatSize(bytes)} / 1 MB{tooLarge ? ' · Split this into smaller documents before importing.' : ' · No special template required.'}</span></label></>}
+        <label>Instructions for this import<textarea aria-label="Import instructions" rows={4} value={instructions} onChange={event => setInstructions(event.target.value)} maxLength={8000} disabled={busy} placeholder="Optional: explain the context, what to preserve, or how this material should connect to your existing research."/><span className="field-hint">Separate from the original document. Atlas will use this guidance when preparing the review draft.</span></label>
         <div className="import-explainer"><span><GitBranch size={15}/></span><p><strong>You’ll review the proposed structure first.</strong> Your original text is preserved. Applying the import adds notes and topics; suggested follow-ups go to your approval queue.</p></div>
         {provider.mode === 'demo' && <div className="import-demo-note"><span className="provider-dot demo"/><p>Demo mode organizes headings with simple rules. Connect a live model for semantic analysis of decisions, hypotheses, and topic relationships.</p></div>}
         {!provider.configured && provider.mode !== 'demo' && <div className="inline-error">Your model connection needs attention. Update Model connection in Settings before analyzing this document.</div>}

@@ -9,6 +9,7 @@ public static class WorkspaceSchemaUpgrade
 {
     public static async Task ApplyAsync(AtlasDb db, CancellationToken ct = default)
     {
+        await WorkflowSchemaUpgrade.ApplyAsync(db, ct);
         var sqlite = db.Database.IsSqlite();
         var connection = db.Database.GetDbConnection();
         var opened = connection.State != ConnectionState.Open;

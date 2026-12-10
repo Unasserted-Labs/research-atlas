@@ -52,6 +52,10 @@ public static class ImportSchemaUpgrade
                     "FileName" TEXT NOT NULL,
                     "Markdown" TEXT NOT NULL,
                     "ContentHash" TEXT NOT NULL,
+                    "Instructions" TEXT NOT NULL DEFAULT '',
+                    "InstructionsHash" TEXT NOT NULL DEFAULT '',
+                    "InstructionsVersion" INTEGER NOT NULL DEFAULT 1,
+                    "InstructionsHistoryJson" TEXT NOT NULL DEFAULT '[]',
                     "Status" TEXT NOT NULL,
                     "Provider" TEXT NOT NULL,
                     "Model" TEXT NOT NULL,
@@ -67,7 +71,6 @@ public static class ImportSchemaUpgrade
                     "AppliedNodeIds" TEXT NOT NULL DEFAULT '[]'
                 );
                 """);
-            await Execute("CREATE UNIQUE INDEX IF NOT EXISTS \"IX_MarkdownImports_TargetNodeId_ContentHash\" ON \"MarkdownImports\" (\"TargetNodeId\", \"ContentHash\");");
             await Execute("CREATE INDEX IF NOT EXISTS \"IX_MarkdownImports_Status_CreatedAt\" ON \"MarkdownImports\" (\"Status\", \"CreatedAt\");");
             await transaction.CommitAsync(ct);
         }

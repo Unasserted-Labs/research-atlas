@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Atlas.Api.Data;
 using Atlas.Api.Research;
@@ -7,34 +9,55 @@ using Microsoft.EntityFrameworkCore;
 namespace Atlas.Api.Ingestion;
 
 public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchLimits limits,
-    IResearchEngine engine, ProposalService proposals, WorkspaceScope workspaceScope, WorkspaceActivity activity)
+    IResearchEngine engine, ProposalService proposals, WorkspaceScope workspaceScope, WorkspaceActivity activity, WorkflowService workflow)
 {
     public async Task<ImportDetail> CreateAsync(CreateImportRequest request, CancellationToken ct)
     {
-        var name = ImportRules.ValidateFileName(request.FileName);
-        var (hash, lines) = ImportRules.ValidateMarkdown(request.Markdown);
         var submitted = engine.Info;
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            var target = await RequireNodeAsync(request.TargetNodeId, ct);
-            if (await db.OrganizationPreviews.AnyAsync(p => p.WorkspaceId == target.WorkspaceId && (p.Status == "queued" || p.Status == "analyzing"), ct))
-                throw AtlasProblem.Conflict("Finish or cancel the active organization preview before starting another import in this workspace.");
-            var existing = await db.Imports.FirstOrDefaultAsync(i => i.TargetNodeId == request.TargetNodeId && i.ContentHash == hash, ct);
-            if (existing is not null) return ImportRules.Detail(existing);
-            var selected = engine.Info;
-            if (selected.Mode != submitted.Mode || selected.Model != submitted.Model)
+            if (engine.Info.Mode != submitted.Mode || engine.Info.Model != submitted.Model)
                 throw AtlasProblem.Conflict("The provider changed while the import was being submitted. Review it and upload again.");
-            RequireProvider(selected);
-            var item = new MarkdownImport
-            {
-                TargetNodeId = request.TargetNodeId, FileName = name, Markdown = request.Markdown, ContentHash = hash,
-                CharacterCount = request.Markdown.Length, LineCount = lines, Provider = selected.Mode, Model = selected.Model
-            };
-            db.Imports.Add(item); await db.SaveChangesAsync(ct);
+            var item = await CreateUnderGateAsync(request, ct);
+            await db.SaveChangesAsync(ct);
             return ImportRules.Detail(item);
         }
         finally { runtime.Writes.Release(); }
+    }
+
+    /// <summary>Stage an idempotent import for an already authorized human action. The caller
+    /// must hold runtime.Writes and save this row together with its acceptance record.</summary>
+    public async Task<MarkdownImport> CreateUnderGateAsync(CreateImportRequest request, CancellationToken ct)
+    {
+        var name = ImportRules.ValidateFileName(request.FileName);
+        var (hash, lines) = ImportRules.ValidateMarkdown(request.Markdown);
+        var instructions = InputRules.Text(request.Instructions, "Import instructions", 8000, required: false);
+        var instructionsHash = HashInstructions(instructions);
+        var target = await RequireNodeAsync(request.TargetNodeId, ct);
+        if (await db.OrganizationPreviews.AnyAsync(p => p.WorkspaceId == target.WorkspaceId && (p.Status == "queued" || p.Status == "analyzing"), ct))
+            throw AtlasProblem.Conflict("Finish or cancel the active organization preview before starting another import in this workspace.");
+        var existing = db.Imports.Local.FirstOrDefault(i => i.TargetNodeId == target.Id && i.ContentHash == hash && i.InstructionsHash == instructionsHash)
+            ?? await db.Imports.FirstOrDefaultAsync(i => i.TargetNodeId == target.Id && i.ContentHash == hash && i.InstructionsHash == instructionsHash, ct);
+        if (existing is not null) return existing;
+        var selected = engine.Info; RequireProvider(selected);
+        var item = new MarkdownImport
+        {
+            TargetNodeId = target.Id, FileName = name, Markdown = request.Markdown, ContentHash = hash,
+            CharacterCount = request.Markdown.Length, LineCount = lines, Provider = selected.Mode, Model = selected.Model,
+            Instructions = instructions, InstructionsHash = instructionsHash
+        };
+        RecordInstructions(item);
+        db.Imports.Add(item);
+        return item;
+    }
+
+    public static string HashInstructions(string instructions) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instructions))).ToLowerInvariant();
+    private static void RecordInstructions(MarkdownImport item)
+    {
+        var revisions = JsonSerializer.Deserialize<List<ImportInstructionRevision>>(item.InstructionsHistoryJson, ImportRules.Json) ?? [];
+        revisions.Add(new(item.InstructionsVersion, item.Attempt, item.Instructions, item.InstructionsHash, DateTime.UtcNow));
+        item.InstructionsHistoryJson = JsonSerializer.Serialize(revisions, ImportRules.Json);
     }
 
     public async Task<IReadOnlyList<ImportSummary>> ListAsync(string? nodeId, CancellationToken ct)
@@ -69,7 +92,9 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
             Id = i.Id, TargetNodeId = i.TargetNodeId, FileName = i.FileName, Status = i.Status,
             Provider = i.Provider, Model = i.Model, CompletedSteps = i.CompletedSteps, TotalSteps = i.TotalSteps,
             CharacterCount = i.CharacterCount, LineCount = i.LineCount, CreatedAt = i.CreatedAt, UpdatedAt = i.UpdatedAt,
-            Error = i.Error, PlanJson = i.PlanJson, AppliedNodeIds = i.AppliedNodeIds
+            Error = i.Error, PlanJson = i.PlanJson, AppliedNodeIds = i.AppliedNodeIds,
+            Instructions = i.Instructions, InstructionsHash = i.InstructionsHash, InstructionsVersion = i.InstructionsVersion,
+            InstructionsHistoryJson = i.InstructionsHistoryJson
         }).SingleOrDefaultAsync(ct) ?? throw AtlasProblem.NotFound("Markdown import");
         return ImportRules.Detail(metadata);
     }
@@ -101,7 +126,7 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
         finally { runtime.Writes.Release(); }
     }
 
-    public async Task<ImportDetail> RetryAsync(string id, CancellationToken ct)
+    public async Task<ImportDetail> RetryAsync(string id, CancellationToken ct, RetryImportRequest? request = null)
     {
         await runtime.Writes.WaitAsync(ct);
         try
@@ -109,8 +134,15 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
             var item = await RequireAsync(id, ct);
             if (item.Status is not ("failed" or "cancelled")) throw AtlasProblem.Conflict("Only a failed or cancelled import can be retried.");
             var selected = engine.Info; RequireProvider(selected);
+            var instructions = request?.Instructions is null ? item.Instructions : InputRules.Text(request.Instructions, "Import instructions", 8000, required: false);
+            var instructionHash = HashInstructions(instructions);
+            if (await db.Imports.AnyAsync(i => i.Id != item.Id && i.TargetNodeId == item.TargetNodeId && i.ContentHash == item.ContentHash && i.InstructionsHash == instructionHash, ct))
+                throw AtlasProblem.Conflict("This document and these instructions already have an import in the selected scope. Open that import instead.");
+            if (instructions != item.Instructions) item.InstructionsVersion++;
+            item.Instructions = instructions; item.InstructionsHash = instructionHash;
             item.Attempt++; item.Status = "queued"; item.Provider = selected.Mode; item.Model = selected.Model;
             item.CompletedSteps = 0; item.TotalSteps = 0; item.Error = null; item.PlanJson = null; item.UpdatedAt = DateTime.UtcNow;
+            RecordInstructions(item);
             await db.SaveChangesAsync(ct);
             return ImportRules.Detail(item);
         }
@@ -258,6 +290,7 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
             }
             // A partial import excludes the global plan brief: it may summarize rejected
             // branches. Only accepted per-topic summaries and source ranges enter context.
+            ResearchGoal? importGoal = null;
             foreach (var entry in ordered)
             {
                 if (!resolved.TryGetValue(entry.Key, out var node)) continue;
@@ -273,10 +306,15 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
                 omittedPassages += entry.FollowUps.Count - acceptedFollowUps.Length;
                 var followUps = acceptedFollowUps.Select(f => new SuggestedTopic(f.Title, f.Question,
                     $"{(f.Origin == "inferred" ? "Inferred research gap; source premises are imported and unverified" : "Explicit source follow-up; imported and unverified")}; {item.FileName}, lines {f.StartLine}–{f.EndLine}. Original: {ImportRules.SourceUrl(item.Id, f.StartLine, f.EndLine)}\n{f.Rationale}")).ToArray();
-                var priorProposalIds = db.Proposals.Local.Select(p => p.Id).ToHashSet();
-                await proposals.AppendPendingAsync(node, followUps, ct, ImportRules.MaxFollowUps, preserveAtDepthLimit: true);
-                foreach (var proposal in db.Proposals.Local.Where(p => p.ParentNodeId == node.Id && !priorProposalIds.Contains(p.Id)))
-                    proposal.Origin = acceptedFollowUps.FirstOrDefault(f => f.Question.Trim() == proposal.Question)?.Origin ?? "source";
+                if (followUps.Length > 0)
+                {
+                    importGoal ??= await workflow.StageRequestedAsync(target, $"Resume imported research from {item.FileName}.", "import", ct, originImportId: item.Id);
+                    var proposed = await proposals.AppendPendingAsync(node, followUps, ct, ImportRules.MaxFollowUps, preserveAtDepthLimit: true,
+                        origin: new(importGoal.Id, ConversationNodeId: target.Id, Origin: "source"));
+                    foreach (var proposal in proposed.Where(p => db.Entry(p).State == EntityState.Added))
+                        proposal.Origin = acceptedFollowUps.FirstOrDefault(f => f.Question.Trim() == proposal.Question)?.Origin ?? "source";
+                    await workflow.StageProposalsAsync(node, importGoal, proposed, ct);
+                }
                 touched.Add(node.Id);
             }
             if (partial)
@@ -326,7 +364,7 @@ public static class ImportEndpoints
         });
         app.MapPost("/api/imports/{id}/apply", (string id, ApplyImportRequest request, ImportApplication application, CancellationToken ct) => application.ApplyAsync(id, request, ct));
         app.MapPost("/api/imports/{id}/cancel", (string id, ImportApplication application, CancellationToken ct) => application.CancelAsync(id, ct));
-        app.MapPost("/api/imports/{id}/retry", (string id, ImportApplication application, CancellationToken ct) => application.RetryAsync(id, ct));
+        app.MapPost("/api/imports/{id}/retry", (string id, RetryImportRequest? request, ImportApplication application, CancellationToken ct) => application.RetryAsync(id, ct, request));
         return app;
     }
 }

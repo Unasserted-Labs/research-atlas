@@ -1,4 +1,4 @@
-# Import and continue a research handoff — V0.2
+# Import and continue a research handoff
 
 Atlas can consume an ordinary Markdown file or pasted text from research you did elsewhere. There is no required template, front matter, or JSON schema. Choose the workspace first. Importing at its root allows organization across that workspace; importing at a topic confines associations to that topic and its descendants. Other workspaces are never candidates for attachment or analysis context.
 
@@ -6,7 +6,7 @@ Atlas can consume an ordinary Markdown file or pasted text from research you did
 
 1. Ask ChatGPT to export the research available in the conversation to a `.md` file. The [optional export prompt](chatgpt-research-export-prompt.md) helps preserve decisions, failures, sources, and unfinished work.
 2. Select the intended scope in Atlas and choose **Import research**. Upload a Markdown/text file or paste its contents.
-3. Start analysis. Atlas saves the original before analysis and shows progress. You can navigate away and return through **Imports**.
+3. Optionally enter import instructions, then start analysis. For example: “Group by underlying concepts, retain failed approaches, and distinguish explicit questions from inferred suggestions.” Atlas saves those instructions separately from the original before analysis and shows progress. You can navigate away and return through **Imports**.
 4. Review the proposed conceptual hierarchy, categories, existing-topic associations, extracted notes, source lines, and continuation brief. Rename or categorize proposed concepts, exclude branches, or attach accepted material to an existing topic in the selected scope.
 5. Apply selected branches. Atlas saves evidence and continuation context. Explicit source questions and inferred research gaps appear as labelled pending proposals in the ordinary approval inbox.
 6. Select an imported branch and ask what is known, what was rejected, or what remains unresolved. Approve a follow-up when you want Atlas to conduct new research.
@@ -39,7 +39,17 @@ When an import is attached to an existing topic, the existing summary, evidence,
 
 Several proposed branches can attach to the same existing topic, combining their accepted notes without moving it. If accepted concepts share the same extracted evidence, Atlas can associate the original finding/source through an evidence link instead of duplicating it. The original ID, owner, and line provenance remain available. A new branch can also be nested beneath an existing topic selected during review, provided the result stays inside the selected scope and workspace limits.
 
-Applying the same import again is idempotent. Uploading the same content to the same scope returns the existing import, even under a different file name. A different target scope is a distinct import, because the intended organization is different. Similar but changed files still require review: semantic identity and agreement between research claims cannot be guaranteed by a file hash.
+Applying the same import again is idempotent. Uploading the same content with the same normalized import instructions to the same scope returns the existing import, even under a different file name. Different instructions or a different target scope form a distinct import identity, because the requested organization may differ. Similar but changed files still require review: semantic identity and agreement between research claims cannot be guaranteed by a file hash.
+
+## Separate import instructions
+
+Optional import instructions are limited to 8,000 characters and are never inserted into the original document. The original text and its SHA-256 hash remain immutable. The import separately records its normalized instructions, instruction hash, version, and attempt history. Workspace preferences and import preferences are distinct fields in model input; source text remains untrusted material to organize.
+
+Failed or cancelled imports can be retried with revised instructions. Omit the retry instruction field to preserve the prior preferences; use an empty string to clear them. A change increments the instruction version. Each explicit retry records the selected version and attempt, and may consume more provider allowance. To revise a ready draft, cancel it first, then retry; an applied import cannot be rewritten through retry. If another import already has that target, source hash, and instruction hash, Atlas returns a conflict so the existing analysis can be reviewed instead.
+
+`POST /api/imports` accepts `{targetNodeId,fileName,markdown,instructions?}`. `POST /api/imports/{id}/retry` accepts optional `{instructions?}`. Import detail includes `instructions`, `instructionsVersion`, and `instructionsHistory` entries containing the version, attempt, text, hash, and recorded date.
+
+Demo saves and displays these preferences but cannot interpret arbitrary semantic instructions. Its plan includes that limitation when instructions were supplied. A live provider receives them separately for both extraction and reconciliation, within the import's no-search and evidence-preservation constraints.
 
 ## Live analysis and Demo mode
 
@@ -70,7 +80,7 @@ Open investigations remain pending even if the current tree is at its depth limi
 
 The application upgrades a V0 database additively on startup: it adds import storage and provenance fields while retaining existing nodes, jobs, approvals, sources, and conversations. Both SQLite and PostgreSQL paths use the same application model. Keep the database and its ordinary backups when updating; no reset or re-import of existing research is required.
 
-Format-2 workspace exports include original imports and their plans, alongside research, conversations, associations, and request/history records. Format-1 and format-2 backups can be validated and restored into a new workspace with consistently remapped IDs. Unfinished restored analyses require explicit retry and never resume automatically. Credentials remain excluded; see [backup and restore](backups.md).
+Format-3 workspace exports include original imports, their plans, separate instruction versions/history, and linked research objectives, alongside research, conversations, associations, and request/history records. Format-1, format-2, and format-3 backups can be validated and restored into a new workspace with consistently remapped IDs. Unfinished restored analyses require explicit retry and never resume automatically. Credentials remain excluded; see [backup and restore](backups.md).
 
 Archiving a topic or workspace keeps import history, plans, complete original text, and line slices readable. All analysis/application/cancellation/retry mutations still require an active workspace and target. Restoring the branch is the way to continue working with it.
 

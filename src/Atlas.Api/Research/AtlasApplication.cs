@@ -8,12 +8,12 @@ public record SetupRequest(string Name, string Instructions, bool SeedExample);
 public record WorkspaceRequest(string Name, string Instructions);
 public record CreateNodeRequest(string ParentId, string Title, string Question, bool RunResearch, string Category = "topic");
 public record UpdateNodeRequest(string? Title = null, string? Question = null, string? Category = null, long? ExpectedVersion = null);
-public record MessageRequest(string Content, bool IncludeRelated = false);
+public record MessageRequest(string Content, bool IncludeRelated = false, string? RequestId = null);
 public record DecisionRequest(string Decision);
 
 public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchEngine engine,
     ContextBuilder contexts, BudgetService budgets, ResearchLimits limits, ProposalService proposals,
-    WorkspaceScope selection, WorkspaceApplication workspaces, TreeEditor tree)
+    WorkspaceScope selection, WorkspaceApplication workspaces, TreeEditor tree, WorkflowService workflow)
 {
     public async Task<object> StateAsync(CancellationToken ct)
     {
@@ -69,7 +69,10 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
             {
                 RequireProvider();
                 await budgets.CheckJobAsync(node, ct);
-                Queue(node);
+                db.Nodes.Add(node);
+                var goal = await workflow.StageRequestedAsync(parent, node.Question, "research", ct);
+                var job = Queue(node, goal, newNode: true);
+                await workflow.StageJobAsync(job, "queued", $"Research queued: {node.Title}.", ct);
             }
             db.Nodes.Add(node);
             await db.SaveChangesAsync(ct);
@@ -102,10 +105,11 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
     public async Task<object> ChatAsync(string id, MessageRequest request, CancellationToken ct)
     {
         var content = InputRules.Text(request.Content, "Message", 8000);
+        var requestId = RequestId(request.RequestId);
         // Bind a waiting chat to the provider/model selected when it was submitted.
         // Once an execution slot is held, provider configuration cannot change.
         var submittedProvider = engine.Info;
-        RequireProvider(submittedProvider);
+        ChatMessage? storedUser = null;
         var reservation = Guid.NewGuid().ToString();
         await runtime.Writes.WaitAsync(ct);
         try { var selected = await RequireNodeAsync(id, ct); runtime.ActiveChats[reservation] = selected.WorkspaceId; }
@@ -125,11 +129,23 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 await runtime.Writes.WaitAsync(ct);
                 try
                 {
+                    var node = await RequireNodeAsync(id, ct);
+                    if (requestId is not null)
+                    {
+                        var prior = await db.Messages.FirstOrDefaultAsync(m => m.NodeId == id && m.Role == "user" && m.ClientRequestId == requestId, ct);
+                        if (prior is not null)
+                        {
+                            if (prior.Content != content || prior.IncludeRelated != request.IncludeRelated)
+                                throw AtlasProblem.Conflict("This message request ID was already used with different content or scope.");
+                            var priorReply = await db.Messages.FirstOrDefaultAsync(m => m.ReplyToMessageId == prior.Id && m.NodeId == id, ct);
+                            if (priorReply is not null) return new { User = prior, Assistant = priorReply };
+                            throw AtlasProblem.Conflict("This message was already saved. Its response is pending or failed; send a new request ID to explicitly retry.");
+                        }
+                    }
                     var activeProvider = engine.Info;
                     if (activeProvider.Mode != submittedProvider.Mode || activeProvider.Model != submittedProvider.Model)
                         throw AtlasProblem.Conflict("The provider or model changed while this message was waiting. Review the selected provider and send the message again.");
                     RequireProvider(activeProvider);
-                    var node = await RequireNodeAsync(id, ct);
                     workspace = await selection.RequireAsync(ct);
                     scope = await contexts.BuildAsync(id, ct, request.IncludeRelated);
                     var old = await db.Messages.AsNoTracking().Where(m => m.NodeId == id).OrderByDescending(m => m.CreatedAt).Take(16).ToListAsync(ct);
@@ -142,9 +158,10 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                         history.Insert(0, new(message.Role, message.Content)); remaining -= message.Content.Length;
                     }
                     await budgets.ReserveCallAsync(node, "chat", ct);
-                    user = new() { NodeId = id, Content = content, ScopeNodeIds = scope.NodeIds };
+                    user = new() { NodeId = id, Content = content, ScopeNodeIds = scope.NodeIds,
+                        ClientRequestId = requestId, IncludeRelated = request.IncludeRelated, ResponseStatus = "pending" };
                     db.Messages.Add(user);
-                    await db.SaveChangesAsync(ct);
+                    await db.SaveChangesAsync(ct); storedUser = user;
                 }
                 finally { runtime.Writes.Release(); }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -153,23 +170,38 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 try
                 {
                     response = await engine.ChatAsync(new(content, workspace.Instructions, scope.Text, history), timeout.Token);
+                    timeout.Token.ThrowIfCancellationRequested();
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                { throw new AtlasProblem(504, "Response timed out", "The model did not respond within the configured time budget. Your message was saved; no automatic retry was made."); }
-                catch (Exception ex) when (ex is not AtlasProblem && ex is not OperationCanceledException)
-                { throw new AtlasProblem(502, "Model unavailable", "The provider could not finish this response. Check provider settings and server logs. Your message was saved; no automatic retry was made."); }
-                var reply = InputRules.Text(response.Content, "Assistant response", 64000);
+                catch (Exception ex)
+                {
+                    if (ex is OperationCanceledException && !ct.IsCancellationRequested)
+                        throw new AtlasProblem(504, "Response timed out", "The model did not respond within the configured time budget. Your message was saved; no automatic retry was made.");
+                    if (ex is AtlasProblem or OperationCanceledException) throw;
+                    throw new AtlasProblem(502, "Model unavailable", "The provider could not finish this response. Your message was saved; no automatic retry was made.");
+                }
+                if (response is null || string.IsNullOrWhiteSpace(response.Content) || response.Content.Length > 64000)
+                    throw new AtlasProblem(502, "Invalid model response", "The provider returned an empty or oversized answer. Your message was saved; no automatic retry was made.");
+                var reply = response.Content.Trim();
                 var allowed = scope.AllowedSourceIds.ToHashSet();
                 var assistant = new ChatMessage
                 {
                     NodeId = id, Role = "assistant", Content = reply, ScopeNodeIds = scope.NodeIds,
+                    ReplyToMessageId = user.Id, IncludeRelated = request.IncludeRelated,
                     Citations = (response.CitedSourceIds ?? []).Where(allowed.Contains).Distinct().ToArray()
                 };
                 await runtime.Writes.WaitAsync(ct);
                 try
                 {
                     var selectedNode = await RequireNodeAsync(id, ct);
-                    await proposals.AppendPendingAsync(selectedNode, response.Proposals, ct);
+                    if (response.Proposals is { Count: > 0 })
+                    {
+                        var goal = await workflow.StageRequestedAsync(selectedNode, content, "chat", ct, user.Id, requestId);
+                        user.GoalId = goal.Id; assistant.GoalId = goal.Id;
+                        var proposed = await proposals.AppendPendingAsync(selectedNode, response.Proposals, ct,
+                            origin: new(goal.Id, user.Id, selectedNode.Id, RequestId: requestId, Origin: "chat"));
+                        await workflow.StageProposalsAsync(selectedNode, goal, proposed, ct);
+                    }
+                    user.ResponseStatus = "completed";
                     db.Messages.Add(assistant);
                     // The reply and its proposals are saved together. A chat can propose
                     // research, but only an explicit approval may create a node/job.
@@ -180,18 +212,79 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
             }
             finally { runtime.Executions.Release(); }
         }
+        catch
+        {
+            if (storedUser is not null) await MarkMessageFailedAsync(storedUser);
+            throw;
+        }
         finally { if (chatAcquired) chatGate.Release(); runtime.ActiveChats.TryRemove(reservation, out _); }
     }
 
-    public async Task<ResearchJob> StartResearchAsync(string id, CancellationToken ct)
+    private async Task MarkMessageFailedAsync(ChatMessage message)
     {
-        RequireProvider();
+        await runtime.Writes.WaitAsync();
+        try
+        {
+            // Never save staged model output when the final response transaction failed.
+            db.ChangeTracker.Clear();
+            await db.Messages.Where(m => m.Id == message.Id && m.ResponseStatus == "pending")
+                .ExecuteUpdateAsync(setters => setters.SetProperty(m => m.ResponseStatus, "failed"));
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    public async Task<ResearchJob> StartResearchAsync(string id, CancellationToken ct, StartResearchRequest? request = null)
+    {
         await runtime.Writes.WaitAsync(ct);
         try
         {
             var node = await RequireNodeAsync(id, ct);
+            var requestId = RequestId(request?.RequestId);
+            var origin = await RequireNodeAsync(request?.OriginConversationNodeId ?? id, ct);
+            if (request?.OriginMessageId is not null && !await db.Messages.AnyAsync(m => m.Id == request.OriginMessageId && m.NodeId == origin.Id && m.Role == "user", ct))
+                throw AtlasProblem.Invalid("The originating message must belong to the originating conversation.");
+            var ancestry = node;
+            while (ancestry.Id != origin.Id && ancestry.ParentId is not null)
+                ancestry = await db.Nodes.SingleAsync(n => n.Id == ancestry.ParentId && n.WorkspaceId == node.WorkspaceId, ct);
+            if (ancestry.Id != origin.Id) throw AtlasProblem.Invalid("The originating conversation must contain the research topic in its scope.");
+            var prior = requestId is null ? null : await db.Jobs.FirstOrDefaultAsync(j => j.NodeId == id && j.Kind == "research" && j.RequestId == requestId, ct);
+            if (prior is not null)
+            {
+                if (prior.OriginConversationNodeId != origin.Id || prior.OriginMessageId != request?.OriginMessageId)
+                    throw AtlasProblem.Conflict("This research request ID was already used with a different origin.");
+                return prior;
+            }
+            RequireProvider();
             await budgets.CheckJobAsync(node, ct);
-            var job = Queue(node);
+            var goal = await workflow.StageRequestedAsync(origin, node.Question, "research", ct, request?.OriginMessageId, requestId);
+            var job = Queue(node, goal, requestId: requestId);
+            await workflow.StageJobAsync(job, "queued", $"Research queued: {node.Title}.", ct);
+            await db.SaveChangesAsync(ct);
+            return job;
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    public async Task<ResearchJob> AssessAsync(string id, AssessmentRequest request, CancellationToken ct)
+    {
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var node = await RequireNodeAsync(id, ct);
+            var objective = InputRules.Text(request.Objective ?? node.Question, "Assessment objective", 8000);
+            var requestId = RequestId(request.RequestId);
+            var prior = requestId is null ? null : await db.Jobs.FirstOrDefaultAsync(j => j.NodeId == id && j.Kind == "assessment" && j.RequestId == requestId, ct);
+            if (prior is not null)
+            {
+                var oldGoal = await db.ResearchGoals.SingleAsync(g => g.Id == prior.GoalId, ct);
+                if (oldGoal.Objective != objective) throw AtlasProblem.Conflict("This assessment request ID was already used for another objective.");
+                return prior;
+            }
+            RequireProvider();
+            await budgets.CheckJobAsync(node, ct, allowWorkspace: true);
+            var goal = await workflow.StageRequestedAsync(node, objective, "assessment", ct, requestId: requestId);
+            var job = Queue(node, goal, "assessment", requestId: requestId);
+            await workflow.StageJobAsync(job, "queued", $"Assessment queued for {node.Title}. It will review saved knowledge and propose optional next topics; it will not start follow-up research.", ct);
             await db.SaveChangesAsync(ct);
             return job;
         }
@@ -225,10 +318,25 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 await budgets.CheckJobAsync(node, ct);
                 db.Nodes.Add(node);
                 (await selection.RequireAsync(ct)).StructureVersion++;
-                job = Queue(node);
+                ResearchGoal goal;
+                if (proposal.GoalId is not null)
+                    goal = await db.ResearchGoals.FirstOrDefaultAsync(g => g.Id == proposal.GoalId && g.WorkspaceId == parent.WorkspaceId, ct)
+                        ?? throw AtlasProblem.Invalid("This proposal has an invalid research objective.");
+                else
+                {
+                    goal = await workflow.StageRequestedAsync(parent, proposal.Question, "proposal", ct);
+                    proposal.GoalId = goal.Id; proposal.OriginConversationNodeId = parent.Id;
+                }
+                job = Queue(node, goal, newNode: true); job.ProposalId = proposal.Id;
                 proposal.NodeId = node.Id; proposal.Status = "approved";
+                await workflow.StageDecisionAsync(proposal, "approved", ct);
+                await workflow.StageJobAsync(job, "queued", $"Research queued: {node.Title}.", ct);
             }
-            else proposal.Status = request.Decision switch { "reject" => "rejected", "pending" => "pending", _ => "deferred" };
+            else
+            {
+                var status = request.Decision switch { "reject" => "rejected", "pending" => "pending", _ => "deferred" };
+                if (status != proposal.Status) { proposal.Status = status; await workflow.StageDecisionAsync(proposal, status, ct); }
+            }
             // One SaveChanges transaction commits the decision, node, and queued job atomically.
             await db.SaveChangesAsync(ct);
             return new { Proposal = proposal, Node = node, Job = job };
@@ -247,8 +355,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
             {
                 job.Status = "cancelled"; job.CompletedAt = DateTime.UtcNow;
                 var node = await RequireNodeAsync(job.NodeId, ct);
-                node.Status = string.IsNullOrWhiteSpace(node.Summary) ? "idle" : "complete";
-                node.UpdatedAt = DateTime.UtcNow;
+                if (job.Kind == "research") { node.Status = string.IsNullOrWhiteSpace(node.Summary) ? "idle" : "complete"; node.UpdatedAt = DateTime.UtcNow; }
+                await workflow.StageJobAsync(job, "cancelled", $"{(job.Kind == "assessment" ? "Assessment" : "Research")} cancelled: {node.Title}. No unfinished results were saved.", ct);
                 await db.SaveChangesAsync(ct);
                 if (runtime.Running.TryGetValue(id, out var running)) running.Cancel();
             }
@@ -269,12 +377,19 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         node.BudgetRootId = parent.Kind == "workspace" ? node.Id : parent.BudgetRootId;
         return node;
     }
-    private ResearchJob Queue(ResearchNode node)
+    private ResearchJob Queue(ResearchNode node, ResearchGoal goal, string kind = "research", bool newNode = false, string? requestId = null)
     {
-        var job = new ResearchJob { NodeId = node.Id, Provider = engine.Info.Mode };
-        db.Jobs.Add(job); node.Status = "queued"; node.UpdatedAt = DateTime.UtcNow;
+        var job = new ResearchJob
+        {
+            NodeId = node.Id, Provider = engine.Info.Mode, Model = engine.Info.Model, Kind = kind,
+            GoalId = goal.Id, OriginConversationNodeId = goal.OriginConversationNodeId, OriginMessageId = goal.OriginMessageId,
+            RequestId = requestId, NewNodeIds = newNode ? [node.Id] : [], ReusedNodeIds = newNode ? [] : [node.Id]
+        };
+        db.Jobs.Add(job);
+        if (kind == "research") { node.Status = "queued"; node.UpdatedAt = DateTime.UtcNow; }
         return job;
     }
+    internal static string? RequestId(string? value) => value is null ? null : InputRules.Text(value, "Request ID", 160);
 
     internal static void SeedExample(AtlasDb db, ResearchNode root)
     {
@@ -292,6 +407,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         var source = new Source
         {
             NodeId = orchestration.Id, Title = "ReAct: Synergizing Reasoning and Acting in Language Models — example source pointer",
+            Origin = "example",
             Url = "https://arxiv.org/abs/2210.03629",
             Excerpt = "Illustrative source pointer supplied with the example workspace. Atlas has not retrieved or verified this paper. Start live research to gather evidence."
         };

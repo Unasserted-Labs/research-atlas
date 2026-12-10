@@ -275,6 +275,37 @@ public sealed class ProviderTests
         Assert.Single(result.Proposals!);
     }
 
+    [Fact]
+    public async Task Assessment_uses_one_no_search_request_with_concept_explanations_and_valid_source_ids()
+    {
+        using var fixture = new AuthFixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = fixture.Directory, ["OpenAI:ApiKey"] = "test-api-key" }).Build();
+        var settings = new ProviderSettings(config); settings.Update("openai", "test-model"); var calls = 0;
+        var handler = new StubHandler(async request =>
+        {
+            calls++;
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.False(body.RootElement.TryGetProperty("tools", out _));
+            var instructions = body.RootElement.GetProperty("instructions").GetString()!;
+            Assert.Contains("zero to three", instructions); Assert.Contains("conceptual", instructions); Assert.Contains("parentNodeId", instructions);
+            var properties = body.RootElement.GetProperty("text").GetProperty("format").GetProperty("schema")
+                .GetProperty("properties").GetProperty("proposals").GetProperty("items").GetProperty("properties");
+            foreach (var field in new[] { "topicExplanation", "parentRelevance", "expectedOutcome", "evidenceGap", "priority", "parentNodeId" })
+                Assert.True(properties.TryGetProperty(field, out _));
+            var output = new ChatOutput("The saved evidence supports a representation, but its boundary assumptions remain uncertain.", ["saved-source", "fabricated"],
+                [new("Boundary conditions", "Which boundary assumptions apply?", "Clarify the model.", "Constraints at the edge of the domain.",
+                    "Determines which simulated interactions are possible.", "An explained set of suitable boundary assumptions.", "The supplied notes leave this choice open.", 1, "existing-concept")]);
+            return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(output) },
+                new { type = "response.completed", response = new { output = Array.Empty<object>() } });
+        });
+        var engine = new ResearchEngine(settings, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)));
+        var result = await engine.AssessAsync(new("Root", "Resume research", "Prefer primary evidence", "NODE [existing-concept] Methods\nSOURCE [saved-source] Saved paper"), default);
+        Assert.Equal(1, calls); Assert.Equal(["saved-source"], result.CitedSourceIds);
+        var proposal = Assert.Single(result.Proposals!); Assert.Equal("existing-concept", proposal.ParentNodeId);
+        Assert.NotEmpty(proposal.TopicExplanation); Assert.NotEmpty(proposal.ParentRelevance); Assert.NotEmpty(proposal.ExpectedOutcome); Assert.NotEmpty(proposal.EvidenceGap);
+    }
+
     private static HttpResponseMessage Sse(params object[] events) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(string.Join("", events.Select(x => "data: " + JsonSerializer.Serialize(x) + "\n\n")), Encoding.UTF8, "text/event-stream")
