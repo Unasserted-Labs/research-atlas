@@ -161,8 +161,11 @@ public sealed class ConversationTests
         var text = await md.Content.ReadAsStringAsync(); Assert.Contains("https://example.com/guide", text); Assert.Contains("A useful direction", text); Assert.Contains("Investigate the documented limitation", text);
         var json = await client.GetFromJsonAsync<JsonObject>($"/api/conversations/{research.Id}/export?format=json");
         Assert.Equal(research.Id, json!["conversation"]!["id"]!.GetValue<string>()); Assert.Equal(2, json["messages"]!.AsArray().Count);
+        Assert.All(json["messages"]!.AsArray(), message => Assert.EndsWith("Z", message!["createdAt"]!.GetValue<string>()));
+        Assert.EndsWith("Z", json["conversation"]!["createdAt"]!.GetValue<string>());
+        Assert.All(text.Split('\n').Where(line => line.StartsWith("## You —") || line.StartsWith("## Atlas —")), line => Assert.EndsWith("Z", line.TrimEnd()));
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(4, backup["formatVersion"]!.GetValue<int>()); Assert.NotEmpty(backup["conversations"]!.AsArray());
+        Assert.Equal(5, backup["formatVersion"]!.GetValue<int>()); Assert.NotEmpty(backup["conversations"]!.AsArray());
         var restored = await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup }));
         using var copy = factory.CreateClient(); copy.DefaultRequestHeaders.Add("X-Atlas-Workspace", restored.GetProperty("workspace").GetProperty("id").GetString());
         var conversations = (await copy.GetFromJsonAsync<Conversation[]>("/api/conversations"))!;

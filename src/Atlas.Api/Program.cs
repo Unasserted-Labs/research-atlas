@@ -10,6 +10,7 @@ using Atlas.Api.Hosting;
 using Atlas.Api.Integrations;
 using Atlas.Api.Mcp;
 using Atlas.Api.Conversations;
+using Atlas.Api.Campaigns;
 using Microsoft.EntityFrameworkCore;
 
 if (args.Contains("--mcp", StringComparer.Ordinal))
@@ -38,6 +39,7 @@ builder.Services.AddBackups();
 builder.Services.AddConversations();
 builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
+builder.Services.AddCampaigns(builder.Configuration);
 builder.Services.AddKnowledgeGraph(builder.Configuration);
 builder.Services.AddDbContext<AtlasDb>(options =>
 {
@@ -101,6 +103,7 @@ app.MapOrganizationEndpoints();
 app.MapBackupEndpoints();
 app.MapConversationEndpoints();
 app.MapIntegrationEndpoints();
+app.MapCampaignEndpoints();
 app.MapEmbeddedUi(launch);
 app.MapGet("/api/state", (AtlasApplication application, CancellationToken ct) => application.StateAsync(ct));
 app.MapPost("/api/setup", (SetupRequest request, AtlasApplication application, CancellationToken ct) => application.SetupAsync(request, ct));

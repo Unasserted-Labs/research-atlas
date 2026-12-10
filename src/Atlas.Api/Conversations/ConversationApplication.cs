@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Atlas.Api.Campaigns;
 using Atlas.Api.Data;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
@@ -79,6 +81,7 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             {
                 var conversation = await RequireAsync(id, ct, true);
                 await selection.RequireAsync(ct);
+                await ConversationCampaignContext.GuardChangesAsync(db, conversation, request.ScopeNodeIds, request.Archived == true, ct);
                 if (request.Title is not null) conversation.Title = InputRules.Text(request.Title, "Conversation title", 200);
                 if (request.Mode is not null)
                 {
@@ -137,6 +140,8 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
         // Approval references are authoritative local data. The model may quote only
         // IDs supplied here; choosing a reference never changes its status.
         var ids = portions.SelectMany(p => p.NodeIds).Distinct().ToArray();
+        var campaign = await ConversationCampaignContext.BuildAsync(db, conversation, ids, Math.Min(16000, limits.ContextCharacters / 2), ct);
+        truncated |= campaign.Truncated;
         var proposed = await db.Proposals.AsNoTracking().Where(p => ids.Contains(p.ParentNodeId)
                 && (p.Status == "pending" || p.Status == "deferred" || p.Id == conversation.ProposalId))
             .OrderBy(p => p.Id == conversation.ProposalId ? 0 : 1).ThenBy(p => p.Priority).ThenBy(p => p.CreatedAt).Take(21).ToListAsync(ct);
@@ -146,16 +151,18 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             approvalText.AppendLine($"APPROVAL [{proposal.Id}] {proposal.Title}\nStatus: {proposal.Status}; requested at {proposal.ReviewRequestedAt ?? proposal.CreatedAt:O}; priority {proposal.Priority}\nConcept: {WorkflowService.Bound(proposal.TopicExplanation, 400)}\nRelevance: {WorkflowService.Bound(proposal.ParentRelevance, 400)}\nQuestion: {WorkflowService.Bound(proposal.Question, 600)}\nWhy: {WorkflowService.Bound(proposal.Rationale, 600)}\nEvidence gap: {WorkflowService.Bound(proposal.EvidenceGap, 400)}\nExpected outcome: {WorkflowService.Bound(proposal.ExpectedOutcome, 400)}");
         // Give actionable approval metadata a bounded, dedicated slice of context.
         var approval = approvalText.ToString();
-        if (approval.Length > limits.ContextCharacters / 3) { approval = approval[..(limits.ContextCharacters / 3)]; truncated = true; }
-        var evidenceBudget = Math.Max(0, limits.ContextCharacters - approval.Length - 160);
+        var approvalBudget = limits.ContextCharacters / (campaign.Text.Length == 0 ? 3 : 6);
+        if (approval.Length > approvalBudget) { approval = approval[..approvalBudget]; truncated = true; }
+        var evidenceBudget = Math.Max(0, limits.ContextCharacters - approval.Length - campaign.Text.Length - 160);
         if (text.Length > evidenceBudget) { text.Length = evidenceBudget; truncated = true; }
-        text.AppendLine().Append(approval);
+        text.AppendLine().Append(approval).AppendLine().Append(campaign.Text);
         if (truncated) text.AppendLine("[Context is bounded; omitted evidence or approvals may exist. Do not claim exhaustive coverage.]");
         var result = text.ToString();
         var allowedSources = portions.SelectMany(p => p.AllowedSourceIds).ToHashSet();
         var cited = Regex.Matches(result, @"SOURCE \[([^\]]+)\]").Select(m => m.Groups[1].Value).Where(allowedSources.Contains).Distinct().ToArray();
         return new(ids, portions.SelectMany(p => p.AncestorIds).Distinct().ToArray(),
-            portions.Sum(p => p.FindingCount), portions.Sum(p => p.SourceCount), truncated, result, cited);
+            portions.Sum(p => p.FindingCount), portions.Sum(p => p.SourceCount), truncated, result, cited)
+            { AllowedCampaignScopeIds = campaign.ScopeIds };
     }
 
     public async Task<object> ScopeAsync(string id, bool includeRelated, CancellationToken ct)
@@ -192,24 +199,39 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             var proposalIds = messages.SelectMany(m => m.ProposalIds).Concat(activities.SelectMany(a => a.ProposalIds)).Append(conversation.ProposalId ?? "").Distinct().ToArray();
             var sources = await db.Sources.AsNoTracking().Where(s => nodes.Contains(s.NodeId) && sourceIds.Contains(s.Id)).ToListAsync(ct);
             var proposals = await db.Proposals.AsNoTracking().Where(p => nodes.Contains(p.ParentNodeId) && proposalIds.Contains(p.Id)).ToListAsync(ct);
+            var campaignScopeIds = messages.SelectMany(m => m.CampaignScopeIds).Distinct().ToArray();
+            var campaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignScopeIds.Contains(s.Id)
+                && db.Set<ResearchCampaign>().Any(c => c.Id == s.CampaignId && c.WorkspaceId == conversation.WorkspaceId)).ToListAsync(ct);
             var exportedAt = DateTime.UtcNow;
-            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 1, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Activities = activities, Sources = sources, Proposals = proposals }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }), "application/json", $"atlas-chat-{conversation.Id}.json");
+            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 1, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
             var markdown = new StringBuilder($"# {conversation.Title.Replace('\n', ' ')}\n\nMode: {conversation.Mode}\n\nExported: {exportedAt:O}\n\n");
             foreach (var message in messages)
             {
-                markdown.AppendLine($"## {(message.Role == "user" ? "You" : "Atlas")} — {message.CreatedAt:O}\n").AppendLine(message.Content).AppendLine();
+                markdown.AppendLine($"## {(message.Role == "user" ? "You" : "Atlas")} — {AsUtc(message.CreatedAt):O}\n").AppendLine(message.Content).AppendLine();
                 if (message.Citations.Length > 0) markdown.AppendLine("Source IDs: " + string.Join(", ", message.Citations)).AppendLine();
                 if (message.ProposalIds.Length > 0) markdown.AppendLine("Proposal IDs: " + string.Join(", ", message.ProposalIds)).AppendLine();
+                if (message.CampaignScopeIds.Length > 0) markdown.AppendLine("Campaign area IDs: " + string.Join(", ", message.CampaignScopeIds)).AppendLine();
             }
             if (activities.Count > 0) markdown.AppendLine("## Research activity\n");
-            foreach (var activity in activities) markdown.AppendLine($"### {activity.Kind} — {activity.CreatedAt:O}\n\n{activity.Summary}\n\nResearch run: {activity.JobId ?? "none"}; proposal IDs: {string.Join(", ", activity.ProposalIds)}\n");
+            foreach (var activity in activities) markdown.AppendLine($"### {activity.Kind} — {AsUtc(activity.CreatedAt):O}\n\n{activity.Summary}\n\nResearch run: {activity.JobId ?? "none"}; proposal IDs: {string.Join(", ", activity.ProposalIds)}\n");
             if (sources.Count > 0) markdown.AppendLine("## Sources\n");
             foreach (var source in sources) markdown.AppendLine($"### {source.Title}\n\nID: {source.Id}\n\nURL: {source.Url}\n\nOrigin: {source.Origin}\n\n{source.Excerpt}\n");
             if (proposals.Count > 0) markdown.AppendLine("## Referenced proposals\n");
             foreach (var proposal in proposals) markdown.AppendLine($"### {proposal.Title}\n\nID: {proposal.Id}\n\nStatus at export: {proposal.Status}\n\n{proposal.Question}\n\n{proposal.Rationale}\n");
+            if (campaignScopes.Count > 0) markdown.AppendLine("## Referenced campaign areas\n");
+            foreach (var area in campaignScopes) markdown.AppendLine($"### {area.Title}\n\nID: {area.Id}\n\nCampaign: {area.CampaignId}\n\nStatus at export: {area.Status}\n\nRequested: {AsUtc(area.CreatedAt):O}\n\n{area.Question}\n\n{area.Description}\n\nExpected outcome: {area.ExpectedOutcome}\n\nBoundaries: {area.Boundaries}\n");
             return Results.File(Encoding.UTF8.GetBytes(markdown.ToString()), "text/markdown; charset=utf-8", $"atlas-chat-{conversation.Id}.md");
         }
         finally { runtime.Writes.Release(); }
+    }
+
+    private static DateTime AsUtc(DateTime value) => value.Kind == DateTimeKind.Unspecified
+        ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime();
+
+    private sealed class TranscriptUtcConverter : JsonConverter<DateTime>
+    {
+        public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => AsUtc(reader.GetDateTime());
+        public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options) => writer.WriteStringValue(AsUtc(value));
     }
 
     public static string Mode(string? mode) => mode is "ask" or "research" ? mode : throw AtlasProblem.Invalid("Conversation mode must be ask or research.");

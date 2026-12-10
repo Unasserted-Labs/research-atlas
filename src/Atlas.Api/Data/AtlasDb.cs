@@ -61,6 +61,7 @@ public sealed partial class AtlasDb(DbContextOptions<AtlasDb> options) : DbConte
         ConfigureArray(model.Entity<Finding>().Property(x => x.SourceIds));
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.Citations));
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.ProposalIds));
+        ConfigureArray(model.Entity<ChatMessage>().Property(x => x.CampaignScopeIds));
         model.Entity<ChatMessage>().HasIndex(x => new { x.ConversationId, x.CreatedAt });
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.ScopeNodeIds));
         model.Entity<ChatMessage>().HasIndex(x => new { x.ConversationId, x.ClientRequestId }).IsUnique().HasFilter("\"ClientRequestId\" IS NOT NULL AND \"Role\" = 'user'");

@@ -45,7 +45,10 @@ public sealed class WorkRuntime(ResearchLimits limits) : IDisposable
 }
 
 public record ScopeContext(string[] NodeIds, string[] AncestorIds, int FindingCount, int SourceCount,
-    bool Truncated, string Text, string[] AllowedSourceIds);
+    bool Truncated, string Text, string[] AllowedSourceIds)
+{
+    public string[] AllowedCampaignScopeIds { get; init; } = [];
+}
 
 public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits)
 {

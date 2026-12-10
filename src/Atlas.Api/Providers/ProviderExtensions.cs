@@ -1,6 +1,7 @@
 using Atlas.Api.Research;
 using Atlas.Api.Data;
 using Atlas.Api.Ingestion;
+using Atlas.Api.Campaigns;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -91,6 +92,8 @@ public static class ProviderExtensions
                 var slots = 0;
                 try
                 {
+                    if (await db.Set<ResearchCampaign>().AnyAsync(c => c.Status == "queued" || c.Status == "running", ct))
+                        throw new ProviderException("Pause or finish active research campaigns before changing provider settings.", 409);
                     if (await db.Jobs.AnyAsync(x => x.Status == "queued" || x.Status == "running", ct))
                         throw new ProviderException("Finish or cancel queued and running research before changing provider settings.", 409);
                     if (await db.Imports.AnyAsync(x => x.Status == "queued" || x.Status == "analyzing", ct))

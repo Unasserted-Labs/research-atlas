@@ -5,6 +5,7 @@ using Atlas.Api.Conversations;
 using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
+using Atlas.Api.Campaigns;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Backups;
@@ -29,9 +30,12 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                 .Include(n => n.Findings).Include(n => n.Sources).OrderBy(n => n.CreatedAt).ToListAsync(ct);
             var ids = nodes.Select(n => n.Id).ToArray();
             var imports = await db.Imports.AsNoTracking().Where(i => ids.Contains(i.TargetNodeId)).OrderBy(i => i.CreatedAt).ToListAsync(ct);
+            var campaigns = await db.Set<ResearchCampaign>().AsNoTracking().Where(c => c.WorkspaceId == workspace.Id).ToListAsync(ct);
+            foreach (var campaign in campaigns) CampaignApplication.StopClock(campaign);
+            var campaignIds = campaigns.Select(c => c.Id).ToArray();
             return new
             {
-                FormatVersion = 4, ExportedAt = DateTime.UtcNow,
+                FormatVersion = 5, ExportedAt = DateTime.UtcNow,
                 State = new
                 {
                     Workspace = workspace, Nodes = nodes,
@@ -40,6 +44,11 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                     Provider = engine.Info
                 },
                 Conversations = await db.Conversations.AsNoTracking().Where(c => c.WorkspaceId == workspace.Id).OrderBy(c => c.CreatedAt).ToListAsync(ct),
+                Campaigns = campaigns,
+                CampaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignIds.Contains(s.CampaignId)).ToListAsync(ct),
+                CampaignTasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => campaignIds.Contains(t.CampaignId)).ToListAsync(ct),
+                CampaignEvents = await db.Set<CampaignEvent>().AsNoTracking().Where(e => campaignIds.Contains(e.CampaignId)).ToListAsync(ct),
+                CampaignConversations = await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => campaignIds.Contains(l.CampaignId)).ToListAsync(ct),
                 Messages = await db.Messages.AsNoTracking().Where(m => ids.Contains(m.NodeId)).OrderBy(m => m.CreatedAt).ToListAsync(ct),
                 Imports = imports.Select(i => new { Detail = ImportRules.Detail(i), i.Markdown, i.ContentHash, i.InstructionsHash, i.Attempt }).ToArray(),
                 Goals = await db.ResearchGoals.AsNoTracking().Where(g => g.WorkspaceId == workspace.Id).OrderBy(g => g.CreatedAt).ToListAsync(ct),
@@ -71,7 +80,8 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
         foreach (var id in snapshot.Proposals.Select(p => p.Id).Concat(snapshot.Jobs.Select(j => j.Id)).Concat(snapshot.Messages.Select(m => m.Id))
             .Concat(snapshot.Imports.Select(i => i.Id)).Concat(snapshot.Calls.Select(c => c.Id)).Concat(snapshot.Relations.Select(r => r.Id))
             .Concat(snapshot.EvidenceLinks.Select(l => l.Id)).Concat(snapshot.TreeChanges.Select(h => h.Id)).Concat(snapshot.OrganizationPreviews.Select(p => p.Id))
-            .Concat(snapshot.Goals.Select(g => g.Id)).Concat(snapshot.Activities.Select(a => a.Id)).Concat(snapshot.GoalLinks.Select(l => l.Id)).Concat(snapshot.Conversations.Select(c => c.Id))) Register(id);
+            .Concat(snapshot.Goals.Select(g => g.Id)).Concat(snapshot.Activities.Select(a => a.Id)).Concat(snapshot.GoalLinks.Select(l => l.Id)).Concat(snapshot.Conversations.Select(c => c.Id))
+            .Concat(CampaignBackupValidation.Ids(snapshot))) Register(id);
         string Map(string id) => ids.TryGetValue(id, out var mapped) ? mapped : throw AtlasProblem.Invalid("The backup contains an unresolved internal reference.");
         string? Maybe(string? id) => id is null ? null : Map(id);
 
@@ -199,11 +209,13 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                 preview.Error = "Restored for reference. Request a new organization preview against this workspace before applying changes.";
             }
         }
+        CampaignBackupValidation.Remap(snapshot, Map);
         NormalizeDates(snapshot);
         await runtime.Writes.WaitAsync(ct);
         try
         {
             db.Workspaces.Add(workspace); db.Nodes.AddRange(snapshot.Nodes); db.Conversations.AddRange(snapshot.Conversations);
+            db.AddRange(CampaignBackupValidation.Records(snapshot));
             db.Proposals.AddRange(snapshot.Proposals); db.Jobs.AddRange(snapshot.Jobs); db.Messages.AddRange(snapshot.Messages);
             db.Imports.AddRange(snapshot.Imports); db.Calls.AddRange(snapshot.Calls); db.NodeRelations.AddRange(snapshot.Relations);
             db.EvidenceLinks.AddRange(snapshot.EvidenceLinks); db.TreeChanges.AddRange(snapshot.TreeChanges);
@@ -245,6 +257,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
         records.AddRange(snapshot.Nodes); records.AddRange(snapshot.Nodes.SelectMany(n => n.Findings)); records.AddRange(snapshot.Nodes.SelectMany(n => n.Sources));
         records.AddRange(snapshot.Proposals); records.AddRange(snapshot.Jobs); records.AddRange(snapshot.Messages); records.AddRange(snapshot.Imports);
         records.AddRange(snapshot.Conversations); records.AddRange(snapshot.Goals); records.AddRange(snapshot.Activities); records.AddRange(snapshot.GoalLinks);
+        records.AddRange(CampaignBackupValidation.Records(snapshot));
         records.AddRange(snapshot.Calls); records.AddRange(snapshot.Relations); records.AddRange(snapshot.EvidenceLinks); records.AddRange(snapshot.TreeChanges); records.AddRange(snapshot.OrganizationPreviews);
         foreach (var record in records)
             foreach (var property in record.GetType().GetProperties().Where(p => p.CanWrite && (p.PropertyType == typeof(DateTime) || p.PropertyType == typeof(DateTime?))))

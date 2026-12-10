@@ -44,6 +44,20 @@ public sealed class ProviderTests
         Assert.False(body.RootElement.TryGetProperty("max_output_tokens", out _));
         Assert.False(body.RootElement.TryGetProperty("previous_response_id", out _));
         Assert.DoesNotContain("fake-access-token", requestBody);
+        Assert.Null(client.Usage.InputTokens); Assert.Null(client.Usage.OutputTokens); Assert.Null(client.Usage.SearchCalls);
+    }
+
+    [Fact]
+    public async Task Terminal_usage_and_distinct_actual_search_calls_are_reported_without_estimating()
+    {
+        var search = new { type = "web_search_call", id = "search-1", action = new { type = "search", sources = Array.Empty<object>() } };
+        var handler = new StubHandler(_ => Task.FromResult(Sse(
+            new { type = "response.output_text.delta", delta = "{\"ok\":true}" },
+            new { type = "response.output_item.done", item = search },
+            new { type = "response.completed", response = new { id = "response-usage", output = new[] { search }, usage = new { input_tokens = 123L, output_tokens = 45L } } })));
+        using var client = new ResponsesChatClient(new HttpClient(handler), _ => Task.FromResult("fake"), "test", Schema, true);
+        await client.GetResponseAsync([new(ChatRole.User, "question")]);
+        Assert.Equal(123, client.Usage.InputTokens); Assert.Equal(45, client.Usage.OutputTokens); Assert.Equal(1, client.Usage.SearchCalls);
     }
 
     [Theory]

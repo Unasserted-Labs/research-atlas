@@ -50,3 +50,6 @@ export function nodePath(nodes: ResearchNode[], id: string): ResearchNode[] {
   while (node && !seen.has(node.id)) { result.unshift(node); seen.add(node.id); node = nodes.find(n => n.id === node!.parentId); }
   return result;
 }
+
+// SQLite timestamps retain UTC semantics even when JSON omits an explicit offset.
+export function serverDate(value: string) { return new Date(/(?:[zZ]|[+-]\d{2}:\d{2})$/.test(value) ? value : `${value}Z`); }

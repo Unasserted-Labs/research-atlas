@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Check, LoaderCircle, MessageSquare, Search } from 'lucide-react';
 import { Modal } from './Dialogs';
-import { errorMessage } from './api';
+import { errorMessage, serverDate } from './api';
 import { conversationsApi, relativeAge, scopeTitle } from './conversationsApi';
 import type { Conversation, ConversationMode, ConversationSettings } from './conversationsApi';
 import type { ResearchNode } from './types';
@@ -51,7 +51,7 @@ export function useConversations(workspaceId: string | null) {
 
 export function ConversationList({ items, selectedId, error, onSelect, onRetry }: { items: Conversation[]; selectedId: string | null; error: string; onSelect: (item: Conversation) => void; onRetry: () => void }) {
   const [query, setQuery] = useState('');
-  return <section className="conversation-sidebar" aria-label="Saved chats"><div className="sidebar-section-label"><span>CHATS</span><span>{items.length}</span></div>{items.length > 5 && <label className="conversation-search"><Search size={14}/><input aria-label="Search chats" placeholder="Find a chat…" value={query} onChange={event => setQuery(event.target.value)}/></label>}<nav className="conversation-list" aria-label="Conversations">{items.filter(item => !query || item.title.toLowerCase().includes(query.toLowerCase())).map(item => <button className={`conversation-link ${selectedId === item.id ? 'active' : ''}`} aria-label={`Open chat: ${item.title}`} aria-current={selectedId === item.id ? 'page' : undefined} key={item.id} onClick={() => onSelect(item)} title={`${item.title}\n${item.mode === 'ask' ? 'Ask' : 'Research'} · ${new Date(item.updatedAt).toLocaleString()}`}><MessageSquare size={15}/><span>{item.title}</span>{item.proposalId && <span className="chat-discussion-dot" title="Proposal discussion"/>}</button>)}{!items.length && !error && <p className="conversation-list-empty">Your conversations will appear here.</p>}</nav>{error && <button className="text-button conversation-list-error" onClick={onRetry}>Couldn’t load chats · Retry</button>}</section>;
+  return <section className="conversation-sidebar" aria-label="Saved chats"><div className="sidebar-section-label"><span>CHATS</span><span>{items.length}</span></div>{items.length > 5 && <label className="conversation-search"><Search size={14}/><input aria-label="Search chats" placeholder="Find a chat…" value={query} onChange={event => setQuery(event.target.value)}/></label>}<nav className="conversation-list" aria-label="Conversations">{items.filter(item => !query || item.title.toLowerCase().includes(query.toLowerCase())).map(item => <button className={`conversation-link ${selectedId === item.id ? 'active' : ''}`} aria-label={`Open chat: ${item.title}`} aria-current={selectedId === item.id ? 'page' : undefined} key={item.id} onClick={() => onSelect(item)} title={`${item.title}\n${item.mode === 'ask' ? 'Ask' : 'Research'} · ${serverDate(item.updatedAt).toLocaleString()}`}><MessageSquare size={15}/><span>{item.title}</span>{item.proposalId && <span className="chat-discussion-dot" title="Proposal discussion"/>}</button>)}{!items.length && !error && <p className="conversation-list-empty">Your conversations will appear here.</p>}</nav>{error && <button className="text-button conversation-list-error" onClick={onRetry}>Couldn’t load chats · Retry</button>}</section>;
 }
 
 export function ConversationSettingsDialog({ conversation, title, scopes, mode, nodes, onClose, onSave }: { conversation: Conversation | null; title: string; scopes: string[]; mode: ConversationMode; nodes: ResearchNode[]; onClose: () => void; onSave: (settings: ConversationSettings) => Promise<void> }) {
@@ -68,5 +68,5 @@ export function WaitingAge({ proposal }: { proposal: { status: string; createdAt
   useEffect(() => { const interval = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(interval); }, []);
   const date = proposal.status === 'pending' ? proposal.reviewRequestedAt || proposal.createdAt : proposal.statusChangedAt || proposal.createdAt;
   const age = relativeAge(date, now);
-  return <time className="review-age" dateTime={date} title={`${proposal.status === 'pending' ? 'Waiting for review since' : 'Last decision'} ${new Date(date).toLocaleString()}`}>{proposal.status === 'pending' ? age === 'just now' ? 'Awaiting review · just now' : `Awaiting review for ${age}` : `Updated ${age}${age === 'just now' ? '' : ' ago'}`}</time>;
+  return <time className="review-age" dateTime={date} title={`${proposal.status === 'pending' ? 'Waiting for review since' : 'Last decision'} ${serverDate(date).toLocaleString()}`}>{proposal.status === 'pending' ? age === 'just now' ? 'Awaiting review · just now' : `Awaiting review for ${age}` : `Updated ${age}${age === 'just now' ? '' : ' ago'}`}</time>;
 }

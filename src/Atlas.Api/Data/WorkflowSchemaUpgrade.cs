@@ -50,7 +50,8 @@ public static class WorkflowSchemaUpgrade
                     ["IncludeRelated"] = sqlite ? "INTEGER NOT NULL DEFAULT 0" : "boolean NOT NULL DEFAULT FALSE",
                     ["ClientRequestId"] = "TEXT NULL", ["ReplyToMessageId"] = "TEXT NULL", ["GoalId"] = "TEXT NULL",
                     ["ResponseStatus"] = "TEXT NOT NULL DEFAULT 'completed'",
-                    ["ConversationId"] = "TEXT NULL", ["ProposalIds"] = "TEXT NOT NULL DEFAULT '[]'"
+                    ["ConversationId"] = "TEXT NULL", ["ProposalIds"] = "TEXT NOT NULL DEFAULT '[]'",
+                    ["CampaignScopeIds"] = "TEXT NOT NULL DEFAULT '[]'"
                 },
                 ["ResearchGoals"] = new() { ["OriginConversationId"] = "TEXT NULL" },
                 ["ResearchActivities"] = new() { ["ConversationId"] = "TEXT NULL", ["OriginConversationId"] = "TEXT NULL" },
