@@ -7,9 +7,11 @@ internal static class CampaignBackupValidation
 {
     internal static IEnumerable<string> Ids(BackupSnapshot data) => data.Campaigns.Select(c => c.Id)
         .Concat(data.CampaignScopes.Select(s => s.Id)).Concat(data.CampaignTasks.Select(t => t.Id))
-        .Concat(data.CampaignEvents.Select(e => e.Id)).Concat(data.CampaignConversations.Select(l => l.Id));
+        .Concat(data.CampaignEvents.Select(e => e.Id)).Concat(data.CampaignConversations.Select(l => l.Id))
+        .Concat(CampaignObservabilityBackup.Ids(data));
     internal static IEnumerable<object> Records(BackupSnapshot data) => data.Campaigns.Cast<object>()
-        .Concat(data.CampaignScopes).Concat(data.CampaignTasks).Concat(data.CampaignEvents).Concat(data.CampaignConversations);
+        .Concat(data.CampaignScopes).Concat(data.CampaignTasks).Concat(data.CampaignEvents).Concat(data.CampaignConversations)
+        .Concat(CampaignObservabilityBackup.Records(data));
 
     internal static void Validate(BackupSnapshot data)
     {
@@ -40,10 +42,9 @@ internal static class CampaignBackupValidation
             InputRules.Text(campaign.Conclusion, "Campaign conclusion", 16000, false); InputRules.Text(campaign.PrototypeBrief, "Prototype brief", 16000, false);
             if (campaign.Status is not ("queued" or "running" or "awaitingApproval" or "paused" or "concluded" or "needsExperiment" or "budgetExhausted" or "noProgress" or "failed" or "cancelled")
                 || campaign.Phase is not ("planning" or "researching" or "synthesizing")) throw AtlasProblem.Invalid("A campaign has an invalid execution state.");
-            if (campaign.MaxModelCalls is < 3 or > 1000 || campaign.MaxResearchCalls is < 1 or > 998 || campaign.MaxTasks is < 1 or > 1000
-                || campaign.MaxDurationMinutes is < 1 or > 1440 || campaign.MaxResearchCalls > campaign.MaxModelCalls - 2
-                || campaign.ModelCallsUsed < 0 || campaign.ModelCallsUsed > campaign.MaxModelCalls || campaign.ResearchCallsUsed < 0 || campaign.ResearchCallsUsed > campaign.MaxResearchCalls
-                || campaign.ResearchCallsUsed > campaign.ModelCallsUsed || campaign.TasksCompleted < 0 || campaign.TasksCompleted > campaign.MaxTasks
+            if (campaign.MaxModelCalls < 3 || campaign.MaxResearchCalls < 1 || campaign.MaxTasks < 1 || campaign.MaxDurationMinutes < 1
+                || campaign.ModelCallsUsed < 0 || campaign.ResearchCallsUsed < 0
+                || campaign.ResearchCallsUsed > campaign.ModelCallsUsed || campaign.TasksCompleted < 0
                 || !double.IsFinite(campaign.ActiveSeconds) || campaign.ActiveSeconds < 0 || campaign.NoProgressRounds < 0)
                 throw AtlasProblem.Invalid("A campaign has invalid budget or usage counters.");
             if (campaign.CitedSourceIds is null || campaign.CitedSourceIds.Any(id => !sources.Contains(id)) || campaign.OpenQuestions is null || campaign.OpenQuestions.Length > 12)
@@ -61,7 +62,7 @@ internal static class CampaignBackupValidation
             InputRules.Text(area.Question, "Area question", 4000); InputRules.Text(area.ExpectedOutcome, "Area outcome", 2000);
             InputRules.Text(area.Boundaries, "Area boundaries", 2000);
             if (area.Status is not ("pending" or "approved" or "rejected" or "deferred" or "superseded")
-                || area.MaxTasks is < 1 or > 1000 || area.TasksStarted < 0 || area.TasksStarted > area.MaxTasks
+                || area.MaxTasks < 1 || area.TasksStarted < 0 || area.TasksStarted > area.MaxTasks
                 || area.TaskQuestions is null || area.TaskQuestions.Length is < 1 or > 3 || area.Status == "approved" && area.CreateTopic)
                 throw AtlasProblem.Invalid("An area has invalid authorization or task limits.");
             foreach (var question in area.TaskQuestions) InputRules.Text(question, "Area task", 4000);
@@ -86,7 +87,7 @@ internal static class CampaignBackupValidation
         foreach (var campaign in data.Campaigns)
         {
             var owned = data.CampaignTasks.Where(t => t.CampaignId == campaign.Id).ToArray();
-            if (owned.Length > campaign.MaxTasks || owned.Count(t => t.Status == "completed") != campaign.TasksCompleted)
+            if (owned.Count(t => t.Status == "completed") != campaign.TasksCompleted)
                 throw AtlasProblem.Invalid("Campaign task counters do not match their saved records.");
         }
         foreach (var area in data.CampaignScopes)
@@ -102,6 +103,7 @@ internal static class CampaignBackupValidation
         }
         foreach (var link in data.CampaignConversations)
         { if (!campaigns.ContainsKey(link.CampaignId)) throw AtlasProblem.Invalid("A campaign conversation link references a missing objective."); Conversation(link.ConversationId); }
+        CampaignObservabilityBackup.Validate(data);
         if (data.CampaignConversations.GroupBy(l => (l.CampaignId, l.ConversationId)).Any(g => g.Count() > 1)) throw AtlasProblem.Invalid("The backup repeats a linked campaign conversation.");
         foreach (var message in data.Messages)
         {
@@ -126,6 +128,7 @@ internal static class CampaignBackupValidation
 
     internal static void Remap(BackupSnapshot data, Func<string, string> map)
     {
+        CampaignObservabilityBackup.Remap(data, map);
         string? Maybe(string? id) => id is null ? null : map(id);
         foreach (var campaign in data.Campaigns)
         {

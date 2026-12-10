@@ -36,7 +36,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             var campaignIds = campaigns.Select(c => c.Id).ToArray();
             return new
             {
-                FormatVersion = 7, ExportedAt = DateTime.UtcNow,
+                FormatVersion = 8, ExportedAt = DateTime.UtcNow,
                 State = new
                 {
                     Workspace = workspace, Nodes = nodes,
@@ -53,6 +53,10 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                 CampaignTasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => campaignIds.Contains(t.CampaignId)).ToListAsync(ct),
                 CampaignEvents = await db.Set<CampaignEvent>().AsNoTracking().Where(e => campaignIds.Contains(e.CampaignId)).ToListAsync(ct),
                 CampaignConversations = await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => campaignIds.Contains(l.CampaignId)).ToListAsync(ct),
+                CampaignInvocations = await db.Set<CampaignInvocation>().AsNoTracking().Where(i => campaignIds.Contains(i.CampaignId)).ToListAsync(ct),
+                CampaignEvidenceReceipts = await db.Set<CampaignEvidenceReceipt>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct),
+                CampaignReviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct),
+                CampaignPolicies = await db.Set<CampaignPolicyState>().AsNoTracking().Where(p => campaignIds.Contains(p.CampaignId)).ToListAsync(ct),
                 Messages = await db.Messages.AsNoTracking().Where(m => ids.Contains(m.NodeId)).OrderBy(m => m.CreatedAt).ToListAsync(ct),
                 Imports = imports.Select(i => new { Detail = ImportRules.Detail(i), i.Markdown, i.ContentHash, i.InstructionsHash, i.Attempt }).ToArray(),
                 Goals = await db.ResearchGoals.AsNoTracking().Where(g => g.WorkspaceId == workspace.Id).OrderBy(g => g.CreatedAt).ToListAsync(ct),

@@ -26,13 +26,13 @@ public sealed partial class AgentApplication
         var defaults = globalSettings.Current.Research;
         var overrides = request.BudgetOverrides;
         var modelCalls = overrides?.MaxModelCalls ?? defaults.MaxModelCalls;
-        var budget = request.Budget ?? new CampaignBudgetRequest(modelCalls,
+        var budget = request.Budget ?? (overrides is null ? null : new CampaignBudgetRequest(modelCalls,
             overrides?.MaxResearchCalls ?? Math.Min(defaults.MaxResearchCalls, modelCalls - 2),
-            overrides?.MaxTasks ?? defaults.MaxTasks, overrides?.MaxDurationMinutes ?? defaults.MaxDurationMinutes);
+            overrides?.MaxTasks ?? defaults.MaxTasks, overrides?.MaxDurationMinutes ?? defaults.MaxDurationMinutes));
         var limits = new CampaignLimits(configuration, globalSettings);
-        if (budget.MaxModelCalls < 3 || budget.MaxModelCalls > limits.MaxModelCalls || budget.MaxResearchCalls < 1 ||
+        if (budget is not null && (budget.MaxModelCalls < 3 || budget.MaxModelCalls > limits.MaxModelCalls || budget.MaxResearchCalls < 1 ||
             budget.MaxResearchCalls > limits.MaxResearchCalls || budget.MaxResearchCalls > budget.MaxModelCalls - 2 ||
-            budget.MaxTasks < 1 || budget.MaxTasks > limits.MaxTasks || budget.MaxDurationMinutes < 1 || budget.MaxDurationMinutes > limits.MaxDurationMinutes)
+            budget.MaxTasks < 1 || budget.MaxTasks > limits.MaxTasks || budget.MaxDurationMinutes < 1 || budget.MaxDurationMinutes > limits.MaxDurationMinutes))
             throw AtlasProblem.Invalid("Choose bounded model-call, research-call, task, and active-time limits. Leave model calls available for planning and synthesis.");
         var normalized = request with
         {

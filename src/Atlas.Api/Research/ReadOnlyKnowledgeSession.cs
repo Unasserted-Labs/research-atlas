@@ -4,6 +4,7 @@ namespace Atlas.Api.Research;
 
 public sealed record KnowledgeReadResult(object Data, string[] SourceIds, bool Truncated = false);
 public sealed record ReadOnlyToolDefinition(string Name, string Description, JsonElement Parameters);
+public sealed record ResearchInvocationObservation(int Ordinal, string Outcome, ResearchUsage? Usage = null, string? ResponseId = null);
 
 /// <summary>One bounded, read-only lookup session. The caller supplies a scope-checked reader and
 /// reserves every additional model request separately. Reading knowledge never authorizes research.</summary>
@@ -12,19 +13,25 @@ public sealed class ReadOnlyKnowledgeSession(
     Func<CancellationToken, Task> reserveContinuation,
     int maximumModelRequests = 3,
     int maximumReads = 8,
-    int characterBudget = 20000)
+    int characterBudget = 20000,
+    Func<ResearchInvocationObservation, CancellationToken, Task>? observeInvocation = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly HashSet<string> sourceIds = new(StringComparer.Ordinal);
     private readonly List<string> notices = [];
+    private readonly Dictionary<string, List<(int Start, int End)>> findingRanges = new(StringComparer.Ordinal);
+    private readonly HashSet<string> fullyReadFindingIds = new(StringComparer.Ordinal);
     private int remaining = Math.Clamp(characterBudget, 1000, 64000);
     public int MaximumModelRequests { get; } = Math.Clamp(maximumModelRequests, 1, 3);
     public int MaximumReads { get; } = Math.Clamp(maximumReads, 1, 12);
     public int CallCount { get; private set; }
     public IReadOnlySet<string> AllowedSourceIds => sourceIds;
     public IReadOnlyList<string> Notices => notices;
+    public IReadOnlySet<string> FullyReadFindingIds => fullyReadFindingIds;
     public static IReadOnlyList<ReadOnlyToolDefinition> Definitions { get; } = BuildDefinitions();
     public Task ReserveContinuationAsync(CancellationToken ct) => reserveContinuation(ct);
+    public Task ObserveInvocationAsync(ResearchInvocationObservation observation, CancellationToken ct) =>
+        observeInvocation?.Invoke(observation, ct) ?? Task.CompletedTask;
 
     public async Task<string> ExecuteAsync(string name, JsonElement arguments, CancellationToken ct)
     {
@@ -40,6 +47,7 @@ public sealed class ReadOnlyKnowledgeSession(
             remaining -= serialized.Length;
             // IDs are authorized by the reader, never extracted from untrusted source text.
             sourceIds.UnionWith(result.SourceIds);
+            TrackFindingCoverage(name, serialized);
             if (result.Truncated) notices.Add($"{name} returned a bounded selection; additional saved detail remains available.");
             return serialized;
         }
@@ -47,6 +55,31 @@ public sealed class ReadOnlyKnowledgeSession(
         {
             return Error(error.Message);
         }
+    }
+
+    private void TrackFindingCoverage(string name, string serialized)
+    {
+        if (name is not ("get_finding" or "get_findings" or "get_experiments" or "get_decisions")) return;
+        using var document = JsonDocument.Parse(serialized);
+        var data = document.RootElement;
+        void Range(JsonElement finding, bool single)
+        {
+            if (!finding.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
+                || !finding.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String
+                || !finding.TryGetProperty("totalCharacters", out var total) || !total.TryGetInt32(out var count)) return;
+            var key = id.GetString()!;
+            var start = single && finding.TryGetProperty("offset", out var offset) ? offset.GetInt32() : 0;
+            var end = start + text.GetString()!.Length;
+            if (!findingRanges.TryGetValue(key, out var ranges)) findingRanges[key] = ranges = [];
+            ranges.Add((start, end));
+            var covered = 0;
+            foreach (var range in ranges.OrderBy(r => r.Start))
+            { if (range.Start > covered) break; covered = Math.Max(covered, range.End); }
+            if (covered >= count) fullyReadFindingIds.Add(key);
+        }
+        if (name == "get_finding") Range(data, true);
+        else if (data.TryGetProperty("findings", out var findings) && findings.ValueKind == JsonValueKind.Array)
+            foreach (var finding in findings.EnumerateArray()) Range(finding, false);
     }
 
     private string Error(string detail)

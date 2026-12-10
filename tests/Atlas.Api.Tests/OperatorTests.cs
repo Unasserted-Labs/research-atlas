@@ -114,10 +114,13 @@ public sealed class OperatorTests
         {
             Assert.Contains("Reported outcome: failed", input.Context.Text); Assert.Contains("not independently verified", input.Context.Text);
             Assert.Equal(campaign.Objective, input.Campaign.Objective);
-            return Task.FromResult(Interlocked.Increment(ref reviewCalls) == 1
+            var review = Interlocked.Increment(ref reviewCalls) == 1
                 ? new CampaignReview("continue", "The measured failure needs a recovery investigation.", "", "", [], [],
                     [new(root, false, "Citation recovery", "Understand stable identifiers during restore.", "Which recovery rule preserves identity?", "A revised testable recovery strategy.", "Only citation identity; exclude unrelated retrieval ranking.", ["Which recovery invariants prevent the reported mismatch?"])], [])
-                : new CampaignReview("concluded", "The follow-up evidence identifies a testable correction.", "Preserve stable source identifiers and repeat the reported failed trial. The measurements remain agent-reported.", "", input.Context.AllowedSourceIds, [], [], []));
+                : new CampaignReview("concluded", "The follow-up evidence identifies a testable correction.", "Preserve stable source identifiers and repeat the reported failed trial. The measurements remain agent-reported.", "", input.Context.AllowedSourceIds, [], [], []);
+            return Task.FromResult(review with { EvidenceAssessments = input.AcceptedEvidence.Evidence.Where(e => e.Complete)
+                .Select(e => new CampaignEvidenceAssessment(e.ReceiptId, "applied", "The reported identifier mismatch motivates the recovery investigation and its next test.")).ToArray(),
+                DecisionRationale = "Use the submitted failure to choose a focused recovery investigation." });
         };
         var engine = Assert.IsType<RecordingEngine>(host.Services.GetRequiredService<IResearchEngine>());
         engine.ResearchHandler = (_, _) =>

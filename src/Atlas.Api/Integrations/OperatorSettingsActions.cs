@@ -11,8 +11,8 @@ public static class OperatorSettingsActions
     {
         services.AddSingleton(new AtlasActionDefinition("settings.get", "Read installation-wide research, memory and context preferences.", typeof(OperatorEmptyArgs), false, false,
             (provider, _, _) => Task.FromResult<object?>(provider.GetRequiredService<GlobalSettingsApplication>().Read())));
-        services.AddSingleton(new AtlasActionDefinition("settings.update", "Update global preferences using their expectedVersion. Supply each changed section completely. Saving settings does not resume paused research.", typeof(GlobalSettingsChange), true, false,
-            async (provider, args, ct) => await provider.GetRequiredService<GlobalSettingsApplication>().UpdateAsync(Read<GlobalSettingsChange>(args), ct)));
+        services.AddSingleton(new AtlasActionDefinition("settings.update", "Update global preferences using their expectedVersion. Supply each changed section completely. Existing execution ceilings may be tightened; only the owner can raise or disable them. Saving settings does not resume paused research.", typeof(GlobalSettingsChange), true, false,
+            async (provider, args, ct) => await provider.GetRequiredService<GlobalSettingsApplication>().UpdateAsync(Read<GlobalSettingsChange>(args), ct, delegated: true)));
         services.AddSingleton(new AtlasActionDefinition("settings.usage", "Read global call reservations and reported summary activity. Missing token usage is unknown.", typeof(OperatorEmptyArgs), false, false,
             async (provider, _, ct) => await provider.GetRequiredService<GlobalSettingsApplication>().UsageAsync(ct)));
         services.AddSingleton(new AtlasActionDefinition("provider.get", "Read the selected provider/model and connection status. Does not return credentials.", typeof(OperatorEmptyArgs), false, false,

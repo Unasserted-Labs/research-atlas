@@ -22,7 +22,31 @@ export interface CampaignTask {
   createdAt: string; startedAt: string | null; completedAt: string | null; error: string | null;
 }
 export interface CampaignEvent { id: string; campaignId: string; objectiveVersion: number; kind: string; summary: string; scopeId: string | null; taskId: string | null; createdAt: string }
-export interface CampaignDetail { campaign: ResearchCampaign; scopes: CampaignScope[]; tasks: CampaignTask[]; events: CampaignEvent[]; conversations?: { id: string; campaignId: string; conversationId: string; createdAt: string }[] }
+export interface CampaignInvocation {
+  id: string; purpose: string; operation: string; researchEnabled: boolean; outcome: string; taskId?: string | null; reviewId?: string | null;
+  inputTokens?: number | null; outputTokens?: number | null; observedSearchCalls?: number | null; createdAt: string; completedAt?: string | null;
+}
+export interface CampaignAccounting {
+  modelCalls: number; researchCalls: number; investigatorCalls: number; planningCalls: number; synthesisCalls: number; evidenceLookupCalls: number; experimentEvaluationCalls?: number; unknownLegacyCalls: number;
+  receivedExperiments: number; acceptedExperiments: number; evaluatedExperiments: number; appliedExperiments: number;
+  inputTokens?: number | null; outputTokens?: number | null; observedSearchCalls?: number | null; usageComplete: boolean;
+  byPurpose: { purpose: string; calls: number; completed: number; failed: number; incomplete: number; researchEnabledCalls: number }[];
+  recentInvocations: CampaignInvocation[]; totalEvents: number; returnedEvents: number;
+}
+export interface CampaignEvidenceReceipt {
+  id: string; requestId: string; campaignId: string; nodeId: string; title: string; findingId?: string | null;
+  status: 'received' | 'accepted' | 'evaluated' | 'applied' | 'rejected'; receivedAt: string; acceptedAt?: string | null; evaluatedAt?: string | null; appliedAt?: string | null; rejectedAt?: string | null; lastReviewId?: string | null; assessment?: string;
+}
+export interface CampaignReview {
+  id: string; phase: string; status: string; summary: string; decisionRationale: string;
+  includedEvidenceIds: string[]; evaluatedEvidenceIds: string[]; appliedEvidenceIds: string[]; omittedEvidenceIds: string[];
+  createdAt: string; completedAt?: string | null;
+}
+export interface CampaignDetail {
+  campaign: ResearchCampaign; scopes: CampaignScope[]; tasks: CampaignTask[]; events: CampaignEvent[];
+  conversations?: { id: string; campaignId: string; conversationId: string; createdAt: string }[];
+  accounting?: CampaignAccounting; evidenceReceipts?: CampaignEvidenceReceipt[]; reviews?: CampaignReview[];
+}
 export const defaultCampaignBudget: CampaignBudget = { maxModelCalls:12, maxResearchCalls:6, maxTasks:8, maxDurationMinutes:30 };
 export const campaignLabels: Record<CampaignStatus, string> = {queued:'Preparing research',running:'Research in progress',awaitingApproval:'Needs your approval',paused:'Paused',concluded:'Conclusion reached',needsExperiment:'An experiment is needed',budgetExhausted:'Budget reached',noProgress:'Needs a new direction',failed:'Needs attention',cancelled:'Cancelled'};
 export const campaignsApi = {

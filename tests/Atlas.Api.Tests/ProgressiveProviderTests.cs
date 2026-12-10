@@ -21,6 +21,7 @@ public sealed class ProgressiveProviderTests
     public async Task Local_reads_preserve_stateless_items_use_namespaces_and_reserve_each_new_model_call()
     {
         var requests = new List<JsonElement>(); var reserves = 0; var reads = 0;
+        var observations = new List<ResearchInvocationObservation>();
         var reasoning = new { type = "reasoning", id = "reason-1", summary = Array.Empty<object>(), encrypted_content = "opaque-encrypted-state" };
         var call = new { type = "function_call", id = "item-1", call_id = "call-1", name = "get_source", @namespace = "atlas_knowledge", arguments = "{\"sourceId\":\"saved-source\",\"offset\":0,\"length\":1000}" };
         var handler = new Handler(async request =>
@@ -36,12 +37,16 @@ public sealed class ProgressiveProviderTests
         {
             reads++; Assert.Equal("get_source", name); Assert.Equal("saved-source", arguments.GetProperty("sourceId").GetString());
             return Task.FromResult(new KnowledgeReadResult(new { id = "saved-source", origin = "importedCitation", excerpt = "Unverified recorded reference." }, ["saved-source"]));
-        }, _ => { reserves++; return Task.CompletedTask; });
+        }, _ => { reserves++; return Task.CompletedTask; }, observeInvocation: (observation, _) => { observations.Add(observation); return Task.CompletedTask; });
         using var client = new ResponsesChatClient(new HttpClient(handler), _ => Task.FromResult("not-in-body"), "test", Schema, false)
         { ReadTools = session, InputTokenBudget = 32768 };
         var answer = await client.GetResponseAsync([new(ChatRole.System, "Read evidence only."), new(ChatRole.User, "Explain this research.")]);
         Assert.Contains("bounded experiment", answer.Text); Assert.Equal(2, client.ModelRequests); Assert.Equal(1, reserves); Assert.Equal(1, reads);
         Assert.Equal(240, client.Usage.InputTokens); Assert.Equal(50, client.Usage.OutputTokens); Assert.Equal(0, client.Usage.SearchCalls);
+        Assert.Equal(["running", "completed", "running", "completed"], observations.Select(o => o.Outcome));
+        Assert.Equal([1, 1, 2, 2], observations.Select(o => o.Ordinal));
+        Assert.Equal([100L, 140L], observations.Where(o => o.Outcome == "completed").Select(o => o.Usage!.InputTokens));
+        Assert.Equal([20L, 30L], observations.Where(o => o.Outcome == "completed").Select(o => o.Usage!.OutputTokens));
         Assert.Contains("saved-source", session.AllowedSourceIds);
         Assert.Equal("namespace", requests[0].GetProperty("tools")[0].GetProperty("type").GetString());
         var replay = requests[1].GetProperty("input").EnumerateArray().ToArray();
@@ -96,6 +101,23 @@ public sealed class ProgressiveProviderTests
         { ReadTools = new((_, _, _) => { reads++; return Task.FromResult(new KnowledgeReadResult(new { }, [])); }, _ => Task.CompletedTask) };
         await Assert.ThrowsAsync<ProviderException>(() => client.GetResponseAsync([new(ChatRole.User, "Read it.")]));
         Assert.Equal(1, calls); Assert.Equal(0, reads);
+    }
+
+    [Fact]
+    public async Task Failed_dispatch_records_available_usage_without_leaking_provider_error_content_or_replaying()
+    {
+        var observations = new List<ResearchInvocationObservation>();
+        var handler = new Handler(_ => Task.FromResult(Stream(new { type = "response.incomplete", response = new
+        { error = new { message = "provider-private-detail" }, usage = new { input_tokens = 77, output_tokens = 9 } } })));
+        using var client = new ResponsesChatClient(new HttpClient(handler), _ => Task.FromResult("credential"), "test", Schema, false)
+        {
+            ReadTools = new((_, _, _) => Task.FromResult(new KnowledgeReadResult(new { }, [])), _ => Task.CompletedTask,
+                observeInvocation: (observation, _) => { observations.Add(observation); return Task.CompletedTask; })
+        };
+        await Assert.ThrowsAsync<ProviderException>(() => client.GetResponseAsync([new(ChatRole.User, "Explain the records.")]));
+        Assert.Equal(1, client.ModelRequests); Assert.Equal(["running", "failed"], observations.Select(o => o.Outcome));
+        Assert.Equal(77, observations[1].Usage!.InputTokens); Assert.Equal(9, observations[1].Usage!.OutputTokens);
+        Assert.DoesNotContain("provider-private-detail", JsonSerializer.Serialize(observations));
     }
 
     [Fact]

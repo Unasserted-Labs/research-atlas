@@ -27,7 +27,9 @@ public sealed class ResponsesChatClient : IChatClient
     private readonly HashSet<string> _searchCallIds = new(StringComparer.Ordinal);
     private long? _inputTokens;
     private long? _outputTokens;
-    public ResearchUsage Usage => new(inputUsageComplete ? _inputTokens : null, outputUsageComplete ? _outputTokens : null, !_webSearch ? 0 : _searchCallIds.Count > 0 ? _searchCallIds.Count : null);
+    private bool searchUsageComplete = true;
+    private ResearchUsage? responseUsage;
+    public ResearchUsage Usage => new(inputUsageComplete ? _inputTokens : null, outputUsageComplete ? _outputTokens : null, !_webSearch ? 0 : searchUsageComplete ? _searchCallIds.Count : null);
 
     public ResponsesChatClient(HttpClient http, Func<CancellationToken, Task<string>> credential,
         string model, JsonElement schema, bool webSearch, CancellationToken sessionCancellation = default)
@@ -98,7 +100,18 @@ public sealed class ResponsesChatClient : IChatClient
             if (ordinal > 0) await ReadTools!.ReserveContinuationAsync(cancellationToken);
             EstimatedInputTokens = Math.Max(EstimatedInputTokens, estimate);
             ModelRequests++;
-            var result = await SendResponseAsync(serialized, cancellationToken);
+            if (ReadTools is not null) await ReadTools.ObserveInvocationAsync(new(ModelRequests, "running"), cancellationToken);
+            responseUsage = null;
+            StreamResult result;
+            try { result = await SendResponseAsync(serialized, cancellationToken); }
+            catch (Exception error)
+            {
+                if (ReadTools is not null)
+                    await ReadTools.ObserveInvocationAsync(new(ModelRequests, error is OperationCanceledException ? "cancelled" : "failed", responseUsage), CancellationToken.None);
+                throw;
+            }
+            if (ReadTools is not null)
+                await ReadTools.ObserveInvocationAsync(new(ModelRequests, "completed", result.Usage, result.Id), CancellationToken.None);
             var calls = result.Items.Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call").ToArray();
             if (calls.Length == 0)
             {
@@ -136,7 +149,7 @@ public sealed class ResponsesChatClient : IChatClient
         throw new ProviderException("The bounded model workflow ended without a usable answer.");
     }
 
-    private sealed record StreamResult(string Text, string? Id, JsonElement[] Items);
+    private sealed record StreamResult(string Text, string? Id, JsonElement[] Items, ResearchUsage Usage);
 
     private async Task<StreamResult> SendResponseAsync(string serialized, CancellationToken cancellationToken)
     {
@@ -153,6 +166,10 @@ public sealed class ResponsesChatClient : IChatClient
         JsonElement[]? finalItems = null;
         var completed = false; var eventCount = 0; var totalBytes = 0;
         string? responseId = null;
+        long? responseInput = null; long? responseOutput = null;
+        var responseSearches = new HashSet<string>(StringComparer.Ordinal);
+        var responseSearchesKnown = !_webSearch;
+        var searchMetadataComplete = true;
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
             totalBytes += line.Length;
@@ -177,25 +194,25 @@ public sealed class ResponsesChatClient : IChatClient
                     if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
                     break;
                 case "response.output_item.done":
-                    if (item.TryGetProperty("item", out var completedItem)) { CollectSources(completedItem); completedItems.Add(completedItem.Clone()); }
+                    if (item.TryGetProperty("item", out var completedItem)) { searchMetadataComplete &= CollectSources(completedItem, responseSearches); completedItems.Add(completedItem.Clone()); }
                     break;
                 case "response.completed":
                     if (item.TryGetProperty("response", out var finalResponse))
                     {
-                        long? inputCount = null; long? outputCount = null;
                         if (finalResponse.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                         {
-                            if (usage.TryGetProperty("input_tokens", out var it) && it.TryGetInt64(out var ic) && ic >= 0) inputCount = ic;
-                            if (usage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt64(out var oc) && oc >= 0) outputCount = oc;
+                            if (usage.TryGetProperty("input_tokens", out var it) && it.TryGetInt64(out var ic) && ic >= 0) responseInput = ic;
+                            if (usage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt64(out var oc) && oc >= 0) responseOutput = oc;
                         }
-                        inputUsageComplete &= inputCount.HasValue; outputUsageComplete &= outputCount.HasValue;
-                        if (inputCount.HasValue) _inputTokens = (_inputTokens ?? 0) + inputCount.Value;
-                        if (outputCount.HasValue) _outputTokens = (_outputTokens ?? 0) + outputCount.Value;
+                        inputUsageComplete &= responseInput.HasValue; outputUsageComplete &= responseOutput.HasValue;
+                        if (responseInput.HasValue) _inputTokens = (_inputTokens ?? 0) + responseInput.Value;
+                        if (responseOutput.HasValue) _outputTokens = (_outputTokens ?? 0) + responseOutput.Value;
                         if (finalResponse.TryGetProperty("id", out var id)) responseId = id.GetString();
-                        if (finalResponse.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array && output.GetArrayLength() > 0)
+                        if (finalResponse.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
                         {
+                            responseSearchesKnown = true;
                             finalItems = output.EnumerateArray().Select(i => i.Clone()).ToArray();
-                            foreach (var outputItem in finalItems) CollectSources(outputItem);
+                            foreach (var outputItem in finalItems) searchMetadataComplete &= CollectSources(outputItem, responseSearches);
                             if (text.Length == 0)
                                 foreach (var outputItem in finalItems)
                                     if (outputItem.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
@@ -205,16 +222,25 @@ public sealed class ResponsesChatClient : IChatClient
                         }
                     }
                     else { inputUsageComplete = false; outputUsageComplete = false; }
+                    responseUsage = new(responseInput, responseOutput, responseSearchesKnown && searchMetadataComplete ? responseSearches.Count : null);
                     completed = true; break;
                 case "response.failed":
                 case "response.incomplete":
-                case "error": throw FromResponseError(item);
+                case "error":
+                    if (item.TryGetProperty("response", out var failed) && failed.TryGetProperty("usage", out var failedUsage))
+                    {
+                        long? inputCount = failedUsage.TryGetProperty("input_tokens", out var it) && it.TryGetInt64(out var ic) && ic >= 0 ? ic : null;
+                        long? outputCount = failedUsage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt64(out var oc) && oc >= 0 ? oc : null;
+                        responseUsage = new(inputCount, outputCount, _webSearch ? null : 0);
+                    }
+                    throw FromResponseError(item);
             }
             if (completed) break;
         }
         if (!completed) throw new ProviderException("The model stream ended before completion. No partial research was committed. Retry the job when ready.");
         if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
-        return new(text.ToString(), responseId, finalItems ?? completedItems.ToArray());
+        searchUsageComplete &= responseSearchesKnown && searchMetadataComplete;
+        return new(text.ToString(), responseId, finalItems ?? completedItems.ToArray(), responseUsage ?? new());
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
@@ -229,12 +255,17 @@ public sealed class ResponsesChatClient : IChatClient
         serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
     public void Dispose() { }
 
-    private void CollectSources(JsonElement output)
+    private bool CollectSources(JsonElement output, HashSet<string>? responseSearches = null)
     {
+        var countingComplete = true;
+        if (output.TryGetProperty("type", out var observedType) && observedType.GetString() == "web_search_call")
+            countingComplete = output.TryGetProperty("id", out var observedId) && observedId.ValueKind == JsonValueKind.String
+                && output.TryGetProperty("action", out var observedAction) && observedAction.TryGetProperty("type", out var observedActionType)
+                && observedActionType.ValueKind == JsonValueKind.String;
         if (output.TryGetProperty("type", out var itemType) && itemType.GetString() == "web_search_call"
             && output.TryGetProperty("id", out var callId) && callId.ValueKind == JsonValueKind.String
             && output.TryGetProperty("action", out var searchAction) && searchAction.TryGetProperty("type", out var actionType) && actionType.GetString() == "search")
-            _searchCallIds.Add(callId.GetString()!);
+        { _searchCallIds.Add(callId.GetString()!); responseSearches?.Add(callId.GetString()!); }
         if (output.TryGetProperty("type", out var type) && type.GetString() == "web_search_call" &&
             output.TryGetProperty("action", out var action) && action.TryGetProperty("sources", out var sources) &&
             sources.ValueKind == JsonValueKind.Array)
@@ -249,6 +280,7 @@ public sealed class ResponsesChatClient : IChatClient
                         if (annotation.TryGetProperty("type", out var annotationType) && annotationType.GetString() == "url_citation")
                             AddObservedSource(annotation);
         }
+        return countingComplete;
     }
 
     private void AddObservedSource(JsonElement source)

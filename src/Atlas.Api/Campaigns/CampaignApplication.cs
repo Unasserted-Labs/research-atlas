@@ -63,12 +63,15 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
     {
         var objective = ContextPolicy.Message(request.Objective);
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? null : InputRules.Text(request.RequestId, "Request ID", 160);
-        var budget = request.Budget ?? new(); ValidateBudget(budget);
-        var fingerprint = Hash(JsonSerializer.Serialize(new { request.ConversationId, request.ScopeNodeId, objective, budget }));
+        var configured = globalSettings.Current.Research;
+        var budget = request.Budget ?? new(configured.MaxModelCalls, configured.MaxResearchCalls, configured.MaxTasks, configured.MaxDurationMinutes); ValidateBudget(budget);
+        var fingerprint = Hash(JsonSerializer.Serialize(new { request.ConversationId, request.ScopeNodeId, objective, budget = request.Budget }));
         var workspace = await workspaces.RequireAsync(ct);
         if (requestId is not null && await db.Set<ResearchCampaign>().FirstOrDefaultAsync(c => c.WorkspaceId == workspace.Id && c.RequestId == requestId, ct) is { } previous)
         {
-            if (previous.RequestFingerprint != fingerprint) throw AtlasProblem.Conflict("This request ID already belongs to a different research objective or budget.");
+            var legacyFingerprint = Hash(JsonSerializer.Serialize(new { request.ConversationId, request.ScopeNodeId, objective, budget = request.Budget ?? new CampaignBudgetRequest() }));
+            if (previous.RequestFingerprint != fingerprint && previous.RequestFingerprint != legacyFingerprint)
+                throw AtlasProblem.Conflict("This request ID already belongs to a different research objective or budget.");
             return previous;
         }
         var conversation = db.Set<Conversation>().Local.FirstOrDefault(c => c.Id == request.ConversationId && c.WorkspaceId == workspace.Id)
@@ -93,6 +96,8 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             MaxTasks = budget.MaxTasks, MaxDurationMinutes = budget.MaxDurationMinutes
         };
         db.Add(campaign);
+        CampaignExecutionPolicy.Create(db, campaign, request.Budget);
+        await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
         Event(campaign, "requested", "Research requested. Atlas will first review saved knowledge and propose bounded areas for approval.");
         if (addObjectiveMessage) db.Messages.Add(new ChatMessage { NodeId = node.Id, ConversationId = conversation.Id, Role = "user", Content = objective,
             ScopeNodeIds = [node.Id], ResponseStatus = "completed" });
@@ -118,18 +123,18 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         if (request.Action is not ("pause" or "resume" or "cancel" or "redirect")) throw AtlasProblem.Invalid("Choose pause, resume, cancel, or redirect.");
         var campaign = await RequireAsync(id, ct);
         if (request.ExpectedVersion != campaign.Version) throw AtlasProblem.Conflict("The objective changed. Refresh the campaign before controlling it.");
+        await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
         if (request.UseGlobalSettings && request.Action is "resume" or "redirect")
         {
             var configured = globalSettings.Current.Research;
-            if (configured.MaxModelCalls <= campaign.ModelCallsUsed + 1 || configured.MaxDurationMinutes * 60 <= ElapsedSeconds(campaign))
+            if (configured.EnableModelCallLimit && configured.MaxModelCalls <= campaign.ModelCallsUsed + 1
+                || configured.EnableDurationLimit && configured.MaxDurationMinutes * 60d <= ElapsedSeconds(campaign))
                 throw AtlasProblem.Conflict("This research has reached the current global emergency ceiling. Increase it in Settings before continuing.");
-            campaign.MaxModelCalls = configured.MaxModelCalls;
-            campaign.MaxResearchCalls = Math.Max(campaign.ResearchCallsUsed, Math.Min(configured.MaxResearchCalls, campaign.MaxModelCalls - 2));
-            campaign.MaxTasks = Math.Max(await db.Set<CampaignTask>().CountAsync(t => t.CampaignId == id, ct), configured.MaxTasks);
-            campaign.MaxDurationMinutes = configured.MaxDurationMinutes;
+            var policy = await CampaignExecutionPolicy.StateAsync(db, campaign, ct); policy.Source = "global";
+            await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
             campaign.ContextProfile = contextPolicy.DefaultProfileId();
             foreach (var area in await db.Set<CampaignScope>().Where(s => s.CampaignId == id && s.ObjectiveVersion == campaign.Version && s.Status == "approved").ToListAsync(ct))
-                area.MaxTasks = Math.Max(area.TasksStarted, configured.MaxTasks);
+                area.MaxTasks = Math.Max(area.TasksStarted, campaign.MaxTasks);
             Event(campaign, "globalSettingsApplied", "Continuing research with the current global settings. Existing evidence and area boundaries are retained.");
         }
         if (request.Action == "pause")
@@ -180,7 +185,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             RequireObjectiveFits(campaign.Objective, workspace.Instructions, selectedProfile);
             campaign.ContextProfile = selectedProfile;
             campaign.Status = "queued"; campaign.Phase = await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.ObjectiveVersion == campaign.Version && t.Status == "queued", ct) ? "researching" : "synthesizing";
-            campaign.Error = null; campaign.CompletedAt = null; campaign.NoProgressRounds = 0;
+            campaign.Error = null; campaign.CompletedAt = null;
             Event(campaign, "resumed", "Research resumed. Interrupted attempts remain stopped; Atlas will reconsider completed evidence and remaining approved work.");
         }
         campaign.UpdatedAt = DateTime.UtcNow;
@@ -243,7 +248,8 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         {
             var campaign = await RequireAsync(id, ct);
             if (campaign.Version != request.ExpectedVersion) throw AtlasProblem.Conflict("Refresh the revised objective before changing its budget.");
-            if (budget.MaxModelCalls < campaign.MaxModelCalls || budget.MaxResearchCalls < campaign.MaxResearchCalls || budget.MaxTasks < campaign.MaxTasks || budget.MaxDurationMinutes < campaign.MaxDurationMinutes)
+            var policy = await CampaignExecutionPolicy.StateAsync(db, campaign, ct);
+            if (policy.Source != "global" && (budget.MaxModelCalls < policy.MaxModelCalls || budget.MaxResearchCalls < policy.MaxResearchCalls || budget.MaxTasks < policy.MaxTasks || budget.MaxDurationMinutes < policy.MaxDurationMinutes))
                 throw AtlasProblem.Invalid("Budget changes only increase authorized limits. Pause or cancel to stop spending immediately.");
             var profile = ContextPolicy.ProfileId(request.ContextProfile ?? campaign.ContextProfile);
             if (profile != campaign.ContextProfile)
@@ -256,6 +262,9 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             }
             campaign.MaxModelCalls = budget.MaxModelCalls; campaign.MaxResearchCalls = budget.MaxResearchCalls;
             campaign.MaxTasks = budget.MaxTasks; campaign.MaxDurationMinutes = budget.MaxDurationMinutes;
+            policy.Source = "explicit"; policy.MaxModelCalls = budget.MaxModelCalls; policy.MaxResearchCalls = budget.MaxResearchCalls;
+            policy.MaxTasks = budget.MaxTasks; policy.MaxDurationMinutes = budget.MaxDurationMinutes;
+            await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
             campaign.UpdatedAt = DateTime.UtcNow;
             Event(campaign, "budgetIncreased", $"Authorized limits: {budget.MaxModelCalls} model calls, {budget.MaxResearchCalls} research calls, {budget.MaxTasks} tasks, and {budget.MaxDurationMinutes} active minutes. Context profile: {campaign.ContextProfile}. Resume is a separate action.");
             await db.SaveChangesAsync(ct);
@@ -311,11 +320,22 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         var workspace = await workspaces.RequireAsync(ct, allowArchived);
         return await db.Set<ResearchCampaign>().SingleOrDefaultAsync(c => c.Id == id && c.WorkspaceId == workspace.Id, ct) ?? throw AtlasProblem.NotFound("Research campaign");
     }
-    public async Task<CampaignDetail> DetailUnderGateAsync(ResearchCampaign campaign, CancellationToken ct) => new(campaign,
-        await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id).OrderBy(s => s.CreatedAt).ToListAsync(ct),
-        await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id).OrderBy(t => t.CreatedAt).ToListAsync(ct),
-        await db.Set<CampaignEvent>().AsNoTracking().Where(e => e.CampaignId == campaign.Id).OrderByDescending(e => e.CreatedAt).Take(200).OrderBy(e => e.CreatedAt).ToListAsync(ct),
-        await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => l.CampaignId == campaign.Id).ToListAsync(ct));
+    public async Task<CampaignDetail> DetailUnderGateAsync(ResearchCampaign campaign, CancellationToken ct)
+    {
+        await CampaignEvidenceLedger.ReconcileHistoricalUnderGateAsync(db, campaign, ct);
+        var policy = await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
+        await db.SaveChangesAsync(ct);
+        var events = await db.Set<CampaignEvent>().AsNoTracking().Where(e => e.CampaignId == campaign.Id).OrderByDescending(e => e.CreatedAt).Take(200).OrderBy(e => e.CreatedAt).ToListAsync(ct);
+        return new(campaign,
+            await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id).OrderBy(s => s.CreatedAt).ToListAsync(ct),
+            await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id).OrderBy(t => t.CreatedAt).ToListAsync(ct), events,
+            await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => l.CampaignId == campaign.Id).ToListAsync(ct))
+        {
+            Accounting = await CampaignAccountingLedger.ReadAsync(db, campaign, events.Count, ct), Policy = policy,
+            EvidenceReceipts = await db.Set<CampaignEvidenceReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.ReceivedAt).ToListAsync(ct),
+            Reviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct)
+        };
+    }
 
     internal async Task<ResearchNode> RequireCurrentNodeAsync(ResearchCampaign campaign, string id, CancellationToken ct)
     {
@@ -333,6 +353,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
     private async Task CancelRunningAsync(ResearchCampaign campaign, string reason, CancellationToken ct, bool queued = false)
     {
         campaigns.Cancel(campaign.Id);
+        await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "cancelled", ct);
         foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && (t.Status == "running" || queued && t.Status == "queued")).ToListAsync(ct))
         { task.Status = "cancelled"; task.CompletedAt = DateTime.UtcNow; task.Error = reason; }
     }
@@ -346,7 +367,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
     private void RequireObjectiveFits(string objective, string instructions, string profileId)
         => contextPolicy.RequireObjectiveFits(objective, instructions, profileId);
     internal static bool Terminal(string status) => status is "concluded" or "needsExperiment" or "noProgress" or "cancelled";
-    internal static bool HasBudget(ResearchCampaign campaign) => campaign.ModelCallsUsed < campaign.MaxModelCalls && ElapsedSeconds(campaign) < campaign.MaxDurationMinutes * 60;
+    internal static bool HasBudget(ResearchCampaign campaign) => campaign.ModelCallsUsed < campaign.MaxModelCalls && ElapsedSeconds(campaign) < campaign.MaxDurationMinutes * 60d;
     internal static double ElapsedSeconds(ResearchCampaign campaign) => campaign.ActiveSeconds + (campaign.ActiveSince is null ? 0 : Math.Max(0, (DateTime.UtcNow - campaign.ActiveSince.Value).TotalSeconds));
     internal static void StopClock(ResearchCampaign campaign) { campaign.ActiveSeconds = ElapsedSeconds(campaign); campaign.ActiveSince = null; }
     internal static string QuestionKey(string question) => Hash(string.Join(' ', question.Trim().ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));

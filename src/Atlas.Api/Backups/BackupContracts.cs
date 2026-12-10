@@ -33,6 +33,10 @@ internal sealed class BackupSnapshot
     public List<CampaignTask> CampaignTasks { get; init; } = [];
     public List<CampaignEvent> CampaignEvents { get; init; } = [];
     public List<CampaignConversationLink> CampaignConversations { get; init; } = [];
+    public List<CampaignInvocation> CampaignInvocations { get; init; } = [];
+    public List<CampaignEvidenceReceipt> CampaignEvidenceReceipts { get; init; } = [];
+    public List<CampaignReviewReceipt> CampaignReviews { get; init; } = [];
+    public List<CampaignPolicyState> CampaignPolicies { get; init; } = [];
     public List<MarkdownImport> Imports { get; init; } = [];
     public List<ModelCall> Calls { get; init; } = [];
     public List<ResearchGoal> Goals { get; init; } = [];

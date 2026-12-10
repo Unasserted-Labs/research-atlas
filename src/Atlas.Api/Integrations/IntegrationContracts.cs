@@ -67,4 +67,5 @@ public record AgentImportRequest(string IdempotencyKey, string? NodeId, string F
 public record ReviewAgentRequest(bool Approve);
 public record AgentRequestDetail(string Id, string GrantId, string ScopeNodeId, string Kind, string Status,
     DateTime CreatedAt, DateTime UpdatedAt, string? ProposalId, string? ImportId, string? FindingId,
-    string? Error, string Title, string Preview, string? ResultNodeId = null, object? Result = null, string? CampaignId = null);
+    string? Error, string Title, string Preview, string? ResultNodeId = null, object? Result = null, string? CampaignId = null,
+    Campaigns.CampaignEvidenceReceipt? EvidenceReceipt = null);

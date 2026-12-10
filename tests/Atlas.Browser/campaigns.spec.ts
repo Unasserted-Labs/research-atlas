@@ -56,6 +56,16 @@ test('run an approved research area to an experiment brief and reuse the same ca
   await card.getByRole('button',{name:'Show what Atlas did',exact:true}).click();
   await expect(card).toContainText('Prototype or experiment brief');
   await expect(card.locator('.campaign-task')).toHaveCount(2);
+  expect(detail.accounting.modelCalls).toBe(detail.campaign.modelCallsUsed);
+  expect(detail.accounting.researchCalls).toBe(detail.campaign.researchCallsUsed);
+  const accounting=card.getByRole('region',{name:'Research usage and evidence'});
+  await expect(accounting).toContainText(`${detail.accounting.modelCalls} model calls total`);
+  await expect(accounting).toContainText('research-enabled calls included');
+  await accounting.getByText('Usage by purpose',{exact:true}).click();
+  await expect(accounting.getByRole('table')).toContainText('Lifetime model calls for this research');
+  await expect(accounting).toContainText('External coding, benchmarks, and replays do not consume Atlas model calls.');
+  expect(detail.accounting.byPurpose.reduce((total:number,row:any)=>total+row.calls,0)).toBe(detail.accounting.modelCalls);
+
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v04-campaign-result.png'),animations:'disabled',timeout:30000});}
   await page.getByRole('button',{name:'New chat',exact:true}).click();
   await expect(page.locator('.campaign-card')).toHaveCount(0);
@@ -102,7 +112,8 @@ test('pause a campaign, save its limits, redirect with renewed approvals, and ca
   const callsWhilePaused=(await detail()).campaign.modelCallsUsed;
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('button',{name:'Usage & limits',exact:true}).click();
-  await page.getByText('Advanced safety ceilings',{exact:true}).click();
+  await page.getByText('Optional research ceilings',{exact:true}).click();
+  await page.getByRole('checkbox',{name:'Enable model requests per research',exact:true}).check();
   await page.getByLabel('Model requests per research',{exact:true}).fill('120');
   await page.getByRole('button',{name:'Save settings',exact:true}).click();
   await expect(page.getByRole('status')).toContainText('Global settings saved');
