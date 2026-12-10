@@ -1,4 +1,5 @@
 import { request } from './api';
+import type { ContextProfile } from './contextApi';
 export type AgentCapability = 'read' | 'requestResearch' | 'submitEvidence' | 'submitImport';
 export interface AgentStatus { agentListenerEnabled: boolean; agentUrl: string; executablePath: string; capabilities: AgentCapability[]; listenerError?: string | null }
 export interface AgentGrant { id: string; workspaceId: string; scopeNodeId: string; name: string; capabilities: AgentCapability[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
@@ -7,7 +8,7 @@ export type AgentSubmissionKind = 'investigation' | 'evidence' | 'import' | 'cam
 export interface AgentSubmission { id: string; grantId: string; scopeNodeId: string; kind: AgentSubmissionKind; status: string; createdAt: string; updatedAt: string; proposalId: string | null; importId: string | null; findingId: string | null; error: string | null; title: string; preview: string; resultNodeId?: string | null; campaignId?: string | null }
 interface AgentPayload { idempotencyKey: string; nodeId?: string | null }
 export interface AgentCampaignBudget { maxModelCalls: number; maxResearchCalls: number; maxTasks: number; maxDurationMinutes: number }
-export interface AgentCampaignPayload extends AgentPayload { title: string; objective: string; budget: AgentCampaignBudget }
+export interface AgentCampaignPayload extends AgentPayload { title: string; objective: string; budget: AgentCampaignBudget; contextProfile?: ContextProfile }
 export interface AgentExperimentPayload extends AgentPayload { title: string; question: string; setup: string; procedure: string; expectedOutcome: string; observedOutcome: string; outcome: 'passed' | 'failed' | 'inconclusive'; artifactUrls: string[]; codeRevision?: string | null; limitations?: string | null; campaignId?: string | null }
 export interface AgentInvestigationPayload extends AgentPayload { title: string; question: string; rationale: string }
 export interface AgentEvidencePayload extends AgentPayload { title: string; text: string; kind: string; url?: string | null }

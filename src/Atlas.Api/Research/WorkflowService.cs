@@ -12,7 +12,7 @@ public sealed class WorkflowService(AtlasDb db, WorkspaceScope selection, WorkRu
     public async Task<ResearchGoal> StageRequestedAsync(ResearchNode scopeNode, string objective, string kind,
         CancellationToken ct, string? originMessageId = null, string? requestId = null, string? originImportId = null, string? originConversationId = null)
     {
-        var text = InputRules.Text(objective, "Research objective", 8000);
+        var text = Context.ContextPolicy.Message(objective);
         if (originMessageId is not null && !db.Messages.Local.Any(m => m.Id == originMessageId && m.NodeId == scopeNode.Id && m.Role == "user")
             && !await db.Messages.AnyAsync(m => m.Id == originMessageId && m.NodeId == scopeNode.Id && m.Role == "user", ct))
             throw AtlasProblem.Invalid("The originating message must belong to the originating conversation.");

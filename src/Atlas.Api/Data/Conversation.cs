@@ -13,6 +13,7 @@ public sealed class Conversation
     public string WorkspaceId { get; set; } = "";
     public string Title { get; set; } = "New chat";
     public string Mode { get; set; } = "ask";
+    public string ContextProfile { get; set; } = "balanced";
     public string[] ScopeNodeIds { get; set; } = [];
     public string? ProposalId { get; set; }
     public string? LegacyNodeId { get; set; }

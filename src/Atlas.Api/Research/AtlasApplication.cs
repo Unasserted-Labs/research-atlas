@@ -1,5 +1,6 @@
 using Atlas.Api.Data;
 using Atlas.Api.Conversations;
+using Atlas.Api.Context;
 using System.Text.RegularExpressions;
 using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
@@ -10,12 +11,13 @@ public record SetupRequest(string Name, string Instructions, bool SeedExample);
 public record WorkspaceRequest(string Name, string Instructions);
 public record CreateNodeRequest(string ParentId, string Title, string Question, bool RunResearch, string Category = "topic");
 public record UpdateNodeRequest(string? Title = null, string? Question = null, string? Category = null, long? ExpectedVersion = null);
-public record MessageRequest(string Content, bool IncludeRelated = false, string? RequestId = null);
+public record MessageRequest(string Content, bool IncludeRelated = false, string? RequestId = null, string? ContextProfile = null, IReadOnlyList<ChatAttachmentInput>? Attachments = null);
 public record DecisionRequest(string Decision);
 
 public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchEngine engine,
     ContextBuilder contexts, BudgetService budgets, ResearchLimits limits, ProposalService proposals,
-    WorkspaceScope selection, WorkspaceApplication workspaces, TreeEditor tree, WorkflowService workflow, ConversationApplication conversations)
+    WorkspaceScope selection, WorkspaceApplication workspaces, TreeEditor tree, WorkflowService workflow, ConversationApplication conversations, AdaptiveContextBuilder adaptiveContexts,
+    Atlas.Api.Knowledge.KnowledgeSessionFactory knowledgeSessions)
 {
     public async Task<object> StateAsync(CancellationToken ct)
     {
@@ -133,7 +135,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         var submittedMode = conversation.Mode;
         var submittedRoots = conversation.ScopeNodeIds.ToArray();
         var id = submittedRoots[0];
-        var content = InputRules.Text(request.Content, "Message", 8000);
+        var content = ContextPolicy.Message(request.Content);
+        var submittedAttachments = ContextPolicy.ValidateAttachments(request.Attachments);
         var requestId = RequestId(request.RequestId);
         // Bind a waiting chat to the provider/model selected when it was submitted.
         // Once an execution slot is held, provider configuration cannot change.
@@ -154,7 +157,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 ChatMessage user;
                 ScopeContext scope;
                 Workspace workspace;
-                List<ChatTurn> history;
+                PreparedChatContext prepared;
                 string effectiveMode;
                 await runtime.Writes.WaitAsync(ct);
                 try
@@ -169,8 +172,13 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                         var prior = await db.Messages.FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.Role == "user" && m.ClientRequestId == requestId, ct);
                         if (prior is not null)
                         {
-                            if (prior.Content != content || prior.IncludeRelated != request.IncludeRelated)
-                                throw AtlasProblem.Conflict("This message request ID was already used with different content or scope.");
+                            var priorAttachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.MessageId == prior.Id).OrderBy(a => a.Id).ToListAsync(ct);
+                            var matchingDocuments = priorAttachments.Select(a => (a.FileName, a.MediaType, a.Sha256)).Order()
+                                .SequenceEqual(submittedAttachments.Select(a => (a.FileName, a.MediaType, a.Sha256)).Order());
+                            if (prior.Content != content || prior.IncludeRelated != request.IncludeRelated || !matchingDocuments
+                                || (request.ContextProfile is not null && prior.ContextReport?.Profile != ContextPolicy.ProfileId(request.ContextProfile)))
+                                throw AtlasProblem.Conflict("This message request ID was already used with different content, documents, scope, or context profile.");
+                            prior.Attachments = priorAttachments.Select(a => a.Info()).ToArray();
                             var priorReply = await db.Messages.FirstOrDefaultAsync(m => m.ReplyToMessageId == prior.Id && m.ConversationId == conversationId, ct);
                             if (priorReply is not null) return new { User = prior, Assistant = priorReply };
                             throw AtlasProblem.Conflict("This message was already saved. Its response is pending or failed; send a new request ID to explicitly retry.");
@@ -181,30 +189,36 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                         throw AtlasProblem.Conflict("The provider or model changed while this message was waiting. Review the selected provider and send the message again.");
                     RequireProvider(activeProvider);
                     workspace = await selection.RequireAsync(ct);
-                    scope = await conversations.BuildContextAsync(conversation, request.IncludeRelated, ct, content);
+                    prepared = await adaptiveContexts.PrepareAsync(conversation, workspace, request with { Content = content }, submittedAttachments, ct);
+                    if (!prepared.Report.Fits) throw AtlasProblem.Invalid(prepared.Report.Notices.Last());
+                    scope = prepared.Scope;
                     effectiveMode = await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct) ? "ask" : conversation.Mode;
-                    var old = await db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId).OrderByDescending(m => m.CreatedAt).Take(16).ToListAsync(ct);
-                    old.Reverse();
-                    history = []; var remaining = 12000;
-                    var allowedHistoryScopes = scope.NodeIds.ToHashSet();
-                    foreach (var message in old.AsEnumerable().Reverse().Where(m => m.ScopeNodeIds.All(allowedHistoryScopes.Contains)))
-                    {
-                        if (message.Content.Length > remaining) break;
-                        history.Insert(0, new(message.Role, message.Content)); remaining -= message.Content.Length;
-                    }
+                    conversation.ContextProfile = prepared.Report.Profile;
                     await budgets.ReserveCallAsync(node, "chat", ct);
                     user = new() { NodeId = id, ConversationId = conversationId, Content = content, ScopeNodeIds = scope.NodeIds,
-                        ClientRequestId = requestId, IncludeRelated = request.IncludeRelated, ResponseStatus = "pending" };
+                        ClientRequestId = requestId, IncludeRelated = request.IncludeRelated, ResponseStatus = "pending", ContextReport = prepared.Report,
+                        Attachments = submittedAttachments.Select(a => a.Info()).ToArray() };
                     db.Messages.Add(user);
+                    foreach (var attachment in submittedAttachments)
+                    {
+                        attachment.WorkspaceId = workspace.Id; attachment.ConversationId = conversationId; attachment.MessageId = user.Id;
+                        db.Add(attachment);
+                    }
                     await db.SaveChangesAsync(ct); storedUser = user;
                 }
                 finally { runtime.Writes.Release(); }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(limits.TimeoutSeconds));
                 ChatOutput response;
+                var knowledge = await knowledgeSessions.ForConversationAsync(conversation, scope, timeout.Token);
                 try
                 {
-                    response = await engine.ChatAsync(new(content, workspace.Instructions, scope.Text, history, effectiveMode), timeout.Token);
+                    response = await engine.ChatAsync(new(content, workspace.Instructions, scope.Text + "\n" + prepared.AdditionalContext, prepared.History, effectiveMode)
+                    {
+                        InputTokenBudget = prepared.Report.InputTokenBudget, ModelContextTokens = prepared.ModelContextTokens,
+                        OutputReserveTokens = prepared.Report.OutputReserveTokens, ConversationId = conversationId,
+                        AllowedNodeIds = scope.NodeIds, Report = prepared.Report, Knowledge = knowledge
+                    }, timeout.Token);
                     timeout.Token.ThrowIfCancellationRequested();
                 }
                 catch (Exception ex)
@@ -218,10 +232,13 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     throw new AtlasProblem(502, "Invalid model response", "The provider returned an empty or oversized answer. Your message was saved; no automatic retry was made.");
                 var reply = response.Content.Trim();
                 var allowed = scope.AllowedSourceIds.ToHashSet();
+                allowed.UnionWith(knowledge.AllowedSourceIds);
                 var assistant = new ChatMessage
                 {
                     NodeId = id, ConversationId = conversationId, Role = "assistant", Content = reply, ScopeNodeIds = scope.NodeIds,
                     ReplyToMessageId = user.Id, IncludeRelated = request.IncludeRelated,
+                    ContextReport = prepared.Report with { ActualInputTokens = response.Usage?.InputTokens, ActualOutputTokens = response.Usage?.OutputTokens,
+                        RetrievalCount = response.RetrievalCount, ModelRequests = response.ModelRequests, Notices = prepared.Report.Notices.Concat(response.RetrievalNotices).Distinct().ToArray() },
                     Citations = (response.CitedSourceIds ?? []).Where(allowed.Contains).Distinct().ToArray()
                 };
                 await runtime.Writes.WaitAsync(ct);
@@ -248,7 +265,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                         assistant.ProposalIds = assistant.ProposalIds.Concat(proposed.Select(p => p.Id)).Distinct().ToArray();
                     }
                     conversation.UpdatedAt = DateTime.UtcNow;
-                    if (conversation.Title == "New chat") conversation.Title = WorkflowService.Bound(content.Split('\n')[0], 160);
+                    if (conversation.Title == "New chat") conversation.Title = WorkflowService.Bound(content.Split('\n').First(line => !string.IsNullOrWhiteSpace(line)).Trim(), 160);
                     user.ResponseStatus = "completed";
                     db.Messages.Add(assistant);
                     // The reply and its proposals are saved together. A chat can propose
@@ -319,7 +336,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
         try
         {
             var node = await RequireNodeAsync(id, ct);
-            var objective = InputRules.Text(request.Objective ?? node.Question, "Assessment objective", 8000);
+            var objective = ContextPolicy.Message(request.Objective ?? node.Question);
             var requestId = RequestId(request.RequestId);
             var prior = requestId is null ? null : await db.Jobs.FirstOrDefaultAsync(j => j.NodeId == id && j.Kind == "assessment" && j.RequestId == requestId, ct);
             if (prior is not null)

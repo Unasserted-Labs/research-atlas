@@ -50,7 +50,7 @@ internal static class WorkflowBackupValidation
         foreach (var goal in data.Goals)
         {
             Workspace(goal.WorkspaceId); RequiredNode(goal.OriginConversationNodeId); Origin(goal.OriginConversationNodeId, goal.OriginMessageId);
-            InputRules.Text(goal.Kind, "Research objective kind", 120); InputRules.Text(goal.Objective, "Research objective", 8000);
+            InputRules.Text(goal.Kind, "Research objective kind", 120); Context.ContextPolicy.Message(goal.Objective);
             if (goal.OriginRequestId is not null) InputRules.Text(goal.OriginRequestId, "Origin request ID", 160);
             Reference(goal.OriginImportId, imports, "origin import");
             if (goal.OriginImportId is not null && imports[goal.OriginImportId].TargetNodeId != goal.OriginConversationNodeId)

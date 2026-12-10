@@ -27,7 +27,7 @@ public sealed class ResponsesChatClient : IChatClient
     private readonly HashSet<string> _searchCallIds = new(StringComparer.Ordinal);
     private long? _inputTokens;
     private long? _outputTokens;
-    public ResearchUsage Usage => new(_inputTokens, _outputTokens, !_webSearch ? 0 : _searchCallIds.Count > 0 ? _searchCallIds.Count : null);
+    public ResearchUsage Usage => new(inputUsageComplete ? _inputTokens : null, outputUsageComplete ? _outputTokens : null, !_webSearch ? 0 : _searchCallIds.Count > 0 ? _searchCallIds.Count : null);
 
     public ResponsesChatClient(HttpClient http, Func<CancellationToken, Task<string>> credential,
         string model, JsonElement schema, bool webSearch, CancellationToken sessionCancellation = default)
@@ -40,6 +40,15 @@ public sealed class ResponsesChatClient : IChatClient
         _sessionCancellation = sessionCancellation;
     }
 
+    public ReadOnlyKnowledgeSession? ReadTools { get; set; }
+    public int? InputTokenBudget { get; set; }
+    public int? ModelContextTokens { get; set; }
+    public int OutputReserveTokens { get; set; } = 8192;
+    public int ModelRequests { get; private set; }
+    public int EstimatedInputTokens { get; private set; }
+    private bool inputUsageComplete = true;
+    private bool outputUsageComplete = true;
+
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -51,32 +60,98 @@ public sealed class ResponsesChatClient : IChatClient
             .Concat(messageList.Where(x => x.Role == ChatRole.System || x.Role.Value == "developer").Select(x => x.Text))
             .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.Ordinal));
         var input = messageList.Where(x => x.Role == ChatRole.User || x.Role == ChatRole.Assistant)
-            .Select(x => new { role = x.Role == ChatRole.Assistant ? "assistant" : "user", content = x.Text }).ToArray();
-        if (input.Length == 0) throw new ProviderException("The model request contains no user context.", 400);
-        var body = new Dictionary<string, object>
+            .Select(x => (object)new { role = x.Role == ChatRole.Assistant ? "assistant" : "user", content = x.Text }).ToList();
+        if (input.Count == 0) throw new ProviderException("The model request contains no user context.", 400);
+        var maximum = ReadTools?.MaximumModelRequests ?? 1;
+        for (var ordinal = 0; ordinal < maximum; ordinal++)
         {
-            ["model"] = _model, ["instructions"] = instructions, ["input"] = input,
-            ["store"] = false, ["stream"] = true,
-            ["text"] = new { format = new { type = "json_schema", name = _webSearch ? "research_result" : "scoped_answer", strict = true, schema = _schema } }
-        };
-        if (_webSearch)
-        {
-            body["tools"] = new[] { new { type = "web_search", search_context_size = "medium" } };
-            body["tool_choice"] = "required";
-            body["include"] = new[] { "web_search_call.action.sources" };
+            var body = new Dictionary<string, object>
+            {
+                ["model"] = _model, ["instructions"] = instructions, ["input"] = input,
+                ["store"] = false, ["stream"] = true,
+                ["text"] = new { format = new { type = "json_schema", name = _webSearch ? "research_result" : "scoped_answer", strict = true, schema = _schema } }
+            };
+            var tools = new List<object>();
+            if (_webSearch) tools.Add(new { type = "web_search", search_context_size = "medium" });
+            if (ReadTools is not null && ordinal < maximum - 1)
+            {
+                // Namespaced function tools are supported by both the API and the ChatGPT plan route.
+                tools.Add(new { type = "namespace", name = "atlas_knowledge",
+                    description = "Read saved knowledge inside the already selected scope. These tools never start research, refresh summaries, approve work, fetch URLs, or execute code.",
+                    tools = ReadOnlyKnowledgeSession.Definitions.Select(d => new { type = "function", name = d.Name,
+                        description = d.Description, parameters = d.Parameters, strict = true }).ToArray() });
+            }
+            if (tools.Count > 0) body["tools"] = tools;
+            if (_webSearch) body["tool_choice"] = _observed.Count == 0 || ReadTools is null ? "required" : "auto";
+            else if (ReadTools is not null && ordinal == maximum - 1) body["tool_choice"] = "none";
+            var include = new List<string>();
+            if (_webSearch) include.Add("web_search_call.action.sources");
+            if (ReadTools is not null) include.Add("reasoning.encrypted_content");
+            if (include.Count > 0) body["include"] = include;
+            var serialized = JsonSerializer.Serialize(body, Atlas.Api.Context.ContextPolicy.PromptJson);
+            var estimate = checked((int)Math.Ceiling(Encoding.UTF8.GetByteCount(serialized) / 3d));
+            var limit = InputTokenBudget ?? int.MaxValue;
+            if (ModelContextTokens is { } capacity) limit = Math.Min(limit, Math.Max(0, capacity - OutputReserveTokens));
+            if (estimate > limit)
+                throw new ProviderException("This complete request exceeds the selected context allowance after including instructions, schemas, and retrieved detail. No text was silently removed. Choose a larger context profile, attach the document, or ask a narrower question.", 413);
+            // A continuation is a new billable model call, not a free tool read or an automatic retry.
+            if (ordinal > 0) await ReadTools!.ReserveContinuationAsync(cancellationToken);
+            EstimatedInputTokens = Math.Max(EstimatedInputTokens, estimate);
+            ModelRequests++;
+            var result = await SendResponseAsync(serialized, cancellationToken);
+            var calls = result.Items.Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call").ToArray();
+            if (calls.Length == 0)
+            {
+                if (string.IsNullOrWhiteSpace(result.Text)) throw new ProviderException("The model completed without a usable answer. No research findings were stored.");
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, result.Text)) { ResponseId = result.Id, ModelId = _model };
+            }
+            if (ReadTools is null || ordinal >= maximum - 1 || calls.Length > 12)
+                throw new ProviderException("The model exceeded the bounded local-lookup workflow. No automatic retry was made.");
+            // Stateless continuation replays every completed item, including encrypted reasoning,
+            // tool calls, and any message items. Never use previous_response_id with plan credentials.
+            input.AddRange(result.Items.Select(i => (object)i));
+            foreach (var call in calls)
+            {
+                if (!call.TryGetProperty("call_id", out var callId) || callId.ValueKind != JsonValueKind.String ||
+                    !call.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
+                    !call.TryGetProperty("arguments", out var arguments) || arguments.ValueKind != JsonValueKind.String ||
+                    arguments.GetString()!.Length > 16000)
+                    throw new ProviderException("The model returned an invalid local read request.");
+                var toolName = name.GetString()!;
+                if (call.TryGetProperty("namespace", out var ns) && ns.ValueKind != JsonValueKind.Null && ns.GetString() != "atlas_knowledge")
+                    throw new ProviderException("The model requested an unrecognized tool namespace.");
+                if (toolName.StartsWith("atlas_knowledge.", StringComparison.Ordinal)) toolName = toolName["atlas_knowledge.".Length..];
+                string output;
+                try
+                {
+                    using var args = JsonDocument.Parse(arguments.GetString()!);
+                    output = await ReadTools.ExecuteAsync(toolName, args.RootElement, cancellationToken);
+                }
+                catch (JsonException) { output = "{\"error\":\"Invalid local read arguments. No operation was executed.\"}"; }
+                input.Add(new { type = "function_call_output", call_id = callId.GetString(), output });
+            }
+            if (ordinal == maximum - 2)
+                input.Add(new { role = "developer", content = "The local lookup round allowance is now complete. Answer from the evidence already supplied. State any remaining uncertainty or coverage limitation; do not request more local tools." });
         }
+        throw new ProviderException("The bounded model workflow ended without a usable answer.");
+    }
+
+    private sealed record StreamResult(string Text, string? Id, JsonElement[] Items);
+
+    private async Task<StreamResult> SendResponseAsync(string serialized, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _credential(cancellationToken));
-        request.Content = JsonContent.Create(body);
+        request.Content = new StringContent(serialized, Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode) throw await ReadErrorAsync(response, cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream);
         var text = new StringBuilder();
         var eventData = new StringBuilder();
-        var completed = false;
-        var eventCount = 0;
-        var totalBytes = 0;
+        var completedItems = new List<JsonElement>();
+        JsonElement[]? finalItems = null;
+        var completed = false; var eventCount = 0; var totalBytes = 0;
         string? responseId = null;
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
@@ -86,13 +161,11 @@ public sealed class ResponsesChatClient : IChatClient
             if (line.StartsWith("data:", StringComparison.Ordinal))
             {
                 if (eventData.Length > 0) eventData.Append('\n');
-                eventData.Append(line.AsSpan(5).TrimStart());
-                continue;
+                eventData.Append(line.AsSpan(5).TrimStart()); continue;
             }
             if (line.Length != 0 || eventData.Length == 0) continue;
             if (++eventCount > 30_000) throw new ProviderException("The model returned too many events. Narrow the topic and retry.");
-            var payload = eventData.ToString();
-            eventData.Clear();
+            var payload = eventData.ToString(); eventData.Clear();
             if (payload == "[DONE]") continue;
             using var eventJson = JsonDocument.Parse(payload);
             var item = eventJson.RootElement;
@@ -104,44 +177,44 @@ public sealed class ResponsesChatClient : IChatClient
                     if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
                     break;
                 case "response.output_item.done":
-                    if (item.TryGetProperty("item", out var completedItem)) CollectSources(completedItem);
+                    if (item.TryGetProperty("item", out var completedItem)) { CollectSources(completedItem); completedItems.Add(completedItem.Clone()); }
                     break;
                 case "response.completed":
                     if (item.TryGetProperty("response", out var finalResponse))
                     {
+                        long? inputCount = null; long? outputCount = null;
                         if (finalResponse.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                         {
-                            if (usage.TryGetProperty("input_tokens", out var inputTokens) && inputTokens.TryGetInt64(out var inputCount) && inputCount >= 0) _inputTokens = inputCount;
-                            if (usage.TryGetProperty("output_tokens", out var outputTokens) && outputTokens.TryGetInt64(out var outputCount) && outputCount >= 0) _outputTokens = outputCount;
+                            if (usage.TryGetProperty("input_tokens", out var it) && it.TryGetInt64(out var ic) && ic >= 0) inputCount = ic;
+                            if (usage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt64(out var oc) && oc >= 0) outputCount = oc;
                         }
+                        inputUsageComplete &= inputCount.HasValue; outputUsageComplete &= outputCount.HasValue;
+                        if (inputCount.HasValue) _inputTokens = (_inputTokens ?? 0) + inputCount.Value;
+                        if (outputCount.HasValue) _outputTokens = (_outputTokens ?? 0) + outputCount.Value;
                         if (finalResponse.TryGetProperty("id", out var id)) responseId = id.GetString();
-                        if (finalResponse.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
+                        if (finalResponse.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array && output.GetArrayLength() > 0)
                         {
-                            foreach (var outputItem in output.EnumerateArray()) CollectSources(outputItem);
+                            finalItems = output.EnumerateArray().Select(i => i.Clone()).ToArray();
+                            foreach (var outputItem in finalItems) CollectSources(outputItem);
                             if (text.Length == 0)
-                            {
-                                foreach (var outputItem in output.EnumerateArray())
+                                foreach (var outputItem in finalItems)
                                     if (outputItem.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
                                         foreach (var part in content.EnumerateArray())
                                             if (part.TryGetProperty("type", out var partType) && partType.GetString() == "output_text" && part.TryGetProperty("text", out var finalText))
                                                 text.Append(finalText.GetString());
-                            }
                         }
                     }
-                    completed = true;
-                    break;
+                    else { inputUsageComplete = false; outputUsageComplete = false; }
+                    completed = true; break;
                 case "response.failed":
                 case "response.incomplete":
-                case "error":
-                    throw FromResponseError(item);
+                case "error": throw FromResponseError(item);
             }
             if (completed) break;
         }
         if (!completed) throw new ProviderException("The model stream ended before completion. No partial research was committed. Retry the job when ready.");
-        if (string.IsNullOrWhiteSpace(text.ToString()))
-            throw new ProviderException("The model completed without a usable answer. No research findings were stored.");
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, text.ToString()))
-        { ResponseId = responseId, ModelId = _model };
+        if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
+        return new(text.ToString(), responseId, finalItems ?? completedItems.ToArray());
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

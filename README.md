@@ -4,6 +4,8 @@ A personal, locally hosted research system with multiple independent workspaces,
 
 Start with [the practical research workflow](docs/getting-useful-research.md) to import accumulated notes, study without starting more work, or resume an objective after a prototype.
 
+Long messages and objectives now retain up to **100,000 characters**, with visible counts and chat-only text attachments for larger material. Chats use configurable context allowances, maintained research summaries, optional conversation compaction, and scoped tools that retrieve supporting detail as needed. See [adaptive context and summaries](docs/adaptive-context.md) for setup, cost controls, and preservation guarantees.
+
 ## The experience
 
 Start **New chat** to create an independent conversation. **Ask** is the default: discuss, understand, or compare saved research without creating proposals or launching investigations. **Research** starts a bounded campaign toward an explicit objective. Conversations have names, explicit knowledge scopes, and persistent histories; browsing a different topic does not silently change an existing conversation's scope.
@@ -156,7 +158,7 @@ See [objective-driven campaigns](docs/research-campaigns.md) for controls, appro
 
 Open **Settings → Agent connections** to create a named, revocable connection for a workspace or narrower branch. The default capability is read-only. Copy the generated configuration into an MCP client that can launch a local stdio server; the configuration uses the same executable with `--mcp`.
 
-The 12 tools can retrieve saved knowledge for a specific question, request a durable research objective, inspect its progress and prototype brief, and submit observed experiment results when granted those capabilities. An accepted objective creates a Research conversation and campaign. The owner approves meaningful research areas, then bounded routine investigations proceed inside those areas. A coding agent can use the saved result to build a prototype and return its measurements for review; accepting those measurements retains an unverified report and does not automatically resume research. Existing investigation, evidence and Markdown tools remain available.
+The tools can retrieve saved knowledge and maintained summaries, drill into original evidence for a specific question, request a durable research objective, inspect its progress and prototype brief, and submit observed experiment results when granted those capabilities. An accepted objective creates a Research conversation and campaign. The owner approves meaningful research areas, then bounded routine investigations proceed inside those areas. A coding agent can use the saved result to build a prototype and return its measurements for review; accepting those measurements retains an unverified report and does not automatically resume research. Existing investigation, evidence and Markdown tools remain available. Private chat attachments and conversations are excluded from these external grants.
 
 An agent cannot approve its own request or research area, accept its own evidence/import/experiment, select a billing provider, or administer Atlas. Requests remain reviewable without starting work. See the [complete research-to-code cycle and example agent prompt](docs/local-agent-tools.md#research-to-code-workflow).
 
@@ -183,7 +185,9 @@ A semantic relationship such as **supports**, **contradicts**, **uses method**, 
 
 Workspace instructions apply only inside their workspace. Ancestor briefs contain titles/questions, not ancestor findings or summaries. Other topics' conversations are never gathered. Archived material is available for inspection but cannot be researched or edited until restored. Disabling related context excludes prior turns that were recorded with a wider related-node scope.
 
-Context is bounded to 32,000 characters by default and ranked against the current question. Overlapping conversation scopes share one evidence budget. Findings keep their available source records together; imported claims, hypotheses, contradictions, rejected approaches, and experiments retain their recorded status. Coverage notices identify omitted or shortened material. **Search saved knowledge** and topic inspection let you examine records without making a model call. This release uses lexical relevance, not embeddings or an automatic truth score.
+The default chat profile allows 32,768 estimated input tokens; Economy and Extended offer smaller and larger allowances. Current input is preserved while Atlas selects recent and relevant history, fresh summaries, attachment passages, and supporting evidence. The initial raw-knowledge selection also has a configurable character ceiling, defaulting to 32,000 characters. These limits are separate from message storage. Overlapping scopes share one evidence budget, and read-only tools can fetch more detail within the selected scope. Coverage notices identify omitted or shortened material; **Inspect context** shows the selection. **Search saved knowledge** and topic inspection make no model call. This release uses lexical relevance, not embeddings or an automatic truth score.
+
+Research summary upkeep is opt-in, with a separate workspace allowance of six calls per UTC day by default, adjustable to 1–50. Manual updates share that allowance. Summaries retain evidence references, uncertainty, alternatives, and freshness; old text is withheld after relevant changes. **Compact older messages** explicitly builds reusable conversation memory without changing the original transcript. Both operations use the selected provider and preserve ordinary spending and scope boundaries. See [adaptive context and summaries](docs/adaptive-context.md).
 
 Before a campaign spends another research call, exact-investigation reuse checks its objective, approved boundaries, instructions, provider, and evidence revisions. Identical running work can be shared; unchanged saved results keep their original evidence IDs. A separate lead review still evaluates the result for the objective. Changed requirements or evidence prevent automatic reuse. See [knowledge retrieval and reuse](docs/knowledge-reuse.md).
 
@@ -191,11 +195,11 @@ For API clients, scoped requests use **`X-Atlas-Workspace: <workspace-id>`**. Om
 
 ## Export and restore a workspace
 
-**Export workspace** produces a format-5 JSON backup of the selected workspace, including independent conversations, evidence, original Markdown, instruction history, import plans, proposals, jobs, research objectives, conversation activity, exact result references, request reservations, associations, and structural history. It also preserves objective-driven campaigns, approved research areas, tasks, measured usage, linked conversations, and typed area references. Provider credentials and agent grants are excluded. Restored campaigns stay paused until explicitly resumed; see [research campaigns](docs/research-campaigns.md).
+**Export workspace** produces a format-6 JSON backup of the selected workspace, including independent conversations, evidence, original Markdown, instruction history, import plans, proposals, jobs, research objectives, conversation activity, exact result references, request reservations, associations, and structural history. It also preserves objective-driven campaigns, approved research areas, tasks, measured usage, linked conversations, typed area references, complete chat attachments, and conversation-memory records. Provider credentials and agent grants are excluded. Derived research-summary caches and automatic upkeep permission are not restored. Restored campaigns stay paused until explicitly resumed; see [research campaigns](docs/research-campaigns.md).
 
-**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1–5, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
+**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1–6, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
 
-Restored queued/running jobs and imports are marked failed with an explicit continuation message. Organization drafts must be regenerated against the restored tree. Restore never restarts paid work automatically. The file limit is **16 MiB**; depth and node limits also apply. See [backup and restore](docs/backups.md) for format compatibility, validation, and operational details.
+Restored queued/running jobs and imports are marked failed with an explicit continuation message. Organization drafts must be regenerated against the restored tree. Restore never restarts paid work automatically. The file limit is **64 MiB**; depth and node limits also apply. Larger backups are rejected explicitly, without truncating saved originals. See [backup and restore](docs/backups.md) for format compatibility, validation, and operational details.
 
 ## Omnigraph
 
@@ -220,7 +224,11 @@ Defaults in `src/Atlas.Api/appsettings.json`:
 | Research and assessment runs charged to each original root-topic budget | 20 |
 | Model requests charged to each original root-topic budget, including assessments, imports, organization, and chat | 100 |
 | Proposed children per run | 4 maximum; live prompt returns up to 3 |
-| Research context | 32,000 characters |
+| Initial research-evidence selection | 32,000 characters, within the selected adaptive context profile |
+| Chat message or campaign objective | 100,000 characters |
+| Chat text attachments | Four per message, 1 MiB each |
+| Default chat context profile | 32,768 estimated input tokens |
+| Research-summary upkeep | Opt-in; six reservations per workspace per UTC day by default |
 
 A request reservation is consumed before entering a provider, including when the request fails. Limits are enforced on the server. Budget-root membership is immutable when topics move. Request counts and timeouts are not exact dollar or token caps: hosted search can perform several billable operations within one request, and provider work can continue briefly after client cancellation. V0 requests at most six searches in the prompt; the subscription API does not expose a hard `max_tool_calls` cap.
 
@@ -234,11 +242,14 @@ This is a modular monolith: one API/worker process and one application database.
 - `Atlas.ServiceDefaults`: OpenTelemetry, service discovery, and health endpoints.
 - `Atlas.Api/Data`: persistence entities and EF Core model.
 - `Atlas.Api/Research`: scope construction, objectives and activity, saved-knowledge assessments, application operations, budgets, and durable worker.
+- `Atlas.Api/Context`: input preservation, context profiles, chat attachments, and incremental conversation memory.
+- `Atlas.Api/Knowledge`: query-ranked retrieval, scoped read tools, and exact investigation reuse.
+- `Atlas.Api/KnowledgeSummaries`: revision-checked derived research briefs, explicit maintenance policy, and bounded upkeep jobs.
 - `Atlas.Api/Providers`: Microsoft Agent Framework adapter, direct Responses transport, official ChatGPT OAuth, and demo provider.
 - `Atlas.Api/Ingestion`: durable Markdown imports, concept taxonomy, gap proposals, provenance, and reviewed application.
 - `Atlas.Api/Workspaces`: explicit workspace selection, tree edits, archive, evidence associations, and audit/undo.
 - `Atlas.Api/Organization`: durable previews for reorganizing existing knowledge without duplicating its evidence.
-- `Atlas.Api/Backups`: format-1/2/3 validation, complete exports, and isolated restoration with remapped IDs.
+- `Atlas.Api/Backups`: format-1–6 validation, complete exports, and isolated restoration with remapped IDs.
 - `Atlas.Api/Integrations`: revocable scoped grants, the isolated local agent API, and reviewable submissions.
 - `Atlas.Api/Mcp`: official SDK stdio tools that call only the isolated agent API.
 - `Atlas.Api/Hosting`: single-executable startup, data paths, and embedded frontend serving.
@@ -278,10 +289,12 @@ This is for one person, multiple workspaces, and one API instance. There is no m
 
 Fresh databases use EF `EnsureCreated`; additive startup upgrades preserve existing V0/V0.1/V0.2/V0.3 data while adding import provenance, workspace membership, categories, archives, immutable budget roots, associations, structural history, research workflow records, instruction versions, and local integration records. Upgrades do not reset the database or fabricate historical provenance. Keep ordinary database backups when updating. PostgreSQL and SQLite remain separate stores; an explicit JSON export/restore creates a portable workspace copy.
 
-Distributed API workers, permanent deletion, PDF/binary ingestion, automatic semantic retrieval, graph revision review/merge, scheduled refresh, and independent claim verification remain outside this release. Mobile apps, PWA notifications, QR pairing, and remote tunnels are deferred. Original Markdown is preserved; full external web pages are not archived.
+Distributed API workers, permanent deletion, PDF/binary ingestion, embedding-based semantic retrieval, graph revision review/merge, scheduled web-research refresh, and independent claim verification remain outside this release. Mobile apps, PWA notifications, QR pairing, and remote tunnels are deferred. Original Markdown is preserved; full external web pages are not archived.
 
 ### Review target
 
 The V0.4 stack builds on the existing layout and workflow PRs. Review independent conversations first, then objective-driven campaigns, knowledge retrieval/reuse, and local-agent campaign/experiment integration. Each feature PR targets the preceding branch, preserving separate review scopes. The stack is intentionally left open for review.
+
+The adaptive-context PR sits on top of that stack and adds long-input preservation, conversation memory, maintained research summaries, and progressive evidence retrieval.
 
 See [V0.4 verification](docs/verification-v0.4.md) for automated checks and their practical limits. Earlier [verification results](docs/verification.md) retain the V0.3 baseline. Live-provider research quality is not implied by Demo or controlled test workflows.

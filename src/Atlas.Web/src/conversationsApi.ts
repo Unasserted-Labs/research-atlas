@@ -1,18 +1,19 @@
 import { request, workspaceHeaders, serverDate } from './api';
 import type { ChatMessage, Proposal, ResearchActivity, ResearchNode, Scope, Source } from './types';
+import type { ContextProfile, TextAttachmentInput } from './contextApi';
 
 export type ConversationMode = 'ask' | 'research';
 export interface Conversation {
   id: string; workspaceId: string; title: string; mode: ConversationMode; scopeNodeIds: string[];
-  proposalId?: string | null; legacyNodeId?: string | null; createdAt: string; updatedAt: string; archivedAt?: string | null;
+  proposalId?: string | null; legacyNodeId?: string | null; createdAt: string; updatedAt: string; archivedAt?: string | null; contextProfile?: ContextProfile;
 }
-export interface ConversationSettings { title?: string; mode?: ConversationMode; scopeNodeIds?: string[]; archived?: boolean }
+export interface ConversationSettings { title?: string; mode?: ConversationMode; scopeNodeIds?: string[]; archived?: boolean; contextProfile?: ContextProfile }
 export const conversationsApi = {
   list: (signal?: AbortSignal) => request<Conversation[]>('/conversations', { signal }),
   create: (body: ConversationSettings & { proposalId?: string }) => request<Conversation>('/conversations', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, body: ConversationSettings) => request<Conversation>(`/conversations/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   messages: (id: string, signal?: AbortSignal) => request<ChatMessage[]>(`/conversations/${id}/messages`, { signal }),
-  send: (id: string, content: string, includeRelated: boolean, requestId: string) => request<{ user: ChatMessage; assistant: ChatMessage }>(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify({ content, includeRelated, requestId }) }),
+  send: (id: string, content: string, includeRelated: boolean, requestId: string, contextProfile?: ContextProfile, attachments?: TextAttachmentInput[]) => request<{ user: ChatMessage; assistant: ChatMessage }>(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify({ content, includeRelated, requestId, contextProfile, attachments }) }),
   scope: (id: string, includeRelated: boolean, signal?: AbortSignal) => request<Scope>(`/conversations/${id}/scope?includeRelated=${includeRelated}`, { signal }),
   activity: (id: string, signal?: AbortSignal) => request<ResearchActivity[]>(`/conversations/${id}/activity`, { signal }),
   export: async (id: string, format: 'md' | 'json') => {

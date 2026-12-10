@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Atlas.Api.Campaigns;
+using Atlas.Api.Context;
 using Atlas.Api.Data;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
@@ -11,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Atlas.Api.Conversations;
 
 public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection, WorkRuntime runtime,
-    ContextBuilder contexts, ResearchLimits limits)
+    ContextBuilder contexts, ResearchLimits limits, ContextPolicy contextPolicy)
 {
     public async Task<Conversation> RequireAsync(string id, CancellationToken ct, bool allowArchived = false)
     {
@@ -61,7 +62,7 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             }
             var conversation = new Conversation
             {
-                WorkspaceId = workspace.Id, Mode = mode, ScopeNodeIds = roots, ProposalId = proposal?.Id,
+                WorkspaceId = workspace.Id, Mode = mode, ScopeNodeIds = roots, ProposalId = proposal?.Id, ContextProfile = contextPolicy.RequireProfile(request.ContextProfile).Id,
                 Title = InputRules.Text(request.Title ?? (proposal is null ? "New chat" : "Discuss: " + proposal.Title), "Conversation title", 200)
             };
             db.Conversations.Add(conversation); await db.SaveChangesAsync(ct); return conversation;
@@ -82,6 +83,7 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
                 var conversation = await RequireAsync(id, ct, true);
                 await selection.RequireAsync(ct);
                 await ConversationCampaignContext.GuardChangesAsync(db, conversation, request.ScopeNodeIds, request.Archived == true, ct);
+                if (request.ContextProfile is not null) conversation.ContextProfile = contextPolicy.RequireProfile(request.ContextProfile).Id;
                 if (request.Title is not null) conversation.Title = InputRules.Text(request.Title, "Conversation title", 200);
                 if (request.Mode is not null)
                 {
@@ -125,11 +127,12 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
         return roots.SelectMany(root => ContextBuilder.Descendants(nodes, root)).Any(n => n.Id == nodeId);
     }
 
-    public async Task<ScopeContext> BuildContextAsync(Conversation conversation, bool includeRelated, CancellationToken ct, string question = "")
+    public async Task<ScopeContext> BuildContextAsync(Conversation conversation, bool includeRelated, CancellationToken ct, string question = "", int? characterBudget = null)
     {
+        var contextBudget = Math.Clamp(characterBudget ?? limits.ContextCharacters, 256, 200000);
         await ValidateScopeAsync(conversation.ScopeNodeIds, ct);
-        var portions = new List<ScopeContext> { await contexts.BuildForScopesAsync(conversation.ScopeNodeIds, question, ct, includeRelated) };
-        var budget = Math.Max(256, limits.ContextCharacters / portions.Count);
+        var portions = new List<ScopeContext> { await contexts.BuildForScopesAsync(conversation.ScopeNodeIds, question, ct, includeRelated, contextBudget) };
+        var budget = Math.Max(256, contextBudget / portions.Count);
         var text = new StringBuilder(); var truncated = portions.Any(p => p.Truncated);
         foreach (var portion in portions)
         {
@@ -139,7 +142,7 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
         // Approval references are authoritative local data. The model may quote only
         // IDs supplied here; choosing a reference never changes its status.
         var ids = portions.SelectMany(p => p.NodeIds).Distinct().ToArray();
-        var campaign = await ConversationCampaignContext.BuildAsync(db, conversation, ids, Math.Min(16000, limits.ContextCharacters / 2), ct);
+        var campaign = await ConversationCampaignContext.BuildAsync(db, conversation, ids, Math.Min(16000, contextBudget / 2), ct);
         truncated |= campaign.Truncated;
         var proposed = await db.Proposals.AsNoTracking().Where(p => ids.Contains(p.ParentNodeId)
                 && (p.Status == "pending" || p.Status == "deferred" || p.Id == conversation.ProposalId))
@@ -150,9 +153,9 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             approvalText.AppendLine($"APPROVAL [{proposal.Id}] {proposal.Title}\nStatus: {proposal.Status}; requested at {proposal.ReviewRequestedAt ?? proposal.CreatedAt:O}; priority {proposal.Priority}\nConcept: {WorkflowService.Bound(proposal.TopicExplanation, 400)}\nRelevance: {WorkflowService.Bound(proposal.ParentRelevance, 400)}\nQuestion: {WorkflowService.Bound(proposal.Question, 600)}\nWhy: {WorkflowService.Bound(proposal.Rationale, 600)}\nEvidence gap: {WorkflowService.Bound(proposal.EvidenceGap, 400)}\nExpected outcome: {WorkflowService.Bound(proposal.ExpectedOutcome, 400)}");
         // Give actionable approval metadata a bounded, dedicated slice of context.
         var approval = approvalText.ToString();
-        var approvalBudget = limits.ContextCharacters / (campaign.Text.Length == 0 ? 3 : 6);
+        var approvalBudget = contextBudget / (campaign.Text.Length == 0 ? 3 : 6);
         if (approval.Length > approvalBudget) { approval = approval[..approvalBudget]; truncated = true; }
-        var evidenceBudget = Math.Max(0, limits.ContextCharacters - approval.Length - campaign.Text.Length - 160);
+        var evidenceBudget = Math.Max(0, contextBudget - approval.Length - campaign.Text.Length - 160);
         if (text.Length > evidenceBudget)
         {
             // Rebuild within the reserved allowance: cutting a rendered string could expose a
@@ -179,7 +182,10 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
     public async Task<IReadOnlyList<ChatMessage>> MessagesAsync(string id, CancellationToken ct)
     {
         await RequireAsync(id, ct, true);
-        return await db.Messages.AsNoTracking().Where(m => m.ConversationId == id).OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).ToListAsync(ct);
+        var messages = await db.Messages.AsNoTracking().Where(m => m.ConversationId == id).OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).ToListAsync(ct);
+        var attachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.ConversationId == id).ToListAsync(ct);
+        foreach (var message in messages) message.Attachments = attachments.Where(a => a.MessageId == message.Id).Select(a => a.Info()).ToArray();
+        return messages;
     }
 
     public async Task<IReadOnlyList<ResearchActivity>> ActivityAsync(string id, CancellationToken ct)
@@ -199,6 +205,9 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             var conversation = await RequireAsync(id, ct, true);
             var messages = await db.Messages.AsNoTracking().Where(m => m.ConversationId == id).OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).ToListAsync(ct);
             var activities = await db.ResearchActivities.AsNoTracking().Where(a => a.ConversationId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
+            var attachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.ConversationId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
+            var memory = await db.Set<ConversationMemory>().AsNoTracking().SingleOrDefaultAsync(m => m.ConversationId == id, ct);
+            foreach (var message in messages) message.Attachments = attachments.Where(a => a.MessageId == message.Id).Select(a => a.Info()).ToArray();
             var nodes = db.Nodes.Where(n => n.WorkspaceId == conversation.WorkspaceId).Select(n => n.Id);
             var sourceIds = messages.SelectMany(m => m.Citations).Concat(activities.SelectMany(a => a.SourceIds)).Distinct().ToArray();
             var proposalIds = messages.SelectMany(m => m.ProposalIds).Concat(activities.SelectMany(a => a.ProposalIds)).Append(conversation.ProposalId ?? "").Distinct().ToArray();
@@ -208,15 +217,18 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             var campaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignScopeIds.Contains(s.Id)
                 && db.Set<ResearchCampaign>().Any(c => c.Id == s.CampaignId && c.WorkspaceId == conversation.WorkspaceId)).ToListAsync(ct);
             var exportedAt = DateTime.UtcNow;
-            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 1, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
+            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 2, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Attachments = attachments, ConversationMemory = memory, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
             var markdown = new StringBuilder($"# {conversation.Title.Replace('\n', ' ')}\n\nMode: {conversation.Mode}\n\nExported: {exportedAt:O}\n\n");
             foreach (var message in messages)
             {
                 markdown.AppendLine($"## {(message.Role == "user" ? "You" : "Atlas")} — {AsUtc(message.CreatedAt):O}\n").AppendLine(message.Content).AppendLine();
+                foreach (var attachment in attachments.Where(a => a.MessageId == message.Id))
+                    markdown.AppendLine($"### Attached document: {attachment.FileName}\n\nID: {attachment.Id}; SHA-256: {attachment.Sha256}\n\nOriginal text begins below.\n").AppendLine(attachment.Content).AppendLine("\nEnd of original attached document.\n");
                 if (message.Citations.Length > 0) markdown.AppendLine("Source IDs: " + string.Join(", ", message.Citations)).AppendLine();
                 if (message.ProposalIds.Length > 0) markdown.AppendLine("Proposal IDs: " + string.Join(", ", message.ProposalIds)).AppendLine();
                 if (message.CampaignScopeIds.Length > 0) markdown.AppendLine("Campaign area IDs: " + string.Join(", ", message.CampaignScopeIds)).AppendLine();
             }
+            if (memory is not null) markdown.AppendLine("## Derived conversation memory\n\nThis is an AI-derived recall aid, not research evidence; the original turns above are authoritative. It may be stale after scope changes.\n").AppendLine(memory.Content).AppendLine();
             if (activities.Count > 0) markdown.AppendLine("## Research activity\n");
             foreach (var activity in activities) markdown.AppendLine($"### {activity.Kind} — {AsUtc(activity.CreatedAt):O}\n\n{activity.Summary}\n\nResearch run: {activity.JobId ?? "none"}; proposal IDs: {string.Join(", ", activity.ProposalIds)}\n");
             if (sources.Count > 0) markdown.AppendLine("## Sources\n");
@@ -244,9 +256,11 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
 
 public static class ConversationEndpoints
 {
-    public static IServiceCollection AddConversations(this IServiceCollection services) => services.AddScoped<ConversationApplication>();
+    public static IServiceCollection AddConversations(this IServiceCollection services) => services.AddScoped<ConversationApplication>()
+        .AddSingleton<ContextPolicy>().AddScoped<AdaptiveContextBuilder>().AddScoped<ConversationMemoryService>();
     public static void MapConversationEndpoints(this WebApplication app)
     {
+        app.MapAdaptiveContextEndpoints();
         app.MapGet("/api/conversations", (bool? includeArchived, ConversationApplication service, CancellationToken ct) => service.ListAsync(includeArchived ?? false, ct));
         app.MapPost("/api/conversations", (CreateConversationRequest request, ConversationApplication service, CancellationToken ct) => service.CreateAsync(request, ct));
         app.MapGet("/api/conversations/{id}", (string id, ConversationApplication service, CancellationToken ct) => service.RequireAsync(id, ct, true));

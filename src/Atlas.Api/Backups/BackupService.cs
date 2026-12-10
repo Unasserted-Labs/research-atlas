@@ -6,6 +6,7 @@ using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
 using Atlas.Api.Campaigns;
+using Atlas.Api.Context;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Backups;
@@ -35,7 +36,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             var campaignIds = campaigns.Select(c => c.Id).ToArray();
             return new
             {
-                FormatVersion = 5, ExportedAt = DateTime.UtcNow,
+                FormatVersion = 6, ExportedAt = DateTime.UtcNow,
                 State = new
                 {
                     Workspace = workspace, Nodes = nodes,
@@ -44,6 +45,8 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                     Provider = engine.Info
                 },
                 Conversations = await db.Conversations.AsNoTracking().Where(c => c.WorkspaceId == workspace.Id).OrderBy(c => c.CreatedAt).ToListAsync(ct),
+                ChatAttachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.WorkspaceId == workspace.Id).OrderBy(a => a.CreatedAt).ToListAsync(ct),
+                ConversationMemories = await db.Set<ConversationMemory>().AsNoTracking().Where(m => m.WorkspaceId == workspace.Id).ToListAsync(ct),
                 Campaigns = campaigns,
                 CampaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignIds.Contains(s.CampaignId)).ToListAsync(ct),
                 CampaignTasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => campaignIds.Contains(t.CampaignId)).ToListAsync(ct),
@@ -81,7 +84,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             .Concat(snapshot.Imports.Select(i => i.Id)).Concat(snapshot.Calls.Select(c => c.Id)).Concat(snapshot.Relations.Select(r => r.Id))
             .Concat(snapshot.EvidenceLinks.Select(l => l.Id)).Concat(snapshot.TreeChanges.Select(h => h.Id)).Concat(snapshot.OrganizationPreviews.Select(p => p.Id))
             .Concat(snapshot.Goals.Select(g => g.Id)).Concat(snapshot.Activities.Select(a => a.Id)).Concat(snapshot.GoalLinks.Select(l => l.Id)).Concat(snapshot.Conversations.Select(c => c.Id))
-            .Concat(CampaignBackupValidation.Ids(snapshot))) Register(id);
+            .Concat(CampaignBackupValidation.Ids(snapshot)).Concat(ContextBackupValidation.Ids(snapshot))) Register(id);
         string Map(string id) => ids.TryGetValue(id, out var mapped) ? mapped : throw AtlasProblem.Invalid("The backup contains an unresolved internal reference.");
         string? Maybe(string? id) => id is null ? null : Map(id);
 
@@ -210,12 +213,14 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             }
         }
         CampaignBackupValidation.Remap(snapshot, Map);
+        ContextBackupValidation.Remap(snapshot, Map);
         NormalizeDates(snapshot);
         await runtime.Writes.WaitAsync(ct);
         try
         {
             db.Workspaces.Add(workspace); db.Nodes.AddRange(snapshot.Nodes); db.Conversations.AddRange(snapshot.Conversations);
             db.AddRange(CampaignBackupValidation.Records(snapshot));
+            db.AddRange(ContextBackupValidation.Records(snapshot));
             db.Proposals.AddRange(snapshot.Proposals); db.Jobs.AddRange(snapshot.Jobs); db.Messages.AddRange(snapshot.Messages);
             db.Imports.AddRange(snapshot.Imports); db.Calls.AddRange(snapshot.Calls); db.NodeRelations.AddRange(snapshot.Relations);
             db.EvidenceLinks.AddRange(snapshot.EvidenceLinks); db.TreeChanges.AddRange(snapshot.TreeChanges);
@@ -258,6 +263,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
         records.AddRange(snapshot.Proposals); records.AddRange(snapshot.Jobs); records.AddRange(snapshot.Messages); records.AddRange(snapshot.Imports);
         records.AddRange(snapshot.Conversations); records.AddRange(snapshot.Goals); records.AddRange(snapshot.Activities); records.AddRange(snapshot.GoalLinks);
         records.AddRange(CampaignBackupValidation.Records(snapshot));
+        records.AddRange(ContextBackupValidation.Records(snapshot));
         records.AddRange(snapshot.Calls); records.AddRange(snapshot.Relations); records.AddRange(snapshot.EvidenceLinks); records.AddRange(snapshot.TreeChanges); records.AddRange(snapshot.OrganizationPreviews);
         foreach (var record in records)
             foreach (var property in record.GetType().GetProperties().Where(p => p.CanWrite && (p.PropertyType == typeof(DateTime) || p.PropertyType == typeof(DateTime?))))

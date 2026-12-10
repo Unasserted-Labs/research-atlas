@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Atlas.Api.Integrations;
 
 public record AgentCampaignRequest(string IdempotencyKey, string? NodeId, string Title, string Objective,
-    CampaignBudgetRequest? Budget = null);
+    CampaignBudgetRequest? Budget = null, string? ContextProfile = null);
 public record AgentExperimentRequest(string IdempotencyKey, string? NodeId, string Title, string Question,
     string Setup, string Procedure, string ExpectedOutcome, string ObservedOutcome, string Outcome,
     string[]? ArtifactUrls = null, string? CodeRevision = null, string? Limitations = null, string? CampaignId = null);
@@ -26,7 +26,8 @@ public sealed partial class AgentApplication
         var normalized = request with
         {
             Title = InputRules.Text(request.Title, "Research title", 160),
-            Objective = InputRules.Text(request.Objective, "Research objective", 16000), Budget = budget
+            Objective = Atlas.Api.Context.ContextPolicy.Message(request.Objective), Budget = budget,
+            ContextProfile = Atlas.Api.Context.ContextPolicy.ProfileId(request.ContextProfile)
         };
         // A tool call only requests a campaign. Owner review authorizes its initial planning call.
         return SubmitAsync(grant, request.IdempotencyKey, request.NodeId, "requestResearch", "campaign", normalized, ct);
@@ -75,7 +76,7 @@ public sealed partial class AgentApplication
             var items = WithinBudget(campaigns.Select(c => new
             {
                 c.Id, c.ScopeNodeId, Objective = Snippet(c.Objective, 800), c.Status, c.Phase, c.Version,
-                c.ModelCallsUsed, c.MaxModelCalls, c.UpdatedAt, ObjectiveShortened = c.Objective.Length > 800
+                c.ModelCallsUsed, c.MaxModelCalls, c.ContextProfile, c.UpdatedAt, ObjectiveShortened = c.Objective.Length > 800
             }), 20, ContextBudget() - 1024);
             return new { Campaigns = items, Truncated = campaigns.Count > items.Length,
                 Notice = "Saved research objectives in the current grant scope. Select an ID for status or an evidence-backed implementation brief. Creating a new coding chat does not restart these objectives." };
@@ -93,7 +94,7 @@ public sealed partial class AgentApplication
             Summary = Snippet(t.Summary, 800), t.CreatedAt, t.StartedAt, t.CompletedAt }), 50, contentBudget * 3 / 10);
         return new
         {
-            campaign.Id, campaign.ScopeNodeId, Objective = objective, campaign.Version, campaign.Status, campaign.Phase,
+            campaign.Id, campaign.ScopeNodeId, Objective = objective, campaign.Version, campaign.Status, campaign.Phase, campaign.ContextProfile,
             Summary = summary,
             Budget = new { campaign.ModelCallsUsed, campaign.MaxModelCalls, campaign.ResearchCallsUsed, campaign.MaxResearchCalls,
                 campaign.TasksCompleted, campaign.MaxTasks, campaign.ActiveSeconds, campaign.MaxDurationMinutes },

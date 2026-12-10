@@ -34,15 +34,25 @@ On Windows the command ends in `ResearchAtlas.exe`. A development build may use 
 
 ## Capabilities and tools
 
-The adapter exposes **12 tools**. The five campaign-oriented tools are `get_topic`, `start_research`, `get_research_status`, `get_research_result`, and `submit_experiment`; the seven existing tools remain available.
+The adapter exposes **22 tools**. Ten focused knowledge reads supplement the existing research, campaign and submission tools. Reads never generate summaries, start research, browse, execute code or incur Atlas model calls.
 
 | Capability | Tool | Behavior |
 | --- | --- | --- |
+| `read` | `get_workspace_summary` | Returns the saved workspace brief and freshness/coverage. Requires a grant covering the entire active workspace. Missing or stale summaries return their status, without triggering AI. |
+| `read` | `get_topic_summary` | Returns a fresh saved brief for a fully accessible topic subtree, including provenance references and coverage. |
+| `read` | `list_subtopics` | Pages through immediate child topics inside the current grant. |
+| `read` | `search_knowledge` | Searches saved records in an allowed topic with bounded results and explicit omissions. |
+| `read` | `get_findings` | Pages through findings and their original IDs under an allowed topic. |
+| `read` | `get_finding` | Reads a bounded range from one accessible finding, retaining its kind, confidence and source IDs. |
+| `read` | `get_source` | Reads a bounded range of one accessible stored source excerpt and its provenance. It does not fetch the URL. |
+| `read` | `get_import_excerpt` | Reads original imported Markdown only within an accessible source's recorded line span. It does not expose the rest of that import or neighboring topics. |
+| `read` | `get_experiments` | Pages through saved experiments and benchmarks, preserving recorded outcomes and limitations. |
+| `read` | `get_decisions` | Pages through decisions, rejected approaches and contradictions. |
 | `read` | `search_research` | Searches saved topic text, findings, and citation excerpts in the granted subtree. |
 | `read` | `get_research` | Returns bounded context for the granted root or a narrower topic, with provenance IDs and explicit truncation. |
 | `read` | `get_topic` | Returns a saved topic and evidence ranked for an optional `question`; omitting `nodeId` uses the grant root. It performs no model call or web search. |
 | `read` | `get_citation` | Returns one accessible saved citation, its URL, excerpt, origin, and imported line range where available. It does not fetch the URL. |
-| `requestResearch` | `start_research` | Saves a durable objective and proposed budget as a `pendingReview` request. Owner acceptance creates its conversation and campaign together and authorizes initial planning. The tool call itself starts no research. |
+| `requestResearch` | `start_research` | Saves a complete objective, proposed budget and context profile as a `pendingReview` request after validating that the objective fits. Owner acceptance creates its conversation and campaign together and authorizes initial planning. The tool call itself starts no research. |
 | `read` | `get_research_status` | Lists saved objectives within the grant, or returns one campaign's status, tasks, scope decisions, pending approval count, budgets and reported usage. |
 | `read` | `get_research_result` | Returns a saved synthesis, prototype brief, open questions and source references. `ready: false` identifies a campaign that has not reached a stopping outcome. |
 | `requestResearch` | `request_investigation` | Saves a durable request and a pending research proposal. A person must approve the proposal before any research starts. |
@@ -59,9 +69,11 @@ Investigations report pending approval, the human decision, then the status of t
 
 Research, topic and campaign responses use a configurable aggregate character allowance: `Integrations__ContextCharacters`, default **32,000**, constrained to **8,000–64,000**. Responses measure encoded content or serialized records and disclose truncation and omissions. Campaign results include at most 32 cited source IDs, 30 source records and 12 open questions, subject to that shared allowance. Some referenced source records can be omitted while their IDs remain available for `get_citation`. Narrow the topic, supply a specific question, or inspect a citation instead of repeatedly requesting the whole workspace. A shortened answer does not establish that omitted research is absent.
 
+For progressive reads, start with the appropriate summary, inspect child topics or search results, then retrieve relevant findings and original sources. Summaries are derived orientation; freshness does not establish that a claim is true. Single-record reads accept `offset` and `length` (at most 8,000 UTF-16 characters) and report the next offset and remaining coverage. `get_import_excerpt` offsets are relative to the source's authorized original line span. A response exceeding the aggregate allowance is rejected with a request to narrow it; it is not silently shortened. Every read rechecks the current grant and active tree, including topic moves and archived ancestors. Private chat messages, conversation memories and temporary attachments are never exposed through these tools.
+
 ## Research-to-code workflow
 
-1. **Reuse existing research.** Use `get_research_status` to find an existing objective, then `search_research`, `get_topic` and `get_citation` to inspect relevant saved knowledge. A new coding session does not require a new campaign. Ordinary tool reads do not make AI or web requests.
+1. **Reuse existing research.** Use `get_research_status` to find an existing objective, then `get_topic_summary`, `list_subtopics` or `search_knowledge` to orient the investigation. Read relevant findings, experiments and sources as needed. A new coding session does not require a new campaign. Ordinary tool reads do not make AI or web requests.
 2. **Request a concrete objective.** If a material uncertainty remains, call `start_research` with an understandable title, objective, optional topic ID, explicit limits and a stable `idempotencyKey`. Keep the returned request ID. At this point there is a reviewable request, with no research conversation, task, model call or automatic approval created by the request.
 3. **The owner accepts the request in Atlas.** Acceptance atomically creates an independent Research conversation and a campaign. Atlas first reviews saved knowledge and can propose meaningful new research areas. Use `get_request` to retrieve the `campaignId`; subsequent reads can use that campaign directly.
 4. **The owner approves an area.** Review its explanation, boundaries, expected outcome and routine-task allowance in the campaign. A scope discussion can explain the decision without granting permission. Approval allows bounded tasks inside that area to proceed autonomously; each routine task does not require another click. Expanding into a new area or increasing the authorized budget requires an owner decision.
@@ -71,6 +83,8 @@ Research, topic and campaign responses use a configurable aggregate character al
 8. **The owner reviews the report and explicitly resumes research.** Acceptance saves the experiment with low confidence and an agent-reported, unverified label. It does not execute code, retrieve artifacts, validate the claim, or launch another research call. The owner can then resume or redirect the campaign in Atlas to reconsider its evidence and remaining uncertainty. Existing call usage is retained; more budget requires an explicit increase.
 
 The default `start_research` allowance is **12 model calls, 6 research calls, 8 tasks and 30 active minutes**. The owner reviews this allowance with the request. At least two model calls are reserved in the allowed configuration for planning and synthesis. These are campaign caps in addition to existing workspace limits. A research call may perform several searches; the call limit is not an exact search count, token allowance or currency estimate. Reported input/output tokens and search calls are observed usage where supplied by the provider. Missing usage is unknown, not zero. Read-only MCP queries do not consume the campaign allowance.
+
+`start_research` also accepts `contextProfile`: `economy`, `balanced` (default), `extended`, or `maximum` when model capacity is configured. These are estimated per-request input allowances, separately reviewed from the call count. Objectives retain up to 100,000 characters verbatim; an objective that cannot fit its selected allowance is rejected before entering the review queue. Acceptance validates it again against the current provider and workspace instructions. The owner can pause a campaign, change its context profile in **Campaign limits**, and explicitly resume without rewriting its objective. See [adaptive context](adaptive-context.md) for capacity configuration and estimates.
 
 In Demo mode the workflow and saved records are real, but research answers and prototype suggestions are illustrative. Choose a configured live provider before relying on generated investigations as source-backed research.
 
@@ -133,12 +147,12 @@ Mobile access, push notifications, QR pairing and secure remote tunnels are defe
 
 ## Development and checks
 
-The focused suite contains 19 tests: 14 integration-boundary/stdio cases and five campaign/experiment cases. It exercises a real second TCP listener and an official MCP SDK client that launches `Atlas.Api --mcp`, lists all 12 tools, reads saved topics/status and rejects research requests without the required capability. Checks cover missing and malformed credentials, forbidden owner routes, scope selection, revocation, evidence links, durable idempotency across restart, human review, provenance, context limits, and request/job association. Campaign tests additionally cover atomic acceptance failure, concurrent acceptance, scope changes after research, unverified failed experiments without automatic calls, and encoded response limits. These tests use synthetic data and controlled providers; they do not establish live model research quality. The packaging smoke check separately copies the published executable into a clean directory, loads embedded UI assets, creates a workspace, and verifies persistence after restart.
+The focused suites exercise a real second TCP listener and an official MCP SDK client that launches `Atlas.Api --mcp`, lists all 22 tools, reads saved topics/status and rejects research requests without the required capability. Checks cover missing and malformed credentials, forbidden owner routes, scope selection, revocation, evidence links, durable idempotency across restart, human review, provenance, context limits, and request/job association. Progressive-read cases additionally cover archived ancestors, changed scopes, source-authorized import ranges, narrow-grant summary restrictions and malformed arguments. Campaign tests cover atomic acceptance failure, concurrent acceptance, scope changes after research, unverified failed experiments without automatic calls, and encoded response limits. These tests use synthetic data and controlled providers; they do not establish live model research quality. The packaging smoke check separately copies the published executable into a clean directory, loads embedded UI assets, creates a workspace, and verifies persistence after restart.
 
 Run the focused suite with a .NET 10 SDK:
 
 ```sh
-dotnet test tests/Atlas.Api.Tests --filter "FullyQualifiedName~IntegrationTests|FullyQualifiedName~AgentCampaignTests"
+dotnet test tests/Atlas.Api.Tests --filter "FullyQualifiedName~IntegrationTests|FullyQualifiedName~AgentCampaignTests|FullyQualifiedName~ProgressiveKnowledgeTests|FullyQualifiedName~AdaptiveCampaignContextTests"
 ```
 
 Official references:
