@@ -25,7 +25,7 @@ The file limit is **16 MiB of UTF-8 JSON**. Configured workspace node/depth limi
 | --- | --- |
 | Format 1 | Accepts earlier exports. Missing V0.2 ownership/category/budget fields are reconstructed from the existing tree. Original documents and provenance are preserved when present. Request reservations and structural history omitted by the old exporter cannot be reconstructed. |
 | Format 2 | Also preserves categories, archives, original budget attribution, request reservations, associations, and structural/organization history. |
-| Format 3 | Current exports. Also preserves research goals, shared proposal/goal links, origin messages, activity deliveries, exact new/reused result IDs, and import instruction versions/history. Older Atlas versions reject this format instead of silently discarding these records. |
+| Format 4 | Current exports. Also preserves research goals, shared proposal/goal links, origin messages, activity deliveries, exact new/reused result IDs, and import instruction versions/history. Older Atlas versions reject this format instead of silently discarding these records. |
 
 Unsupported versions fail validation. Existing source/claim labels are preserved as supplied; restore does not retrieve URLs, verify findings, or promote imported notes to verified evidence.
 
@@ -54,3 +54,5 @@ Restore endpoints use the supplied document and allocate a new workspace, regard
 Additive startup upgrades retain earlier SQL data and backfill workspace/budget membership. Keep an ordinary database backup before updating. PostgreSQL and SQLite stores are independent; export/restore creates an explicit portable workspace copy between them.
 
 The JSON file contains private research and conversations despite excluding credentials. Store and share it according to that research's sensitivity. Private input fixtures, tokens, and generated runtime data do not belong in the source repository.
+
+Independent conversations, their knowledge scopes, proposal discussions, typed chat references, and originating thread IDs are included in format 4. Older exports reconstruct the original per-node conversation grouping without creating research campaigns. See [conversations](conversations.md).

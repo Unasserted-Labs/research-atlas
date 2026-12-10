@@ -13,6 +13,7 @@ public sealed class GoalProposalLink
 
 public sealed class ResearchGoal
 {
+    public string? OriginConversationId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string WorkspaceId { get; set; } = "";
     public string OriginConversationNodeId { get; set; } = "";
@@ -28,6 +29,8 @@ public sealed class ResearchGoal
 /// EventKey makes repeated transitions idempotent. Status updates are never findings.</summary>
 public sealed class ResearchActivity
 {
+    public string? OriginConversationId { get; set; }
+    public string? ConversationId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string EventGroupId { get; set; } = "";
     public string EventKey { get; set; } = "";

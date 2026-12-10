@@ -1,6 +1,6 @@
 # Research requests, approvals, and results
 
-Atlas keeps a research request connected to the conversation that started it. A topic, its conversation, a proposed investigation, and a model run are separate records. This lets the interface show what was requested, what was approved, what is running, and what actually finished without treating a status message as a scientific finding.
+Atlas keeps a research request connected to the independent conversation that started it. Use Ask mode for ordinary study and discussion, or Research mode to propose further work. Multiple chats can use the same knowledge scope without sharing their conversation history. See [conversations](conversations.md). A topic, its conversation, a proposed investigation, and a model run are separate records. This lets the interface show what was requested, what was approved, what is running, and what actually finished without treating a status message as a scientific finding.
 
 ## From a question to inspectable results
 
@@ -78,4 +78,4 @@ All these requests use the selected workspace through `X-Atlas-Workspace`. The s
 
 Completed jobs expose `summary`, `contextTruncated`, `newFindingIds`, `newSourceIds`, `newNodeIds`, `proposalIds`, and corresponding `reusedFindingIds`, `reusedSourceIds`, `reusedNodeIds`, and `reusedProposalIds`. These arrays contain IDs of actual persisted records. Proposal IDs identify reviewable work, not permission to execute it.
 
-Format-3 [backups](backups.md) preserve goals, goal/proposal links, activity deliveries, exact run results, and versioned [import instructions](importing-research.md). Structured references are validated and remapped on restore; credentials and integration grant secrets are excluded.
+Format-4 [backups](backups.md) preserve goals, goal/proposal links, activity deliveries, exact run results, and versioned [import instructions](importing-research.md). Structured references are validated and remapped on restore; credentials and integration grant secrets are excluded.

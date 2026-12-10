@@ -4,19 +4,21 @@ A personal, locally hosted research system with multiple independent workspaces,
 
 ## The experience
 
-- **Left:** a collapsible workspace switcher and nested research topics with search and expandable branches.
-- **Center:** a compact scope header, interactive research map, typed evidence, proposal queues, import drafts, organization previews, and job activity. Drag to pan, scroll or pinch to zoom, use the zoom buttons, press **F** to fit, switch to list view, or drill into a node.
-- **Right:** a resizable conversation with the selected topic and its descendants. Expand it to the full workspace without losing its draft or reading position. Select **All research** to use the workspace-root conversation.
+Start **New chat** to create an independent conversation. **Ask** is the default: discuss, understand, or compare saved research without creating proposals or launching investigations. **Research** can propose work for approval. Conversations have names, explicit knowledge scopes, and persistent histories; browsing a different topic does not silently change an existing conversation's scope.
 
-Each workspace has its own root, research instructions, topics, evidence, conversations, imports, proposals, and execution history. Switching workspaces changes what you view; approved background research continues in its original workspace. Create, rename, archive, and restore workspaces through the switcher. An optional Agentic Research Systems example demonstrates a multi-level tree; every sample is labelled illustrative.
+- **Chat:** the primary view, with saved conversations in the collapsible sidebar. Copy messages or export the conversation as Markdown or JSON.
+- **Knowledge:** an interactive research map and typed evidence. Drag to pan, scroll or pinch to zoom, press **F** to fit, switch to list view, or drill into a node. Use **Chat about this topic** to start a new scoped conversation.
+- **Research progress:** proposals and causal activity show what was requested, what ran, and exactly which findings and sources were added or reused. Open a proposal to inspect its purpose and waiting age, or discuss it in an Ask conversation before deciding.
 
-The UI includes light, dark, and system themes, a neutral reading layout, explicit topic categories, and a map camera remembered per selected scope during the session. Display preferences and the provider connection are shared across workspaces. Topic selection and research data are workspace-specific.
+The chat remains available beside Knowledge and Research progress. Drag its divider to resize it or expand it to the full workspace. The sidebar, display theme, and layout preferences are adjustable.
 
-Ask a scoped chat to research a question to propose a new branch, or create one directly with **New research topic**. An agent-generated proposal never starts work until you approve it. Approved branches can propose further branches. **Saved for later**, **Approved**, and **Rejected** are persistent proposal queues. A saved proposal can return to review without starting work.
+Each workspace has its own root, instructions, topics, evidence, conversations, imports, proposals, and execution history. Create, rename, archive, and restore workspaces through the switcher. Switching workspaces changes the view; already approved background research remains in its original workspace. The optional Agentic Research Systems example is explicitly illustrative.
 
-Research updates return to the conversation that requested them. The timeline shows queued/running/finished/failed work, the research summary, exact new and reused findings and sources, map changes, and related follow-up proposals. A proposal explains its topic, why the current objective needs it, and the expected outcome. Follow-up research retains its original objective instead of becoming an unexplained branch.
+**Saved for later**, **Approved**, and **Rejected** remain separate persistent proposal queues. Saving a proposal does not start work. Approved research reports back to the conversation that requested it, including the summary, new and reused evidence, map changes, and follow-up proposals.
 
-See [workspace layout controls](docs/workspace-layout.md) and [research workflow](docs/research-workflow.md).
+Existing node-based chat histories are preserved as named conversations during the additive migration. Workspace backups preserve conversation identities, scopes, messages, and causal research references; older backup formats remain supported.
+
+See [conversations](docs/conversations.md), [workspace layout controls](docs/workspace-layout.md), and [research workflow](docs/research-workflow.md).
 
 **On first launch, the provider is Demo.** It makes no AI or web requests. It demonstrates the actual persistent application workflow with explicitly illustrative responses. Select a live provider to conduct research; later launches restore your saved provider choice.
 

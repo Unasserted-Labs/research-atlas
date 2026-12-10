@@ -5,7 +5,7 @@ using Atlas.Api.Organization;
 
 namespace Atlas.Api.Data;
 
-public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(options)
+public sealed partial class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(options)
 {
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
@@ -27,6 +27,7 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
     public DbSet<Proposal> Proposals => Set<Proposal>();
     public DbSet<ResearchJob> Jobs => Set<ResearchJob>();
     public DbSet<ChatMessage> Messages => Set<ChatMessage>();
+    public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ModelCall> Calls => Set<ModelCall>();
     public DbSet<MarkdownImport> Imports => Set<MarkdownImport>();
     public DbSet<NodeRelation> NodeRelations => Set<NodeRelation>();
@@ -59,8 +60,10 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
         model.Entity<ModelCall>().HasIndex(x => x.BudgetRootId);
         ConfigureArray(model.Entity<Finding>().Property(x => x.SourceIds));
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.Citations));
+        ConfigureArray(model.Entity<ChatMessage>().Property(x => x.ProposalIds));
+        model.Entity<ChatMessage>().HasIndex(x => new { x.ConversationId, x.CreatedAt });
         ConfigureArray(model.Entity<ChatMessage>().Property(x => x.ScopeNodeIds));
-        model.Entity<ChatMessage>().HasIndex(x => new { x.NodeId, x.ClientRequestId }).IsUnique().HasFilter("\"ClientRequestId\" IS NOT NULL AND \"Role\" = 'user'");
+        model.Entity<ChatMessage>().HasIndex(x => new { x.ConversationId, x.ClientRequestId }).IsUnique().HasFilter("\"ClientRequestId\" IS NOT NULL AND \"Role\" = 'user'");
         model.Entity<ResearchJob>().HasIndex(x => new { x.NodeId, x.Kind, x.RequestId }).IsUnique().HasFilter("\"RequestId\" IS NOT NULL");
         ConfigureArray(model.Entity<ResearchJob>().Property(x => x.NewFindingIds));
         ConfigureArray(model.Entity<ResearchJob>().Property(x => x.NewSourceIds));

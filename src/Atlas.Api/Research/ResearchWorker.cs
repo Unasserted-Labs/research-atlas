@@ -179,7 +179,7 @@ public sealed class ResearchWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 node.Findings.Add(saved); newFindings.Add(saved.Id);
             }
             var proposed = await scope.ServiceProvider.GetRequiredService<ProposalService>().AppendPendingAsync(node, output.Proposals, ct,
-                origin: new(job.GoalId, job.OriginMessageId, job.OriginConversationNodeId ?? node.Id, job.Id, job.RequestId, "research"));
+                origin: new(job.GoalId, job.OriginMessageId, job.OriginConversationNodeId ?? node.Id, job.Id, job.RequestId, "research", job.OriginConversationId));
             node.Summary = Bound(output.Summary, 12000); node.Status = "complete"; node.UpdatedAt = DateTime.UtcNow;
             job.Status = "completed"; job.CompletedAt = DateTime.UtcNow; job.Summary = node.Summary; job.ContextTruncated = contextTruncated;
             job.NewFindingIds = newFindings.ToArray(); job.NewSourceIds = newSources.ToArray();
@@ -202,7 +202,7 @@ public sealed class ResearchWorker(IServiceScopeFactory scopes, WorkRuntime runt
             if (job.Status != "running") return;
             var node = await db.Nodes.SingleAsync(n => n.Id == job.NodeId, ct);
             var proposed = await scope.ServiceProvider.GetRequiredService<ProposalService>().AppendPendingAsync(node, output.Proposals, ct,
-                origin: new(job.GoalId, job.OriginMessageId, job.OriginConversationNodeId ?? node.Id, job.Id, job.RequestId, "assessment"));
+                origin: new(job.GoalId, job.OriginMessageId, job.OriginConversationNodeId ?? node.Id, job.Id, job.RequestId, "assessment", job.OriginConversationId));
             job.Summary = Bound(output.Content, 12000); job.ContextTruncated = context.Truncated;
             job.ReusedSourceIds = (output.CitedSourceIds ?? []).Where(context.AllowedSourceIds.Contains).Distinct().ToArray();
             if (context.Truncated) job.Summary += "\nCoverage: this assessment used a bounded portion of saved knowledge. Some evidence was omitted; it is not an exhaustive review.";

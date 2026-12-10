@@ -306,6 +306,27 @@ public sealed class ProviderTests
         Assert.NotEmpty(proposal.TopicExplanation); Assert.NotEmpty(proposal.ParentRelevance); Assert.NotEmpty(proposal.ExpectedOutcome); Assert.NotEmpty(proposal.EvidenceGap);
     }
 
+    [Fact]
+    public async Task Ask_transport_uses_no_search_and_filters_unapproved_work_and_invented_review_references()
+    {
+        using var fixture = new AuthFixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = fixture.Directory, ["OpenAI:ApiKey"] = "test-api-key" }).Build();
+        var settings = new ProviderSettings(config); settings.Update("openai", "test-model");
+        var handler = new StubHandler(async request =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.False(body.RootElement.TryGetProperty("tools", out _));
+            Assert.Contains("ConversationMode=ask", body.RootElement.GetProperty("instructions").GetString());
+            var output = new ChatOutput("The existing request needs review.", [], [new("Unauthorized", "New work?", "Model mistake")], ["saved-approval", "invented-approval"]);
+            return Sse(new { type = "response.output_text.delta", delta = JsonSerializer.Serialize(output) },
+                new { type = "response.completed", response = new { output = Array.Empty<object>() } });
+        });
+        var engine = new ResearchEngine(settings, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)));
+        var result = await engine.ChatAsync(new("What needs approval?", "", "APPROVAL [saved-approval] Real pending work", [], "ask"), default);
+        Assert.Empty(result.Proposals!); Assert.Equal(["saved-approval"], result.ProposalIds);
+    }
+
     private static HttpResponseMessage Sse(params object[] events) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(string.Join("", events.Select(x => "data: " + JsonSerializer.Serialize(x) + "\n\n")), Encoding.UTF8, "text/event-stream")

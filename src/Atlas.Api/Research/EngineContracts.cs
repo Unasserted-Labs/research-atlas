@@ -6,9 +6,9 @@ public record SuggestedTopic(string Title, string Question, string Rationale, st
     string ParentRelevance = "", string ExpectedOutcome = "", string EvidenceGap = "", int Priority = 3, string? ParentNodeId = null);
 public record ResearchInput(string Title, string Question, string Instructions, string Context);
 public record ResearchOutput(string Summary, IReadOnlyList<EvidenceSource> Sources, IReadOnlyList<EvidenceFinding> Findings, IReadOnlyList<SuggestedTopic> Proposals);
-public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History);
+public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History, string Mode = "research");
 public record ChatTurn(string Role, string Content);
-public record ChatOutput(string Content, IReadOnlyList<string> CitedSourceIds, IReadOnlyList<SuggestedTopic>? Proposals = null);
+public record ChatOutput(string Content, IReadOnlyList<string> CitedSourceIds, IReadOnlyList<SuggestedTopic>? Proposals = null, IReadOnlyList<string>? ProposalIds = null);
 public record EngineInfo(string Mode, string Label, bool Configured, string Detail, string Model);
 public interface IResearchEngine
 {

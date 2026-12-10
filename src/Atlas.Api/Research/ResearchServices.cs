@@ -231,12 +231,13 @@ public static class InputRules
 public sealed class ProposalService(AtlasDb db, ResearchLimits limits)
 {
     public async Task<IReadOnlyList<Proposal>> AppendPendingAsync(ResearchNode parent, IReadOnlyList<SuggestedTopic>? suggestions,
-        CancellationToken ct, int? maximum = null, bool preserveAtDepthLimit = false, ProposalOrigin? origin = null)
+        CancellationToken ct, int? maximum = null, bool preserveAtDepthLimit = false, ProposalOrigin? origin = null, IReadOnlyList<string>? scopeRootIds = null)
     {
         if (suggestions is null) return [];
         var workspaceNodes = (await db.Nodes.Where(n => n.WorkspaceId == parent.WorkspaceId).ToListAsync(ct))
             .Concat(db.Nodes.Local.Where(n => n.WorkspaceId == parent.WorkspaceId)).Append(parent).DistinctBy(n => n.Id).ToArray();
-        var allowed = ContextBuilder.Descendants(workspaceNodes, parent.Id).Where(n => n.ArchivedAt is null).ToDictionary(n => n.Id);
+        var allowed = (scopeRootIds ?? [parent.Id]).SelectMany(root => ContextBuilder.Descendants(workspaceNodes, root))
+            .Where(n => n.ArchivedAt is null).DistinctBy(n => n.Id).ToDictionary(n => n.Id);
         var allowedIds = allowed.Keys.ToArray();
         var existing = (await db.Proposals.Where(p => allowedIds.Contains(p.ParentNodeId)).ToListAsync(ct))
             .Concat(db.Proposals.Local.Where(p => allowedIds.Contains(p.ParentNodeId))).DistinctBy(p => p.Id).ToList();
@@ -258,6 +259,7 @@ public sealed class ProposalService(AtlasDb db, ResearchLimits limits)
             {
                 var proposal = new Proposal
                 {
+                    ReviewRequestedAt = DateTime.UtcNow, StatusChangedAt = DateTime.UtcNow,
                     ParentNodeId = target.Id, Title = Bound(suggestion.Title, 160), Question = question,
                     Rationale = Bound(suggestion.Rationale, 2000), Status = "pending",
                     TopicExplanation = Bound(string.IsNullOrWhiteSpace(suggestion.TopicExplanation) ? $"Understand {suggestion.Title.Trim()} in the context of this research." : suggestion.TopicExplanation, 2000),
@@ -265,7 +267,7 @@ public sealed class ProposalService(AtlasDb db, ResearchLimits limits)
                     ExpectedOutcome = Bound(string.IsNullOrWhiteSpace(suggestion.ExpectedOutcome) ? question : suggestion.ExpectedOutcome, 2000),
                     EvidenceGap = Bound(string.IsNullOrWhiteSpace(suggestion.EvidenceGap) ? suggestion.Rationale : suggestion.EvidenceGap, 2000),
                     Priority = Math.Clamp(suggestion.Priority, 1, 5), Origin = origin?.Origin ?? "suggested",
-                    GoalId = origin?.GoalId, OriginMessageId = origin?.MessageId, OriginConversationNodeId = origin?.ConversationNodeId ?? parent.Id,
+                    OriginConversationId = origin?.OriginConversationId, GoalId = origin?.GoalId, OriginMessageId = origin?.MessageId, OriginConversationNodeId = origin?.ConversationNodeId ?? parent.Id,
                     OriginJobId = origin?.JobId, OriginRequestId = origin?.RequestId
                 };
                 db.Proposals.Add(proposal); existing.Add(proposal); result.Add(proposal);
