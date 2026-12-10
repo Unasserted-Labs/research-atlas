@@ -6,14 +6,19 @@ export type ConversationMode = 'ask' | 'research';
 export interface Conversation {
   id: string; workspaceId: string; title: string; mode: ConversationMode; scopeNodeIds: string[];
   proposalId?: string | null; legacyNodeId?: string | null; createdAt: string; updatedAt: string; archivedAt?: string | null; contextProfile?: ContextProfile;
+  parentConversationId?: string | null; originMessageId?: string | null;
 }
 export interface ConversationSettings { title?: string; mode?: ConversationMode; scopeNodeIds?: string[]; archived?: boolean; contextProfile?: ContextProfile }
 export const conversationsApi = {
+  read: (id: string) => request<Conversation>(`/conversations/${id}`),
   list: (signal?: AbortSignal) => request<Conversation[]>('/conversations', { signal }),
   create: (body: ConversationSettings & { proposalId?: string }) => request<Conversation>('/conversations', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, body: ConversationSettings) => request<Conversation>(`/conversations/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   messages: (id: string, signal?: AbortSignal) => request<ChatMessage[]>(`/conversations/${id}/messages`, { signal }),
-  send: (id: string, content: string, includeRelated: boolean, requestId: string, contextProfile?: ContextProfile, attachments?: TextAttachmentInput[]) => request<{ user: ChatMessage; assistant: ChatMessage }>(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify({ content, includeRelated, requestId, contextProfile, attachments }) }),
+  send: (id: string, content: string, includeRelated: boolean, requestId: string, contextProfile?: ContextProfile, attachments?: TextAttachmentInput[]) => request<{ user: ChatMessage; assistant: ChatMessage }>(`/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify({ content, includeRelated, requestId, contextProfile, attachments, unified: true }) }),
+  branch: (id: string, body: { title?: string; scopeNodeIds?: string[]; messageId?: string }) => request<Conversation>(`/conversations/${id}/branches`, { method: 'POST', body: JSON.stringify(body) }),
+  shareToParent: (id: string, messageId: string, requestId: string) => request<{ conversationId: string; message: ChatMessage; reused: boolean }>(`/conversations/${id}/share-to-parent`, { method: 'POST', body: JSON.stringify({ messageId, requestId }) }),
+  researchAction: (id: string, messageId: string, dismiss = false) => request<{ message: ChatMessage; research: import('./campaignsApi').CampaignDetail | null; reused: boolean }>(`/conversations/${id}/messages/${messageId}/research-action`, { method: 'POST', body: JSON.stringify({ dismiss }) }),
   scope: (id: string, includeRelated: boolean, signal?: AbortSignal) => request<Scope>(`/conversations/${id}/scope?includeRelated=${includeRelated}`, { signal }),
   activity: (id: string, signal?: AbortSignal) => request<ResearchActivity[]>(`/conversations/${id}/activity`, { signal }),
   export: async (id: string, format: 'md' | 'json') => {

@@ -57,7 +57,7 @@ internal static class ContextBackupValidation
                     throw AtlasProblem.Invalid("A chat context report references a missing or foreign original document.");
         }
         if (data.ConversationMemories.Count > 0) data.Warnings.Add("Conversation memories are retained for reference but invalidated on restore. No compaction or model calls are started.");
-        data.Warnings.Add("Derived research summary caches and automatic-maintenance permissions are not restored; original research and chat documents are preserved.");
+        data.Warnings.Add("Derived summaries and global settings are not imported. Original research and documents are preserved; the application's current global memory settings apply to this workspace. Research investigations and pending chat actions never restart from a backup.");
     }
 
     public static void Remap(BackupSnapshot data, Func<string, string> map)

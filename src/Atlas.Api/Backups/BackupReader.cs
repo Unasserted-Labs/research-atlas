@@ -7,6 +7,7 @@ using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
 using Atlas.Api.Campaigns;
 using Atlas.Api.Context;
+using Atlas.Api.Conversations;
 
 namespace Atlas.Api.Backups;
 
@@ -23,7 +24,7 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is not (1 or 2 or 3 or 4 or 5 or 6)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 6.");
+            if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 7.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
@@ -50,6 +51,11 @@ internal static class BackupReader
             var nodeValues = Required(state, "nodes").EnumerateArray().ToArray();
             if (version >= 5) RequireFields(value, "campaigns", "campaignScopes", "campaignTasks", "campaignEvents", "campaignConversations");
             if (version >= 6) RequireFields(value, "chatAttachments", "conversationMemories");
+            if (version >= 7)
+            {
+                Required(value, "conversationShares");
+                foreach (var conversation in Array(value, "conversations")) RequireFields(conversation, "parentConversationId", "originMessageId");
+            }
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -62,6 +68,7 @@ internal static class BackupReader
                 Proposals = Records<Proposal>(Array(state, "proposals")), Jobs = Records<ResearchJob>(Array(state, "jobs")),
                 Messages = Records<ChatMessage>(Array(value, "messages")),
                 Conversations = Records<Conversation>(Array(value, "conversations")),
+                ConversationShares = Records<ConversationShare>(Array(value, "conversationShares")),
                 ChatAttachments = Records<ChatAttachment>(Array(value, "chatAttachments")),
                 ConversationMemories = Records<ConversationMemory>(Array(value, "conversationMemories")),
                 Campaigns = Records<ResearchCampaign>(Array(value, "campaigns")), CampaignScopes = Records<CampaignScope>(Array(value, "campaignScopes")),
@@ -150,7 +157,7 @@ internal static class BackupReader
             .Concat(data.Imports.Select(i => i.Id)).Concat(data.Calls.Select(c => c.Id)).Concat(data.Relations.Select(r => r.Id))
             .Concat(data.EvidenceLinks.Select(l => l.Id)).Concat(data.TreeChanges.Select(h => h.Id)).Concat(data.OrganizationPreviews.Select(p => p.Id))
             .Concat(data.Goals.Select(g => g.Id)).Concat(data.Activities.Select(a => a.Id)).Concat(data.GoalLinks.Select(l => l.Id)).Concat(data.Conversations.Select(c => c.Id))
-            .Concat(CampaignBackupValidation.Ids(data)).Concat(ContextBackupValidation.Ids(data))) Unique(id);
+            .Concat(CampaignBackupValidation.Ids(data)).Concat(ContextBackupValidation.Ids(data)).Concat(data.ConversationShares.Select(s => s.Id))) Unique(id);
         var nodes = data.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(data.Workspace.RootNodeId) || !nodes.TryGetValue(data.Workspace.RootNodeId, out var root) || root.ParentId is not null || root.Kind != "workspace"
             || data.Nodes.Count(n => n.ParentId is null || n.Kind == "workspace") != 1)

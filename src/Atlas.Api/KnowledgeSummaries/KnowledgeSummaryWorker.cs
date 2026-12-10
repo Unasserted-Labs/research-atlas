@@ -16,13 +16,18 @@ public sealed class KnowledgeSummaryRuntime
         foreach (var item in active.Values.Where(v => v.WorkspaceId == workspaceId && v.Automatic))
             try { item.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
     }
+    public void CancelAllAutomatic()
+    {
+        foreach (var item in active.Values.Where(v => v.Automatic))
+            try { item.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
+    }
 }
 
 /// <summary>One maintenance call at a time. Ordinary reads never enqueue work. A saved
 /// opt-in permits bounded upkeep, but never replay of a failed/interrupted attempt.</summary>
 public sealed class KnowledgeSummaryWorker(IServiceScopeFactory scopes, WorkRuntime runtime,
     KnowledgeSummaryRuntime summaryRuntime, KnowledgeSummaryLimits limits, ResearchLimits researchLimits,
-    ILogger<KnowledgeSummaryWorker> logger) : BackgroundService
+    ILogger<KnowledgeSummaryWorker> logger, Atlas.Api.Settings.GlobalSettingsStore? global = null) : BackgroundService
 {
     private readonly DateTime startupTime = DateTime.UtcNow;
     private readonly Dictionary<string, (string Revision, DateTime Seen)> observed = new();
@@ -76,8 +81,14 @@ public sealed class KnowledgeSummaryWorker(IServiceScopeFactory scopes, WorkRunt
         try
         {
             if (!engine.Info.Configured) return;
-            var settings = await db.Set<KnowledgeSummarySettings>().AsNoTracking().Where(s => s.AutoRefresh
-                && db.Workspaces.Any(w => w.Id == s.WorkspaceId && w.ArchivedAt == null)).OrderBy(s => s.WorkspaceId).ToListAsync(ct);
+            if (global is not null && !global.Current.Memory.AutomaticSummaries) return;
+            var settings = global is null
+                ? await db.Set<KnowledgeSummarySettings>().AsNoTracking().Where(s => s.AutoRefresh
+                    && db.Workspaces.Any(w => w.Id == s.WorkspaceId && w.ArchivedAt == null)).OrderBy(s => s.WorkspaceId).ToListAsync(ct)
+                : (await db.Workspaces.AsNoTracking().Where(w => w.ArchivedAt == null)
+                    .OrderBy(w => db.Set<KnowledgeSummaryRun>().Where(r => r.WorkspaceId == w.Id).Max(r => (DateTime?)r.CreatedAt)).ThenBy(w => w.Id)
+                    .Select(w => w.Id).ToListAsync(ct)).Select(id => new KnowledgeSummarySettings
+                    { WorkspaceId = id, AutoRefresh = true, Provider = engine.Info.Mode, Model = engine.Info.Model }).ToList();
             foreach (var setting in settings)
             {
                 if (setting.Provider != engine.Info.Mode || setting.Model != engine.Info.Model) continue;
@@ -125,8 +136,9 @@ public sealed class KnowledgeSummaryWorker(IServiceScopeFactory scopes, WorkRunt
                 var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
                 if (!engine.Info.Configured || engine.Info.Mode != run.Provider || engine.Info.Model != run.Model)
                     throw AtlasProblem.Conflict("The reserved provider or model changed or is paused. Refresh explicitly after reconnecting it; no automatic billing fallback.");
-                if (run.Automatic && !await db.Set<KnowledgeSummarySettings>().AnyAsync(s => s.WorkspaceId == run.WorkspaceId
-                        && s.AutoRefresh && s.Provider == run.Provider && s.Model == run.Model, timeout.Token))
+                if (run.Automatic && (global is not null ? !global.Current.Memory.AutomaticSummaries
+                    : !await db.Set<KnowledgeSummarySettings>().AnyAsync(s => s.WorkspaceId == run.WorkspaceId
+                        && s.AutoRefresh && s.Provider == run.Provider && s.Model == run.Model, timeout.Token)))
                     throw AtlasProblem.Conflict("Automatic maintenance is no longer enabled for the reserved provider.");
                 snapshot = await scope.ServiceProvider.GetRequiredService<SummarySnapshotReader>().ReadAsync(run.WorkspaceId, run.NodeId, timeout.Token);
                 if (snapshot.IsFresh)

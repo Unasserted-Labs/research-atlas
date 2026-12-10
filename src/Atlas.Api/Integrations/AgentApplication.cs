@@ -5,12 +5,13 @@ using Atlas.Api.Data;
 using Atlas.Api.Context;
 using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
+using Atlas.Api.Settings;
 using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Integrations;
 
-public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration, ContextPolicy contextPolicy)
+public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration, ContextPolicy contextPolicy, GlobalSettingsStore globalSettings)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -78,11 +79,12 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
     }
 
     private async Task<AgentRequestDetail> SubmitAsync(IntegrationGrant grant, string idempotencyKey, string? nodeId,
-        string capability, string kind, object payload, CancellationToken ct)
+        string capability, string kind, object payload, CancellationToken ct, object? retryIdentity = null)
     {
         idempotencyKey = InputRules.Text(idempotencyKey, "Idempotency key", 128);
         var serialized = JsonSerializer.Serialize(payload, Json);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + serialized)));
+        var identity = retryIdentity is null ? serialized : JsonSerializer.Serialize(retryIdentity, Json);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + identity)));
         await runtime.Writes.WaitAsync(ct);
         try
         {

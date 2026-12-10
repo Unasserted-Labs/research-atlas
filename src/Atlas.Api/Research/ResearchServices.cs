@@ -14,30 +14,35 @@ public class AtlasProblem(int status, string title, string detail) : Exception(d
     public static AtlasProblem Conflict(string detail) => new(409, "Action unavailable", detail);
 }
 
-public sealed class ResearchLimits(IConfiguration configuration)
+public sealed class ResearchLimits(IConfiguration configuration, Atlas.Api.Settings.GlobalSettingsStore? settings = null)
 {
-    public int Concurrency { get; } = Math.Clamp(configuration.GetValue("Research:Concurrency", 2), 1, 4);
+    public int Concurrency => settings?.Current.Research.ConcurrentAgents ?? Math.Clamp(configuration.GetValue("Research:Concurrency", 2), 1, 8);
+    public event Action? Changed { add { if (settings is not null) settings.Changed += value; } remove { if (settings is not null) settings.Changed -= value; } }
     public int TimeoutSeconds { get; } = Math.Clamp(configuration.GetValue("Research:TimeoutSeconds", 180), 10, 900);
     public int MaxDepth { get; } = Math.Clamp(configuration.GetValue("Research:MaxDepth", 8), 1, 20);
     public int MaxNodes { get; } = Math.Clamp(configuration.GetValue("Research:MaxNodes", 200), 2, 2000);
     public int MaxJobsPerTopic { get; } = Math.Clamp(configuration.GetValue("Research:MaxJobsPerTopic", 20), 1, 200);
-    public int MaxModelCallsPerRootTopic { get; } = Math.Clamp(configuration.GetValue("Research:MaxModelCallsPerRootTopic", 100), 1, 2000);
+    public int MaxModelCallsPerRootTopic => settings?.Current.Research.RootModelCallLimit ?? Math.Clamp(configuration.GetValue("Research:MaxModelCallsPerRootTopic", 10000), 1, 1000000);
     public int MaxProposalsPerRun { get; } = Math.Clamp(configuration.GetValue("Research:MaxProposalsPerRun", 3), 1, 3);
     public int ContextCharacters { get; } = Math.Clamp(configuration.GetValue("Research:ContextCharacters", 32000), 2000, 100000);
 }
 
 // V0 intentionally runs one API instance. These gates serialize mutations and per-node
 // chats; persistent job state and the partial unique index enforce durable invariants.
-public sealed class WorkRuntime(ResearchLimits limits) : IDisposable
+public sealed class WorkRuntime : IDisposable
 {
+    private readonly ResearchLimits limits;
+    public WorkRuntime(ResearchLimits limits)
+    { this.limits = limits; Executions = new(() => limits.Concurrency); limits.Changed += Executions.NotifyChanged; }
     public SemaphoreSlim Writes { get; } = new(1, 1);
-    public SemaphoreSlim Executions { get; } = new(limits.Concurrency, limits.Concurrency);
+    public ExecutionGate Executions { get; }
     public ConcurrentDictionary<string, CancellationTokenSource> Running { get; } = new();
     public ConcurrentDictionary<string, string> ActiveChats { get; } = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _chats = new();
     public SemaphoreSlim ChatGate(string id) => _chats.GetOrAdd(id, _ => new(1, 1));
     public void Dispose()
     {
+        limits.Changed -= Executions.NotifyChanged;
         Writes.Dispose(); Executions.Dispose();
         foreach (var gate in _chats.Values) gate.Dispose();
         foreach (var cts in Running.Values) cts.Dispose();

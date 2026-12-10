@@ -134,10 +134,12 @@ public sealed class AtlasAgentTools(AgentToolClient client)
 
     [McpServerTool(Name = "start_research", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false), Description("Request a durable research objective for owner review in Atlas. The tool itself starts no model calls. Human acceptance authorizes initial planning; meaningful new areas require scope approval. Reuse idempotencyKey for exact retries and get_request to learn the resulting campaign ID.")]
     public Task<string> StartResearch(string idempotencyKey, string title, string objective, string? nodeId = null,
-        int maxModelCalls = 12, int maxResearchCalls = 6, int maxTasks = 8, int maxDurationMinutes = 30,
-        [Description("Estimated input allowance per model request: economy, balanced (default), extended, or maximum when configured. The complete objective must fit; this requested allowance is visible to the owner before acceptance.")] string contextProfile = "balanced",
+        int? maxModelCalls = null, int? maxResearchCalls = null, int? maxTasks = null, int? maxDurationMinutes = null,
+        [Description("Omit to use global adaptive context settings. Compatibility overrides: economy, balanced, extended, or maximum when configured. The complete objective must fit; the owner reviews the requested allowance before acceptance.")] string? contextProfile = null,
         CancellationToken cancellationToken = default) =>
-        client.StartCampaignAsync(new(idempotencyKey, nodeId, title, objective, new(maxModelCalls, maxResearchCalls, maxTasks, maxDurationMinutes), contextProfile), cancellationToken);
+        client.StartCampaignAsync(new(idempotencyKey, nodeId, title, objective, null, contextProfile,
+            maxModelCalls.HasValue || maxResearchCalls.HasValue || maxTasks.HasValue || maxDurationMinutes.HasValue
+                ? new(maxModelCalls, maxResearchCalls, maxTasks, maxDurationMinutes) : null), cancellationToken);
 
     [McpServerTool(Name = "get_research_status", ReadOnly = true, OpenWorld = false), Description("List saved research objectives in the grant scope, or read one objective's tasks, budgets and pending scope approvals. These objectives persist across coding sessions. Poll sparingly; awaitingApproval requires a human decision in Atlas.")]
     public Task<string> GetResearchStatus(string? campaignId = null, CancellationToken cancellationToken = default) => client.CampaignStatusAsync(campaignId, cancellationToken);

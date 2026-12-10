@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using Atlas.Api.Data;
 using Atlas.Api.Context;
+using Atlas.Api.Settings;
+using Atlas.Api.Conversations;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Atlas.Api.Campaigns;
 
 public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, WorkRuntime runtime,
-    IResearchEngine engine, BudgetService budgets, CampaignLimits limits, CampaignRuntime campaigns, ContextPolicy contextPolicy)
+    IResearchEngine engine, BudgetService budgets, CampaignLimits limits, CampaignRuntime campaigns, ContextPolicy contextPolicy, GlobalSettingsStore globalSettings)
 {
     public async Task<IReadOnlyList<ResearchCampaign>> ListAsync(string? conversationId, CancellationToken ct)
     {
@@ -57,7 +59,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
 
     /// <summary>Stages validated owner-authorized work without a nested gate or save.
     /// Owner review uses this to accept an agent request and create its campaign atomically.</summary>
-    public async Task<ResearchCampaign> StageCreateUnderGateAsync(CreateCampaignRequest request, CancellationToken ct)
+    public async Task<ResearchCampaign> StageCreateUnderGateAsync(CreateCampaignRequest request, CancellationToken ct, bool fromChat = false, bool addObjectiveMessage = true)
     {
         var objective = ContextPolicy.Message(request.Objective);
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? null : InputRules.Text(request.RequestId, "Request ID", 160);
@@ -73,7 +75,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             ?? await db.Set<Conversation>().SingleOrDefaultAsync(c => c.Id == request.ConversationId && c.WorkspaceId == workspace.Id, ct)
             ?? throw AtlasProblem.NotFound("Conversation");
         if (conversation.ArchivedAt is not null) throw AtlasProblem.Conflict("Restore the conversation before starting research.");
-        if (conversation.Mode != "research") throw AtlasProblem.Conflict("Switch this conversation to Research before starting a campaign.");
+        if (!fromChat && conversation.Mode != "research") throw AtlasProblem.Conflict("Switch this conversation to Research before starting a campaign.");
         RequireObjectiveFits(objective, workspace.Instructions, conversation.ContextProfile);
         var node = await workspaces.RequireNodeAsync(request.ScopeNodeId, ct);
         var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == workspace.Id && n.ArchivedAt == null).ToListAsync(ct);
@@ -92,7 +94,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         };
         db.Add(campaign);
         Event(campaign, "requested", "Research requested. Atlas will first review saved knowledge and propose bounded areas for approval.");
-        db.Messages.Add(new ChatMessage { NodeId = node.Id, ConversationId = conversation.Id, Role = "user", Content = objective,
+        if (addObjectiveMessage) db.Messages.Add(new ChatMessage { NodeId = node.Id, ConversationId = conversation.Id, Role = "user", Content = objective,
             ScopeNodeIds = [node.Id], ResponseStatus = "completed" });
         conversation.UpdatedAt = DateTime.UtcNow;
         if (conversation.Title == "New chat") conversation.Title = WorkflowService.Bound(objective.Split('\n').First(line => !string.IsNullOrWhiteSpace(line)).Trim(), 160);
@@ -101,68 +103,88 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
 
     public async Task<CampaignDetail> ControlAsync(string id, CampaignControlRequest request, CancellationToken ct)
     {
-        if (request.Action is not ("pause" or "resume" or "cancel" or "redirect")) throw AtlasProblem.Invalid("Choose pause, resume, cancel, or redirect.");
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            var campaign = await RequireAsync(id, ct);
-            if (request.ExpectedVersion != campaign.Version) throw AtlasProblem.Conflict("The objective changed. Refresh the campaign before controlling it.");
-            if (request.Action == "pause")
-            {
-                if (campaign.Status == "paused") return await DetailUnderGateAsync(campaign, ct);
-                if (Terminal(campaign.Status)) throw AtlasProblem.Conflict("This campaign has already stopped. Redirect it to begin another objective.");
-                if (campaign.Status == "running") campaign.UsageComplete = false;
-                StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
-                await CancelRunningAsync(campaign, "Paused by the user. This attempt will not be replayed automatically.", ct);
-                Event(campaign, "paused", "Research paused. Completed findings are retained; no additional calls will be scheduled.");
-            }
-            else if (request.Action == "cancel")
-            {
-                if (campaign.Status == "cancelled") return await DetailUnderGateAsync(campaign, ct);
-                if (campaign.Status == "running") campaign.UsageComplete = false;
-                StopClock(campaign); campaign.Status = "cancelled"; campaign.LeaseId = null; campaign.CompletedAt = DateTime.UtcNow;
-                await CancelRunningAsync(campaign, "Cancelled by the user.", ct, queued: true);
-                Event(campaign, "cancelled", "Research cancelled. Existing evidence and the campaign history are retained.");
-            }
-            else if (request.Action == "redirect")
-            {
-                var objective = ContextPolicy.Message(request.Objective);
-                var conversation = await db.Conversations.SingleAsync(c => c.Id == campaign.ConversationId, ct);
-                var workspace = await workspaces.RequireAsync(ct);
-                var profile = ContextPolicy.ProfileId(request.ContextProfile ?? conversation.ContextProfile);
-                RequireObjectiveFits(objective, workspace.Instructions, profile);
-                if (objective == campaign.Objective) throw AtlasProblem.Invalid("The objective is unchanged. Pause the campaign, then Resume with a larger context profile to keep its approved areas and research history.");
-                if (campaign.Status == "running") campaign.UsageComplete = false;
-                StopClock(campaign); campaign.LeaseId = null;
-                await CancelRunningAsync(campaign, "The objective changed before this task finished.", ct, queued: true);
-                foreach (var scope in await db.Set<CampaignScope>().Where(s => s.CampaignId == id && (s.Status == "approved" || s.Status == "pending" || s.Status == "deferred")).ToListAsync(ct))
-                    scope.Status = "superseded";
-                campaign.Version = checked(campaign.Version + 1); campaign.Objective = objective; campaign.Status = "queued"; campaign.Phase = "planning";
-                campaign.ContextProfile = profile;
-                campaign.Conclusion = ""; campaign.PrototypeBrief = ""; campaign.CitedSourceIds = []; campaign.OpenQuestions = [];
-                campaign.CompletedAt = null; campaign.Error = null; campaign.NoProgressRounds = 0;
-                Event(campaign, "redirected", "The objective was revised. Earlier findings remain available; previous scope approvals do not authorize the new objective. Budget usage is retained.");
-            }
-            else
-            {
-                if (campaign.Status is "queued" or "running" or "awaitingApproval") return await DetailUnderGateAsync(campaign, ct);
-                if (campaign.Status is not ("paused" or "failed" or "budgetExhausted" or "needsExperiment" or "noProgress")) throw AtlasProblem.Conflict("This campaign reached a conclusion. Redirect it to start a different objective.");
-                if (!HasBudget(campaign)) throw AtlasProblem.Conflict("Increase the campaign budget deliberately before resuming.");
-                if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
-                    throw AtlasProblem.Conflict("Reconnect the campaign's original provider and model before resuming it.");
-                var selectedProfile = ContextPolicy.ProfileId(request.ContextProfile ?? campaign.ContextProfile);
-                var workspace = await workspaces.RequireAsync(ct);
-                RequireObjectiveFits(campaign.Objective, workspace.Instructions, selectedProfile);
-                campaign.ContextProfile = selectedProfile;
-                campaign.Status = "queued"; campaign.Phase = await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.ObjectiveVersion == campaign.Version && t.Status == "queued", ct) ? "researching" : "synthesizing";
-                campaign.Error = null; campaign.CompletedAt = null; campaign.NoProgressRounds = 0;
-                Event(campaign, "resumed", "Research resumed. Interrupted attempts remain stopped; Atlas will reconsider completed evidence and remaining approved work.");
-            }
-            campaign.UpdatedAt = DateTime.UtcNow;
+            var campaign = await StageControlUnderGateAsync(id, request, ct);
             await db.SaveChangesAsync(ct);
             return await DetailUnderGateAsync(campaign, ct);
         }
         finally { runtime.Writes.Release(); }
+    }
+
+    internal async Task<ResearchCampaign> StageControlUnderGateAsync(string id, CampaignControlRequest request, CancellationToken ct)
+    {
+        if (request.Action is not ("pause" or "resume" or "cancel" or "redirect")) throw AtlasProblem.Invalid("Choose pause, resume, cancel, or redirect.");
+        var campaign = await RequireAsync(id, ct);
+        if (request.ExpectedVersion != campaign.Version) throw AtlasProblem.Conflict("The objective changed. Refresh the campaign before controlling it.");
+        if (request.UseGlobalSettings && request.Action is "resume" or "redirect")
+        {
+            var configured = globalSettings.Current.Research;
+            if (configured.MaxModelCalls <= campaign.ModelCallsUsed + 1 || configured.MaxDurationMinutes * 60 <= ElapsedSeconds(campaign))
+                throw AtlasProblem.Conflict("This research has reached the current global emergency ceiling. Increase it in Settings before continuing.");
+            campaign.MaxModelCalls = configured.MaxModelCalls;
+            campaign.MaxResearchCalls = Math.Max(campaign.ResearchCallsUsed, Math.Min(configured.MaxResearchCalls, campaign.MaxModelCalls - 2));
+            campaign.MaxTasks = Math.Max(await db.Set<CampaignTask>().CountAsync(t => t.CampaignId == id, ct), configured.MaxTasks);
+            campaign.MaxDurationMinutes = configured.MaxDurationMinutes;
+            campaign.ContextProfile = contextPolicy.DefaultProfileId();
+            foreach (var area in await db.Set<CampaignScope>().Where(s => s.CampaignId == id && s.ObjectiveVersion == campaign.Version && s.Status == "approved").ToListAsync(ct))
+                area.MaxTasks = Math.Max(area.TasksStarted, configured.MaxTasks);
+            Event(campaign, "globalSettingsApplied", "Continuing research with the current global settings. Existing evidence and area boundaries are retained.");
+        }
+        if (request.Action == "pause")
+        {
+            if (campaign.Status == "paused") return campaign;
+            if (Terminal(campaign.Status)) throw AtlasProblem.Conflict("This campaign has already stopped. Redirect it to begin another objective.");
+            if (campaign.Status == "running") campaign.UsageComplete = false;
+            StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
+            await CancelRunningAsync(campaign, "Paused by the user. This attempt will not be replayed automatically.", ct);
+            Event(campaign, "paused", "Research paused. Completed findings are retained; no additional calls will be scheduled.");
+        }
+        else if (request.Action == "cancel")
+        {
+            if (campaign.Status == "cancelled") return campaign;
+            if (campaign.Status == "running") campaign.UsageComplete = false;
+            StopClock(campaign); campaign.Status = "cancelled"; campaign.LeaseId = null; campaign.CompletedAt = DateTime.UtcNow;
+            await CancelRunningAsync(campaign, "Cancelled by the user.", ct, queued: true);
+            Event(campaign, "cancelled", "Research cancelled. Existing evidence and the campaign history are retained.");
+        }
+        else if (request.Action == "redirect")
+        {
+            var objective = ContextPolicy.Message(request.Objective);
+            var conversation = await db.Conversations.SingleAsync(c => c.Id == campaign.ConversationId, ct);
+            var workspace = await workspaces.RequireAsync(ct);
+            var profile = ContextPolicy.ProfileId(request.ContextProfile ?? (request.UseGlobalSettings ? contextPolicy.DefaultProfileId() : conversation.ContextProfile));
+            RequireObjectiveFits(objective, workspace.Instructions, profile);
+            if (objective == campaign.Objective) throw AtlasProblem.Invalid("The objective is unchanged. Update global Settings if needed, then Resume to keep its approved areas and research history.");
+            if (campaign.Status == "running") campaign.UsageComplete = false;
+            StopClock(campaign); campaign.LeaseId = null;
+            await CancelRunningAsync(campaign, "The objective changed before this task finished.", ct, queued: true);
+            foreach (var scope in await db.Set<CampaignScope>().Where(s => s.CampaignId == id && (s.Status == "approved" || s.Status == "pending" || s.Status == "deferred")).ToListAsync(ct))
+                scope.Status = "superseded";
+            campaign.Version = checked(campaign.Version + 1); campaign.Objective = objective; campaign.Status = "queued"; campaign.Phase = "planning";
+            campaign.ContextProfile = profile;
+            campaign.Conclusion = ""; campaign.PrototypeBrief = ""; campaign.CitedSourceIds = []; campaign.OpenQuestions = [];
+            campaign.CompletedAt = null; campaign.Error = null; campaign.NoProgressRounds = 0;
+            Event(campaign, "redirected", "The objective was revised. Earlier findings remain available; previous scope approvals do not authorize the new objective. Budget usage is retained.");
+        }
+        else
+        {
+            if (campaign.Status is "queued" or "running" or "awaitingApproval") return campaign;
+            if (campaign.Status is not ("paused" or "failed" or "budgetExhausted" or "needsExperiment" or "noProgress")) throw AtlasProblem.Conflict("This campaign reached a conclusion. Redirect it to start a different objective.");
+            if (!HasBudget(campaign)) throw AtlasProblem.Conflict("This research has reached its allowance. Review global Settings before resuming.");
+            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
+                throw AtlasProblem.Conflict("Reconnect the campaign's original provider and model before resuming it.");
+            var selectedProfile = ContextPolicy.ProfileId(request.ContextProfile ?? campaign.ContextProfile);
+            var workspace = await workspaces.RequireAsync(ct);
+            RequireObjectiveFits(campaign.Objective, workspace.Instructions, selectedProfile);
+            campaign.ContextProfile = selectedProfile;
+            campaign.Status = "queued"; campaign.Phase = await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.ObjectiveVersion == campaign.Version && t.Status == "queued", ct) ? "researching" : "synthesizing";
+            campaign.Error = null; campaign.CompletedAt = null; campaign.NoProgressRounds = 0;
+            Event(campaign, "resumed", "Research resumed. Interrupted attempts remain stopped; Atlas will reconsider completed evidence and remaining approved work.");
+        }
+        campaign.UpdatedAt = DateTime.UtcNow;
+        return campaign;
     }
 
     public async Task<CampaignDetail> DecideAsync(string id, string scopeId, CampaignScopeDecision request, CancellationToken ct)
@@ -253,6 +275,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
                 return existing;
             await RequireCurrentNodeAsync(campaign, area.NodeId, ct);
             var conversation = new Conversation { WorkspaceId = campaign.WorkspaceId, Mode = "ask", Title = WorkflowService.Bound("Discuss: " + area.Title, 160), ScopeNodeIds = [area.NodeId] };
+            await ConversationBranchRules.AttachAsync(db, conversation, campaign.ConversationId, null, ct);
             db.Add(conversation); area.DiscussionConversationId = conversation.Id;
             db.Messages.Add(new ChatMessage { NodeId = area.NodeId, ConversationId = conversation.Id, Role = "assistant", ScopeNodeIds = [area.NodeId], CampaignScopeIds = [area.Id], Content =
                 $"## Research area for discussion\n\n**{area.Title}**\n\n{area.Description}\n\n**Objective:** {campaign.Objective}\n\n**Question:** {area.Question}\n\n**Boundaries:** {area.Boundaries}\n\n**Expected outcome:** {area.ExpectedOutcome}\n\nThis is a saved proposal snapshot from {DateTime.UtcNow:O}. At that time its status was {area.Status}. Discussing it does not authorize research. Return to the campaign to review its current status and make a decision." });

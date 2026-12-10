@@ -1,14 +1,24 @@
 # Workspace layout
 
-The research workspace keeps its selected topic and conversation while you adjust the interface.
+Atlas has two main views: **Chat** for questions, research progress, and decisions, and **Map** for browsing saved knowledge. Layout changes preserve the selected topic and current conversation.
 
-## Topic navigation
+## Chat navigation and side discussions
 
-Use the panel button beside the breadcrumbs to collapse or restore topic navigation on desktop. The preference is saved on this device and applies across workspaces. The restoring control remains visible when navigation is collapsed. On narrow screens, the existing navigation drawer works independently of the desktop preference.
+The sidebar lists independent conversations and their side discussions, with **New chat**, **Needs review**, and **Settings**. Use its panel button to collapse or restore it on desktop. This device preference applies across workspaces; a restoring control stays visible. Narrow screens use a navigation drawer.
 
-## Chat width
+A message's menu offers **Discuss in a side chat**. A child discussion has a **Back to parent chat** link, and its answers can be sent back explicitly. Opening or sharing a discussion does not authorize new research. See [conversations](conversations.md).
 
-Drag the divider between research and chat to make room for reading or writing. The selected width is saved on this device. The pane stays between 320 and 960 pixels, with a narrower maximum when needed to retain at least 380 pixels for the research panel. Reducing the window size clamps the displayed width without discarding the larger saved preference.
+## Map breadcrumbs and history
+
+**Map** opens the active research tree. Its breadcrumb begins with **All research** and follows the selected topic's ancestors. Choose any ancestor to move upward. **Back** and **Forward** retrace topics visited in the map; they do not change the selected chat's knowledge scope.
+
+Drag to pan, use the mouse wheel or pinch gesture to zoom, or press **F** to fit. The list view offers another way to browse. **Summary & evidence** shows the selected topic's maintained overview and original records. Its action menu provides import, organization, and structural editing tools.
+
+**Discuss** opens a conversation about the selected topic. When it lies inside the current chat's scope, Atlas can make it a side discussion of that chat. Otherwise it opens an independent scoped chat. The chat's scope stays explicit; merely selecting a map node does not retarget an existing conversation.
+
+## Chat beside the map
+
+Use **Show chat beside map** to keep the current conversation visible while browsing. Drag the divider to give either pane more room. The saved chat width is between 320 and 960 pixels, with a narrower displayed maximum when necessary to preserve room for the map. Reducing the window size does not discard the larger saved preference.
 
 The divider is keyboard accessible:
 
@@ -17,18 +27,16 @@ The divider is keyboard accessible:
 - **Home / End:** use the minimum or maximum available width.
 - **Enter** or **double-click:** reset to 400 pixels.
 
-The splitter appears only when chat is docked beside the research panel. Smaller screens retain the chat drawer.
+The splitter appears only while chat is docked beside the map. Smaller screens retain the chat drawer.
 
 ## Focused conversation
 
-Choose **Focus research chat** in the chat header to use the full workspace for the selected conversation. **Back to workspace** or **Escape** returns to the previous layout. An open modal handles Escape first.
+Choose **Focus research chat** to give the existing conversation the full workspace. **Back to workspace** or **Escape** returns to the previous layout. An open modal handles Escape first.
 
-Focus changes the layout of the existing chat rather than opening another conversation. The selected scope, unsent draft, loaded history, and reading position remain available. The conversation uses a centered reading column in focus mode. Model settings and research scope are unchanged.
+Focus preserves the selected scope, unsent draft, loaded history, and reading position. It changes presentation, not the research objective, model configuration, or conversation identity.
 
-## Compact research header
+## Header and global Settings
 
-Breadcrumbs, the topic title, and the main actions remain visible. Use **Show research details** to expand the question, category, depth, and scope counts. In a narrow research panel, action icons keep accessible labels and tooltips. Breadcrumbs, actions, and expanded scope details use at least 14-pixel text. Conversation text remains at least 15 pixels, increasing to 16 pixels in the desktop focused view.
+The map header keeps breadcrumbs, the topic title, and its actions compact. **Show research details** reveals the question, category, and scope counts. Controls retain accessible labels when shown as icons. The monochrome light, dark, and system themes are under **Settings → Appearance**.
 
-## Verification
-
-The browser suite adds coverage for the persisted navigation toggle, drag and keyboard resizing, viewport limits, compact details, focus-mode draft/history/DOM continuity, scroll restoration, and mobile exit behavior. The existing research, import, workspace organization, and backup workflows remain in the same suite.
+Operational controls live in Settings: **AI provider**, **Research**, **Memory & knowledge**, **Usage & limits**, and **Connections**. **Data** contains workspace imports, exports, instructions, and organization tools. Workspace instructions remain project-specific; provider choice, autonomy defaults, memory maintenance, and context policy apply across workspaces.

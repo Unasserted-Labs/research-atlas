@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Conversations;
 
-public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection, WorkRuntime runtime,
+public sealed partial class ConversationApplication(AtlasDb db, WorkspaceScope selection, WorkRuntime runtime,
     ContextBuilder contexts, ResearchLimits limits, ContextPolicy contextPolicy)
 {
     public async Task<Conversation> RequireAsync(string id, CancellationToken ct, bool allowArchived = false)
@@ -65,6 +65,12 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
                 WorkspaceId = workspace.Id, Mode = mode, ScopeNodeIds = roots, ProposalId = proposal?.Id, ContextProfile = contextPolicy.RequireProfile(request.ContextProfile).Id,
                 Title = InputRules.Text(request.Title ?? (proposal is null ? "New chat" : "Discuss: " + proposal.Title), "Conversation title", 200)
             };
+            if (proposal?.OriginConversationId is { } origin)
+            {
+                var parent = await db.Conversations.AsNoTracking().FirstOrDefaultAsync(c => c.Id == origin && c.WorkspaceId == workspace.Id && c.ArchivedAt == null, ct);
+                if (parent is not null && roots.All((await ConversationBranchRules.ScopeAsync(db, parent, ct)).Contains))
+                    await ConversationBranchRules.AttachAsync(db, conversation, parent.Id, proposal.OriginMessageId, ct);
+            }
             db.Conversations.Add(conversation); await db.SaveChangesAsync(ct); return conversation;
         }
         finally { runtime.Writes.Release(); }
@@ -102,6 +108,8 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
                         if (!await ContainsAsync(roots, proposal.ParentNodeId, ct)) throw AtlasProblem.Invalid("Keep this proposal inside the discussion's scope.");
                     }
                     conversation.ScopeNodeIds = roots;
+                    if (conversation.ParentConversationId is not null)
+                        await ConversationBranchRules.AttachAsync(db, conversation, conversation.ParentConversationId, conversation.OriginMessageId, ct);
                 }
                 if (request.Archived.HasValue) conversation.ArchivedAt = request.Archived.Value ? DateTime.UtcNow : null;
                 conversation.UpdatedAt = DateTime.UtcNow; await db.SaveChangesAsync(ct); return conversation;
@@ -207,6 +215,8 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             var activities = await db.ResearchActivities.AsNoTracking().Where(a => a.ConversationId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
             var attachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.ConversationId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
             var memory = await db.Set<ConversationMemory>().AsNoTracking().SingleOrDefaultAsync(m => m.ConversationId == id, ct);
+            var shareReceipts = await db.Set<ConversationShare>().AsNoTracking().Where(s => s.WorkspaceId == conversation.WorkspaceId
+                && (s.ChildConversationId == id || s.ParentConversationId == id)).OrderBy(s => s.CreatedAt).ToListAsync(ct);
             foreach (var message in messages) message.Attachments = attachments.Where(a => a.MessageId == message.Id).Select(a => a.Info()).ToArray();
             var nodes = db.Nodes.Where(n => n.WorkspaceId == conversation.WorkspaceId).Select(n => n.Id);
             var sourceIds = messages.SelectMany(m => m.Citations).Concat(activities.SelectMany(a => a.SourceIds)).Distinct().ToArray();
@@ -217,8 +227,10 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
             var campaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignScopeIds.Contains(s.Id)
                 && db.Set<ResearchCampaign>().Any(c => c.Id == s.CampaignId && c.WorkspaceId == conversation.WorkspaceId)).ToListAsync(ct);
             var exportedAt = DateTime.UtcNow;
-            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 2, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Attachments = attachments, ConversationMemory = memory, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
+            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 3, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Attachments = attachments, ConversationMemory = memory, ShareReceipts = shareReceipts, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
             var markdown = new StringBuilder($"# {conversation.Title.Replace('\n', ' ')}\n\nMode: {conversation.Mode}\n\nExported: {exportedAt:O}\n\n");
+            if (conversation.ParentConversationId is not null)
+                markdown.AppendLine($"Parent conversation: {conversation.ParentConversationId}\n\nOriginal parent message: {conversation.OriginMessageId ?? "none"}\n");
             foreach (var message in messages)
             {
                 markdown.AppendLine($"## {(message.Role == "user" ? "You" : "Atlas")} — {AsUtc(message.CreatedAt):O}\n").AppendLine(message.Content).AppendLine();
@@ -229,6 +241,9 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
                 if (message.CampaignScopeIds.Length > 0) markdown.AppendLine("Campaign area IDs: " + string.Join(", ", message.CampaignScopeIds)).AppendLine();
             }
             if (memory is not null) markdown.AppendLine("## Derived conversation memory\n\nThis is an AI-derived recall aid, not research evidence; the original turns above are authoritative. It may be stale after scope changes.\n").AppendLine(memory.Content).AppendLine();
+            if (shareReceipts.Count > 0) markdown.AppendLine("## Explicit conversation shares\n");
+            foreach (var share in shareReceipts)
+                markdown.AppendLine($"- Shared at {AsUtc(share.CreatedAt):O}: original {share.SourceMessageId} in chat {share.ChildConversationId}; saved as {share.ParentMessageId} in parent {share.ParentConversationId}.\n");
             if (activities.Count > 0) markdown.AppendLine("## Research activity\n");
             foreach (var activity in activities) markdown.AppendLine($"### {activity.Kind} — {AsUtc(activity.CreatedAt):O}\n\n{activity.Summary}\n\nResearch run: {activity.JobId ?? "none"}; proposal IDs: {string.Join(", ", activity.ProposalIds)}\n");
             if (sources.Count > 0) markdown.AppendLine("## Sources\n");
@@ -263,6 +278,8 @@ public static class ConversationEndpoints
         app.MapAdaptiveContextEndpoints();
         app.MapGet("/api/conversations", (bool? includeArchived, ConversationApplication service, CancellationToken ct) => service.ListAsync(includeArchived ?? false, ct));
         app.MapPost("/api/conversations", (CreateConversationRequest request, ConversationApplication service, CancellationToken ct) => service.CreateAsync(request, ct));
+        app.MapPost("/api/conversations/{id}/branches", (string id, BranchConversationRequest request, ConversationApplication service, CancellationToken ct) => service.BranchAsync(id, request, ct));
+        app.MapPost("/api/conversations/{id}/share-to-parent", (string id, ShareConversationMessageRequest request, ConversationApplication service, CancellationToken ct) => service.ShareToParentAsync(id, request, ct));
         app.MapGet("/api/conversations/{id}", (string id, ConversationApplication service, CancellationToken ct) => service.RequireAsync(id, ct, true));
         app.MapPatch("/api/conversations/{id}", (string id, UpdateConversationRequest request, ConversationApplication service, CancellationToken ct) => service.UpdateAsync(id, request, ct));
         app.MapGet("/api/conversations/{id}/messages", (string id, ConversationApplication service, CancellationToken ct) => service.MessagesAsync(id, ct));

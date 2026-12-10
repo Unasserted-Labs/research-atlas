@@ -1,5 +1,6 @@
 using Atlas.Api.Data;
 using Atlas.Api.Research;
+using Atlas.Api.Conversations;
 
 namespace Atlas.Api.Backups;
 
@@ -60,6 +61,20 @@ internal static class ConversationBackupValidation
                 throw AtlasProblem.Invalid("A preserved node conversation must retain its original scope.");
             if (conversation.ProposalId is not null && (!proposals.ContainsKey(conversation.ProposalId) || conversation.Mode != "ask"))
                 throw AtlasProblem.Invalid("A proposal discussion must reference a saved proposal and stay in Ask mode.");
+            if (conversation.ParentConversationId is not null && (!conversations.TryGetValue(conversation.ParentConversationId, out var parent)
+                || parent.WorkspaceId != conversation.WorkspaceId || parent.Id == conversation.Id))
+                throw AtlasProblem.Invalid("A conversation branch must reference another saved chat in the same workspace.");
+            if (conversation.OriginMessageId is not null && (conversation.ParentConversationId is null
+                || !messages.TryGetValue(conversation.OriginMessageId, out var original) || original.ConversationId != conversation.ParentConversationId))
+                throw AtlasProblem.Invalid("A conversation branch's original message must belong to its parent chat.");
+            var seen = new HashSet<string>(); var current = conversation; var depth = 0;
+            while (true)
+            {
+                if (!seen.Add(current.Id) || depth++ > ConversationBranchRules.MaxDepth)
+                    throw AtlasProblem.Invalid("Conversation branches must form an acyclic tree no more than 16 levels deep.");
+                if (current.ParentConversationId is null) break;
+                if (!conversations.TryGetValue(current.ParentConversationId, out current!)) throw AtlasProblem.Invalid("A conversation ancestor is missing.");
+            }
         }
         if (data.Conversations.Where(c => c.LegacyNodeId is not null).GroupBy(c => c.LegacyNodeId).Any(g => g.Count() > 1))
             throw AtlasProblem.Invalid("The backup repeats a legacy topic conversation.");
@@ -76,6 +91,20 @@ internal static class ConversationBackupValidation
                 && parent.ConversationId != message.ConversationId)
                 throw AtlasProblem.Invalid("An assistant reply cannot refer to another conversation.");
         }
+        if (data.ConversationShares.Count > 50000) throw AtlasProblem.Invalid("The backup exceeds the supported conversation-share record limit.");
+        foreach (var share in data.ConversationShares)
+        {
+            if (share.WorkspaceId != data.Workspace.Id || !conversations.TryGetValue(share.ChildConversationId, out var child)
+                || child.ParentConversationId != share.ParentConversationId || !conversations.ContainsKey(share.ParentConversationId)
+                || !messages.TryGetValue(share.SourceMessageId, out var source) || source.ConversationId != child.Id || source.Role != "assistant" || source.ResponseStatus != "completed"
+                || !messages.TryGetValue(share.ParentMessageId, out var target) || target.ConversationId != share.ParentConversationId || target.Role != "assistant" || target.ResponseStatus != "completed")
+                throw AtlasProblem.Invalid("A shared answer must reference its original branch, parent and saved assistant messages.");
+            if (share.RequestId is not null) InputRules.Text(share.RequestId, "Share request ID", 160);
+        }
+        if (data.ConversationShares.GroupBy(s => (s.ChildConversationId, s.SourceMessageId)).Any(g => g.Count() > 1)
+            || data.ConversationShares.Where(s => s.RequestId is not null).GroupBy(s => (s.ChildConversationId, s.RequestId)).Any(g => g.Count() > 1)
+            || data.ConversationShares.GroupBy(s => s.ParentMessageId).Any(g => g.Count() > 1))
+            throw AtlasProblem.Invalid("The backup repeats an explicit conversation share.");
         foreach (var goal in data.Goals)
         {
             if (goal.OriginConversationId is null || !conversations.ContainsKey(goal.OriginConversationId))

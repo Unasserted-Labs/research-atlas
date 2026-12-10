@@ -38,7 +38,7 @@ public sealed class IntegrationTestHost(string? existingDirectory = null, int ag
         builder.ConfigureServices(services =>
         {
             foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
-                         (s.ImplementationType == typeof(ResearchWorker) || s.ImplementationType == typeof(CampaignWorker) || s.ImplementationType == typeof(ImportWorker) || s.ImplementationType == typeof(OrganizationWorker))).ToArray()) services.Remove(worker);
+                         (s.ImplementationType == typeof(Atlas.Api.KnowledgeSummaries.KnowledgeSummaryWorker) || s.ImplementationType == typeof(ResearchWorker) || s.ImplementationType == typeof(CampaignWorker) || s.ImplementationType == typeof(ImportWorker) || s.ImplementationType == typeof(OrganizationWorker))).ToArray()) services.Remove(worker);
             services.RemoveAll<IResearchEngine>(); services.AddSingleton<IResearchEngine>(new RecordingEngine());
             services.RemoveAll<ICampaignReasoner>(); services.AddSingleton<ICampaignReasoner>(Lead);
         });

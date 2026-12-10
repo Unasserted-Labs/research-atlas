@@ -20,7 +20,7 @@ test('inspect ranked saved evidence and original provenance before opening a sep
   const before=await(await request.get('/api/export',{headers})).json();
   await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
   await page.goto('/');
-  await page.getByRole('button',{name:'Knowledge',exact:true}).click();
+  await page.getByRole('button',{name:'Map',exact:true}).click();
   const canvas = await page.getByLabel('Research tree canvas',{exact:true}).boundingBox();
   const rootCard = await page.locator('.graph-node.workspace-node').boundingBox();
   expect(Math.abs(rootCard!.x + rootCard!.width / 2 - (canvas!.x + canvas!.width / 2))).toBeLessThan(3);
@@ -59,12 +59,15 @@ test('inspect ranked saved evidence and original provenance before opening a sep
   await page.getByRole('dialog').getByRole('button',{name:topic.title,exact:true}).click();
   await expect(page.getByRole('heading',{name:'Topic inspection',exact:true})).toBeVisible();
   await expect(page.getByRole('dialog')).toContainText('Evidence attached to this topic');
+  const showAll = page.getByRole('button',{name:/^Show all .* attached records$/});
+  if(await showAll.isVisible())await showAll.click();
   await expect(page.getByRole('dialog')).toContainText('Decision');
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v04-knowledge-inspection.png'),animations:'disabled',timeout:30000});}
-  await page.getByRole('button',{name:'Discuss in a new Ask chat',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Ask',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Discuss in a side chat',exact:true}).click();
+  await expect(page.getByRole('group', { name: 'Conversation mode' })).toHaveCount(0);
   await expect(page.locator('.scope-selector')).toContainText(topic.title);
-  expect((await(await request.get('/api/conversations',{headers})).json())).toHaveLength(0);
+  const sideChats = await(await request.get('/api/conversations',{headers})).json();
+  expect(sideChats).toHaveLength(2); expect(sideChats.some((chat:any)=>!!chat.parentConversationId)).toBe(true);
   await page.locator('.scope-selector').click();
   await page.locator('.chat-scope-topics').getByRole('button',{name:topic.title,exact:false}).click();
   await expect(page.getByRole('heading',{name:'Topic inspection',exact:true})).toBeVisible();

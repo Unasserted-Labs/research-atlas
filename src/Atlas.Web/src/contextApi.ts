@@ -3,7 +3,7 @@ import { request, workspaceHeaders } from './api';
 export const MAX_MESSAGE_CHARACTERS = 100_000;
 export const MAX_ATTACHMENT_BYTES = 1024 * 1024;
 export const MAX_ATTACHMENTS = 4;
-export type ContextProfile = 'economy' | 'balanced' | 'extended' | 'maximum';
+export type ContextProfile = 'auto' | 'economy' | 'balanced' | 'extended' | 'maximum';
 export interface TextAttachmentInput { fileName: string; content: string; mediaType: string }
 export interface ChatAttachment { id: string; fileName: string; mediaType: string; byteCount: number; characterCount: number; sha256: string }
 export interface ContextProfileInfo { id: ContextProfile; label: string; inputTokenBudget: number; available: boolean; detail: string }

@@ -40,7 +40,7 @@ internal static class CampaignBackupValidation
             InputRules.Text(campaign.Conclusion, "Campaign conclusion", 16000, false); InputRules.Text(campaign.PrototypeBrief, "Prototype brief", 16000, false);
             if (campaign.Status is not ("queued" or "running" or "awaitingApproval" or "paused" or "concluded" or "needsExperiment" or "budgetExhausted" or "noProgress" or "failed" or "cancelled")
                 || campaign.Phase is not ("planning" or "researching" or "synthesizing")) throw AtlasProblem.Invalid("A campaign has an invalid execution state.");
-            if (campaign.MaxModelCalls is < 3 or > 500 || campaign.MaxResearchCalls is < 1 or > 250 || campaign.MaxTasks is < 1 or > 250
+            if (campaign.MaxModelCalls is < 3 or > 1000 || campaign.MaxResearchCalls is < 1 or > 998 || campaign.MaxTasks is < 1 or > 1000
                 || campaign.MaxDurationMinutes is < 1 or > 1440 || campaign.MaxResearchCalls > campaign.MaxModelCalls - 2
                 || campaign.ModelCallsUsed < 0 || campaign.ModelCallsUsed > campaign.MaxModelCalls || campaign.ResearchCallsUsed < 0 || campaign.ResearchCallsUsed > campaign.MaxResearchCalls
                 || campaign.ResearchCallsUsed > campaign.ModelCallsUsed || campaign.TasksCompleted < 0 || campaign.TasksCompleted > campaign.MaxTasks
@@ -61,7 +61,7 @@ internal static class CampaignBackupValidation
             InputRules.Text(area.Question, "Area question", 4000); InputRules.Text(area.ExpectedOutcome, "Area outcome", 2000);
             InputRules.Text(area.Boundaries, "Area boundaries", 2000);
             if (area.Status is not ("pending" or "approved" or "rejected" or "deferred" or "superseded")
-                || area.MaxTasks is < 1 or > 10 || area.TasksStarted < 0 || area.TasksStarted > area.MaxTasks
+                || area.MaxTasks is < 1 or > 1000 || area.TasksStarted < 0 || area.TasksStarted > area.MaxTasks
                 || area.TaskQuestions is null || area.TaskQuestions.Length is < 1 or > 3 || area.Status == "approved" && area.CreateTopic)
                 throw AtlasProblem.Invalid("An area has invalid authorization or task limits.");
             foreach (var question in area.TaskQuestions) InputRules.Text(question, "Area task", 4000);
@@ -104,11 +104,24 @@ internal static class CampaignBackupValidation
         { if (!campaigns.ContainsKey(link.CampaignId)) throw AtlasProblem.Invalid("A campaign conversation link references a missing objective."); Conversation(link.ConversationId); }
         if (data.CampaignConversations.GroupBy(l => (l.CampaignId, l.ConversationId)).Any(g => g.Count() > 1)) throw AtlasProblem.Invalid("The backup repeats a linked campaign conversation.");
         foreach (var message in data.Messages)
+        {
             if (message.CampaignScopeIds is null || message.CampaignScopeIds.Length > 20
                 || message.CampaignScopeIds.Distinct().Count() != message.CampaignScopeIds.Length
                 || message.CampaignScopeIds.Any(id => !scopes.TryGetValue(id, out var area)
                     || !campaigns.TryGetValue(area.CampaignId, out var campaign) || campaign.WorkspaceId != data.Workspace.Id))
                 throw AtlasProblem.Invalid("A chat message contains missing, repeated, or foreign research area references.");
+            if (message.ResearchAction is not { } action) continue;
+            Node(action.ScopeNodeId);
+            if (message.Role != "assistant" || action.Kind is not ("startResearch" or "pauseResearch" or "resumeResearch" or "redirectResearch")
+                || action.Status is not ("pending" or "applied" or "dismissed")) throw AtlasProblem.Invalid("A chat research action has invalid type or state.");
+            if (action.Kind is "startResearch" or "redirectResearch") Context.ContextPolicy.Message(action.Objective);
+            if (action.Kind != "startResearch" && (action.CampaignId is null || action.ExpectedVersion is null))
+                throw AtlasProblem.Invalid("A research control action must retain its original objective reference.");
+            if (action.CampaignId is not null) Campaign(action.CampaignId, action.ExpectedVersion ?? 1);
+            if (action.ResultCampaignId is not null && !campaigns.ContainsKey(action.ResultCampaignId)
+                || action.Status == "applied" && action.ResultCampaignId is null)
+                throw AtlasProblem.Invalid("A completed research action references a missing result.");
+        }
     }
 
     internal static void Remap(BackupSnapshot data, Func<string, string> map)
@@ -141,6 +154,12 @@ internal static class CampaignBackupValidation
         { item.Id = map(item.Id); item.CampaignId = map(item.CampaignId); item.ScopeId = Maybe(item.ScopeId); item.TaskId = Maybe(item.TaskId); }
         foreach (var link in data.CampaignConversations)
         { link.Id = map(link.Id); link.CampaignId = map(link.CampaignId); link.ConversationId = map(link.ConversationId); }
-        foreach (var message in data.Messages) message.CampaignScopeIds = message.CampaignScopeIds.Select(map).ToArray();
+        foreach (var message in data.Messages)
+        {
+            message.CampaignScopeIds = message.CampaignScopeIds.Select(map).ToArray();
+            if (message.ResearchAction is { } action)
+                message.ResearchAction = action with { ScopeNodeId = map(action.ScopeNodeId), CampaignId = Maybe(action.CampaignId),
+                    ResultCampaignId = Maybe(action.ResultCampaignId), Status = action.Status == "pending" ? "dismissed" : action.Status };
+        }
     }
 }

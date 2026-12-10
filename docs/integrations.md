@@ -1,4 +1,4 @@
-# Research Atlas V0.2: model connections
+# Model connections and global settings
 
 Atlas is a local, single-user application with multiple independent workspaces. The provider connection is shared across them; each workspace root is independent of the model account you connect. Signing into ChatGPT authorizes inference; it does not import your ChatGPT conversations or create a multi-user Atlas login.
 
@@ -12,7 +12,9 @@ Atlas is a local, single-user application with multiple independent workspaces. 
 
 The application never automatically switches billing providers. A provider change is rejected while research, import analysis, or organization analysis is queued/running in any workspace, or a chat response is executing. Authentication, eligibility, quota, and temporary subscription-availability failures pause the selected live provider. Resolve the issue and explicitly save provider settings to resume. A failed or interrupted request is not automatically retried.
 
-All live research asks the provider to use hosted web search and return a JSON-schema result. Scoped chat uses the already saved research, without a new web search. When explicitly asked to investigate a new question, chat can create bounded pending proposals under the selected node; only human approval creates the child topic and research job. Ordinary questions do not create research work. Every live invocation goes through Microsoft Agent Framework's `AsAIAgent` and an `IChatClient` implementation. The custom transport exists to enforce the narrower ChatGPT subscription request contract; it is not an unofficial ChatGPT backend integration.
+Live investigations ask the provider to use hosted web search and return a JSON-schema result. Ordinary chat explains already saved research without a new web search. An explicit research instruction starts a saved-knowledge planning pass; meaningful new areas require owner approval before their routine investigations proceed. A less explicit instruction can produce a pending action card, which a model cannot execute itself. Opening a side chat or sharing an answer does not authorize work. Every live invocation goes through Microsoft Agent Framework's `AsAIAgent` and an `IChatClient` implementation. The custom transport enforces the narrower ChatGPT subscription request contract.
+
+One **Settings** surface holds the shared provider selection, research defaults, automatic summaries, conversation memory, context policy, usage disclosures, and local-agent connections. These operational preferences apply across workspaces. Summary and conversation-memory maintenance are on by default and use the explicitly selected provider; they do not change billing provider, perform web research, or approve a new area. Workspace instructions and research data remain scoped to their project.
 
 Markdown import analysis uses the same selected connection and Agent Framework transport, with structured output and **no web-search tools**. It organizes the supplied document and references its original lines. It does not retrieve URLs copied into that document or promote them to verified sources. Each chunk/reconciliation request consumes the existing model-request allowance; applying a reviewed import creates pending follow-ups without making new research requests. Demo mode organizes actual Markdown locally and consumes no model allowance. See [the import guide](importing-research.md).
 
@@ -23,7 +25,7 @@ Workspace-scoped data endpoints use `X-Atlas-Workspace`; provider endpoints rema
 ## Connect a ChatGPT subscription
 
 1. Start the API at `http://127.0.0.1:5188` and the UI at `http://127.0.0.1:5173` using the included local/Aspire setup.
-2. Open the UI using **127.0.0.1**. Open **Settings → Model connection**, select **ChatGPT subscription**, and choose **Sign in with ChatGPT**.
+2. Open the UI using **127.0.0.1**. Open **Settings → AI provider**, select **ChatGPT subscription**, and choose **Sign in with ChatGPT**.
 3. Complete OpenAI's sign-in, registration, and plan-usage consent in your browser.
 4. The callback returns to `http://127.0.0.1:5188/auth/callback`, validates the identity, and redirects to the UI.
 5. Choose a model returned by that account's model list and save the **ChatGPT subscription** provider.
@@ -49,6 +51,8 @@ This is the official flow for open-source and locally hosted applications. Avail
 ```
 
 `Research:DataPath` is optional. Its default is the current OS user's local application-data directory under `ResearchAtlas`. Saved non-secret provider choices override the initial `Research:Provider` and `Research:Model` values. The UI model picker reads the connected account's current catalog; saving a connected ChatGPT provider rejects a model that is not in that catalog. A configured example model is never proof of account eligibility.
+
+Global operational preferences are written atomically to `global-settings.json` in this directory. They are separate from the provider choice, credential vault, and workspace database. Workspace restore does not import them; the running installation's maintenance policy applies to restored workspaces. Changing global defaults does not resume stopped research. Explicit resume adopts the current defaults and retains spent counters.
 
 ### Credential storage and lifecycle
 
@@ -95,8 +99,13 @@ All mutation requests use `Content-Type: application/json`. The API's local-orig
 | `POST /api/provider/auth/logout` with `{}` | `{connected:false,detail}` |
 | `GET /api/provider/models` | `{models:[{id,label}]}` for the connected ChatGPT account |
 | `POST /api/provider/config` with `{mode,model}` | The selected `ProviderInfo`; saves non-secret preferences and explicitly clears a pause |
+| `GET /api/settings` | Installation-wide versioned `research`, `memory`, and `context` preferences |
+| `PATCH /api/settings` | `{expectedVersion,research?,memory?,context?}`; each supplied section is complete. A stale version returns 409. |
+| `GET /api/settings/usage` | Global UTC-day call reservations and recent summary runs; missing aggregate token/account usage remains unknown |
 
 An OAuth callback cannot select a paid API provider. Successful reconnect only clears a previous ChatGPT authentication pause. Settings can always show that the current account lacks plan-use permission, even if identity sign-in succeeded.
+
+Settings and provider endpoints are owner-only and installation-wide; they do not require a workspace header or accept an external agent's grant. **Settings → Connections** manages scoped local MCP grants. A grant cannot change settings, approve itself, or choose a billing provider.
 
 ## Verification scope
 

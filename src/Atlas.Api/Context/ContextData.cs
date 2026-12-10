@@ -59,5 +59,8 @@ public sealed class ContextDataConfiguration : IEntityTypeConfiguration<ChatAtta
         builder.Property(x => x.ContextReport).HasConversion(
             value => value == null ? null : JsonSerializer.Serialize(value, (JsonSerializerOptions?)null),
             value => value == null ? null : JsonSerializer.Deserialize<ContextReport>(value, (JsonSerializerOptions?)null));
+        builder.Property(x => x.ResearchAction).HasConversion(
+            value => value == null ? null : JsonSerializer.Serialize(value, (JsonSerializerOptions?)null),
+            value => value == null ? null : JsonSerializer.Deserialize<Research.MessageResearchAction>(value, (JsonSerializerOptions?)null));
     }
 }

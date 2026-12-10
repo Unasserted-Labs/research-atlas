@@ -30,23 +30,45 @@ public sealed class KnowledgeSummaryService(AtlasDb db, SummarySnapshotReader sn
 }
 
 public sealed class SummaryMaintenance(AtlasDb db, SummarySnapshotReader snapshots, KnowledgeSummaryService summaries,
-    WorkRuntime runtime, BudgetService budgets, IResearchEngine engine, KnowledgeSummaryRuntime summaryRuntime)
+    WorkRuntime runtime, BudgetService budgets, IResearchEngine engine, KnowledgeSummaryRuntime summaryRuntime,
+    Atlas.Api.Settings.GlobalSettingsStore? global = null)
 {
     public async Task<SummarySettingsView> SettingsAsync(string workspaceId, CancellationToken ct)
     {
         if (!await db.Workspaces.AsNoTracking().AnyAsync(w => w.Id == workspaceId && w.ArchivedAt == null, ct)) throw AtlasProblem.NotFound("Workspace");
         var settings = await db.Set<KnowledgeSummarySettings>().AsNoTracking().SingleOrDefaultAsync(s => s.WorkspaceId == workspaceId, ct);
-        var used = await CallsTodayAsync(workspaceId, ct); var limit = settings?.DailyCallLimit ?? 6;
+        var used = await CallsTodayAsync(workspaceId, ct); var limit = global?.Current.Memory.SummaryDailyCallLimit ?? settings?.DailyCallLimit ?? 6;
         var recent = await db.Set<KnowledgeSummaryRun>().AsNoTracking().Where(r => r.WorkspaceId == workspaceId)
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(20).ToListAsync(ct);
-        var providerChanged = settings?.AutoRefresh == true && (engine.Info.Mode != settings.Provider || engine.Info.Model != settings.Model || !engine.Info.Configured);
-        return new(settings?.AutoRefresh ?? false, limit, used, Math.Max(0, limit - used), recent.Select(KnowledgeSummaryService.RunView).ToArray(),
+        var enabled = global?.Current.Memory.AutomaticSummaries ?? settings?.AutoRefresh ?? false;
+        var providerChanged = enabled && (!engine.Info.Configured || global is null && (engine.Info.Mode != settings!.Provider || engine.Info.Model != settings.Model));
+        return new(enabled, limit, used, Math.Max(0, limit - used), recent.Select(KnowledgeSummaryService.RunView).ToArray(),
             "Summary upkeep is separate from research: no web search, new topics, or campaign resume. The daily UTC allowance includes queued reservations and failed attempts; actual tokens appear when reported. Original records are retained."
-            + (providerChanged ? " Automatic maintenance is paused because the enabled provider/model is unavailable or changed. Save settings again after reviewing the selected provider to re-enable it." : ""));
+            + (global is not null ? " Summary preferences and the daily allowance are global across all workspaces; manage them in Settings." : "")
+            + (providerChanged ? " Automatic maintenance is paused because the selected provider/model is unavailable or changed. Review the model connection in Settings." : ""));
     }
 
     public async Task<SummarySettingsView> UpdateSettingsAsync(string workspaceId, SummarySettingsRequest request, CancellationToken ct)
     {
+        if (global is not null)
+        {
+            await runtime.Writes.WaitAsync(ct);
+            try
+            {
+                if (!await db.Workspaces.AnyAsync(w => w.Id == workspaceId && w.ArchivedAt == null, ct)) throw AtlasProblem.NotFound("Workspace");
+                var current = global.Current;
+                global.Update(new(current.Version, Memory: current.Memory with { AutomaticSummaries = request.AutoRefresh, SummaryDailyCallLimit = request.DailyCallLimit }), engine.Info.Model);
+                if (!request.AutoRefresh)
+                {
+                    summaryRuntime.CancelAllAutomatic();
+                    await db.Set<KnowledgeSummaryRun>().Where(r => r.Automatic && r.Status == "queued")
+                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, "paused").SetProperty(r => r.CompletedAt, DateTime.UtcNow)
+                            .SetProperty(r => r.Error, "Automatic maintenance was disabled in global Settings. No automatic retry."), ct);
+                }
+            }
+            finally { runtime.Writes.Release(); }
+            return await SettingsAsync(workspaceId, ct);
+        }
         if (request.DailyCallLimit is < 1 or > 50) throw AtlasProblem.Invalid("Choose a daily summary-call allowance between 1 and 50.");
         await runtime.Writes.WaitAsync(ct);
         try
@@ -88,11 +110,14 @@ public sealed class SummaryMaintenance(AtlasDb db, SummarySnapshotReader snapsho
         var provider = engine.Info;
         if (!provider.Configured) throw AtlasProblem.Conflict("The selected model provider is unavailable. Summary maintenance was not queued.");
         var settings = await db.Set<KnowledgeSummarySettings>().AsNoTracking().SingleOrDefaultAsync(s => s.WorkspaceId == workspaceId, ct);
-        if (automatic && (settings is null || !settings.AutoRefresh || settings.Provider != provider.Mode || settings.Model != provider.Model)) return null;
+        if (automatic && (global is not null ? !global.Current.Memory.AutomaticSummaries
+            : settings is null || !settings.AutoRefresh || settings.Provider != provider.Mode || settings.Model != provider.Model)) return null;
         if (automatic && await db.Set<KnowledgeSummaryRun>().AnyAsync(r => r.NodeId == nodeId && r.Revision == snapshot.Revision
                 && (r.Status == "failed" || r.Status == "paused"), ct)) return null;
-        if (await CallsTodayAsync(workspaceId, ct) >= (settings?.DailyCallLimit ?? 6))
-            throw AtlasProblem.Conflict("This workspace's daily summary-call allowance is reserved. Increase it deliberately in summary settings or wait until the next UTC day.");
+        if (await CallsTodayAsync(workspaceId, ct) >= (global?.Current.Memory.SummaryDailyCallLimit ?? settings?.DailyCallLimit ?? 6))
+            throw AtlasProblem.Conflict(global is not null
+                ? "The global daily summary-call ceiling is reserved. Review Usage & limits in Settings or wait until the next UTC day. Research and original evidence remain available."
+                : "This workspace's daily summary-call allowance is reserved. Increase it deliberately in summary settings or wait until the next UTC day.");
         var node = await db.Nodes.SingleAsync(n => n.Id == nodeId && n.WorkspaceId == workspaceId, ct);
         await budgets.ReserveCallAsync(node, "knowledgeSummary", ct);
         var run = new KnowledgeSummaryRun { WorkspaceId = workspaceId, NodeId = nodeId, Revision = snapshot.Revision,
@@ -102,7 +127,7 @@ public sealed class SummaryMaintenance(AtlasDb db, SummarySnapshotReader snapsho
     private Task<int> CallsTodayAsync(string workspaceId, CancellationToken ct)
     {
         var day = DateTime.UtcNow.Date;
-        return db.Set<KnowledgeSummaryRun>().CountAsync(r => r.WorkspaceId == workspaceId && r.CreatedAt >= day, ct);
+        return db.Set<KnowledgeSummaryRun>().CountAsync(r => (global != null || r.WorkspaceId == workspaceId) && r.CreatedAt >= day, ct);
     }
 }
 

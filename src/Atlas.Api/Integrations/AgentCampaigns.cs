@@ -3,12 +3,16 @@ using Atlas.Api.Data;
 using Atlas.Api.Knowledge;
 using Atlas.Api.Research;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Integrations;
 
 public record AgentCampaignRequest(string IdempotencyKey, string? NodeId, string Title, string Objective,
-    CampaignBudgetRequest? Budget = null, string? ContextProfile = null);
+    CampaignBudgetRequest? Budget = null, string? ContextProfile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentCampaignBudgetOverrides? BudgetOverrides = null);
+public record AgentCampaignBudgetOverrides(int? MaxModelCalls = null, int? MaxResearchCalls = null,
+    int? MaxTasks = null, int? MaxDurationMinutes = null);
 public record AgentExperimentRequest(string IdempotencyKey, string? NodeId, string Title, string Question,
     string Setup, string Procedure, string ExpectedOutcome, string ObservedOutcome, string Outcome,
     string[]? ArtifactUrls = null, string? CodeRevision = null, string? Limitations = null, string? CampaignId = null);
@@ -17,8 +21,15 @@ public sealed partial class AgentApplication
 {
     public Task<AgentRequestDetail> RequestCampaignAsync(IntegrationGrant grant, AgentCampaignRequest request, CancellationToken ct)
     {
-        var budget = request.Budget ?? new CampaignBudgetRequest();
-        var limits = new CampaignLimits(configuration);
+        if (request.Budget is not null && request.BudgetOverrides is not null)
+            throw AtlasProblem.Invalid("Provide either a complete research allowance or individual overrides, not both.");
+        var defaults = globalSettings.Current.Research;
+        var overrides = request.BudgetOverrides;
+        var modelCalls = overrides?.MaxModelCalls ?? defaults.MaxModelCalls;
+        var budget = request.Budget ?? new CampaignBudgetRequest(modelCalls,
+            overrides?.MaxResearchCalls ?? Math.Min(defaults.MaxResearchCalls, modelCalls - 2),
+            overrides?.MaxTasks ?? defaults.MaxTasks, overrides?.MaxDurationMinutes ?? defaults.MaxDurationMinutes);
+        var limits = new CampaignLimits(configuration, globalSettings);
         if (budget.MaxModelCalls < 3 || budget.MaxModelCalls > limits.MaxModelCalls || budget.MaxResearchCalls < 1 ||
             budget.MaxResearchCalls > limits.MaxResearchCalls || budget.MaxResearchCalls > budget.MaxModelCalls - 2 ||
             budget.MaxTasks < 1 || budget.MaxTasks > limits.MaxTasks || budget.MaxDurationMinutes < 1 || budget.MaxDurationMinutes > limits.MaxDurationMinutes)
@@ -27,10 +38,14 @@ public sealed partial class AgentApplication
         {
             Title = InputRules.Text(request.Title, "Research title", 160),
             Objective = Atlas.Api.Context.ContextPolicy.Message(request.Objective), Budget = budget,
-            ContextProfile = Atlas.Api.Context.ContextPolicy.ProfileId(request.ContextProfile)
+            ContextProfile = Atlas.Api.Context.ContextPolicy.ProfileId(request.ContextProfile ?? contextPolicy.DefaultProfileId()),
+            BudgetOverrides = null
         };
         // A tool call only requests a campaign. Owner review authorizes its initial planning call.
-        return SubmitAsync(grant, request.IdempotencyKey, request.NodeId, "requestResearch", "campaign", normalized, ct);
+        // Defaults are a reviewable snapshot. They are not part of the caller's
+        // retry identity: saving global Settings must not duplicate a request.
+        var identity = request with { Title = normalized.Title, Objective = normalized.Objective };
+        return SubmitAsync(grant, request.IdempotencyKey, request.NodeId, "requestResearch", "campaign", normalized, ct, identity);
     }
 
     public Task<AgentRequestDetail> SubmitExperimentAsync(IntegrationGrant grant, AgentExperimentRequest request, CancellationToken ct)

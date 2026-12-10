@@ -1,0 +1,133 @@
+import { test, expect } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { browseTopic, openMap, showMapChat } from './navigation';
+
+test('navigate four map levels backward and forward without changing the active chat or draft', async ({page,request}) => {
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const workspace=await(await request.post('/api/workspaces',{data:{name:'One research conversation',seedExample:false}})).json();
+  const headers={'X-Atlas-Workspace':workspace.id};
+  let parent=workspace.rootNodeId;
+  const topics=[];
+  for(const title of ['Evidence systems','Retrieval methods','Source provenance','Citation identity']) {
+    const topic=await(await request.post('/api/nodes',{headers,data:{parentId:parent,title,question:`What should we establish about ${title}?`,runResearch:false}})).json();topics.push(topic);parent=topic.id;
+  }
+  await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
+  await page.goto('/');
+  const nav=page.getByRole('navigation',{name:'Workspace view',exact:true});
+  await expect(nav.getByRole('button')).toHaveText(['Chat','Map']);
+  await expect(page.getByRole('button',{name:'New objective',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Research progress',exact:true})).toHaveCount(0);
+  await page.locator('#chat-input').fill('Explain what our research is trying to establish.');
+  await page.getByRole('button',{name:'Send message',exact:true}).click();
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
+  const chat=(await(await request.get('/api/conversations',{headers})).json())[0];
+  const draft='Keep this unsent question in the workspace conversation.';
+  await page.locator('#chat-input').fill(draft);
+  await openMap(page);
+  await expect(page.locator('.chat-wrapper')).toBeHidden();
+  for(const topic of topics) await page.getByRole('button',{name:`Explore ${topic.title}`,exact:true}).click();
+  const breadcrumbs=page.getByRole('navigation',{name:'Research map breadcrumb',exact:true});
+  await expect(breadcrumbs.getByRole('button')).toHaveText(['All research',...topics.map(item=>item.title)]);
+  if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-map-breadcrumbs.png'),animations:'disabled'});}
+  await breadcrumbs.getByRole('button',{name:topics[1].title,exact:true}).click();
+  await expect(page.getByRole('heading',{name:topics[1].title,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Back in research map',exact:true}).click();
+  await expect(page.getByRole('heading',{name:topics[3].title,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Forward in research map',exact:true}).click();
+  await expect(page.getByRole('heading',{name:topics[1].title,exact:true})).toBeVisible();
+  await breadcrumbs.getByRole('button',{name:'All research',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Your research',exact:true})).toBeVisible();
+  await showMapChat(page);
+  await expect(page.locator('.scope-selector')).toContainText('Entire workspace');
+  await expect(page.locator('#chat-input')).toHaveValue(draft);
+  expect((await(await request.get(`/api/conversations/${chat.id}`,{headers})).json()).scopeNodeIds).toEqual([workspace.rootNodeId]);
+  await nav.getByRole('button',{name:'Chat',exact:true}).click();
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
+  if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-unified-chat.png'),animations:'disabled'});}
+  expect(errors).toEqual([]);
+});
+
+test('branch a message, discuss independently, and explicitly bring an answer back to its parent', async({page,request})=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const workspace=await(await request.post('/api/workspaces',{data:{name:'Research side discussions',seedExample:false}})).json();
+  const headers={'X-Atlas-Workspace':workspace.id};
+  const topic=await(await request.post('/api/nodes',{headers,data:{parentId:workspace.rootNodeId,title:'Reference identity',question:'What identifies a source across retrievals?',runResearch:false}})).json();
+  await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
+  await page.goto('/');
+  await page.locator('#chat-input').fill('Explain our source provenance research.');
+  await page.getByRole('button',{name:'Send message',exact:true}).click();
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
+  const original=(await(await request.get('/api/conversations',{headers})).json())[0];
+  await page.locator('.chat-message.assistant').getByLabel('Message actions',{exact:true}).click();
+  await page.getByRole('button',{name:'Discuss in a side chat',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toBeVisible();
+  let chats=await(await request.get('/api/conversations',{headers})).json();
+  const child=chats.find((item:any)=>item.parentConversationId===original.id);
+  expect(child).toBeTruthy();expect(child.originMessageId).toBeTruthy();
+  expect((await(await request.get('/api/state',{headers})).json()).nodes).toHaveLength(2);
+  expect(await(await request.get('/api/campaigns',{headers})).json()).toHaveLength(0);
+  await expect(page.locator('.conversation-branch .conversation-branch .conversation-link')).toHaveCount(1);
+  const parentBefore=await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json();
+  await page.locator('#chat-input').fill('Explain the difference between an imported citation and verified evidence.');
+  await page.getByRole('button',{name:'Send message',exact:true}).click();
+  await expect(page.locator('.chat-message.user').last()).toContainText('Explain the difference');
+  await expect(page.locator('.assistant-thinking')).toHaveCount(0);
+  const answers=await(await request.get(`/api/conversations/${child.id}/messages`,{headers})).json();
+  const answer=answers.filter((message:any)=>message.role==='assistant').at(-1);
+  expect((await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json())).toHaveLength(parentBefore.length);
+  await page.locator('.chat-message.assistant').last().getByLabel('Message actions',{exact:true}).click();
+  await page.getByRole('button',{name:'Send answer to parent',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toHaveCount(0);
+  await expect(page.locator('.chat-message.assistant').last()).toContainText(answer.content);
+  const shared=await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json();
+  expect(shared).toHaveLength(parentBefore.length+1);
+  const repeated=await request.post(`/api/conversations/${child.id}/share-to-parent`,{headers,data:{messageId:answer.id,requestId:crypto.randomUUID()}});
+  expect((await repeated.json()).reused).toBe(true);
+  expect((await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json())).toHaveLength(shared.length);
+  await browseTopic(page,topic.title);
+  await page.getByRole('button',{name:'Chat about this topic',exact:true}).click();
+  await expect(page.locator('.scope-selector')).toContainText(topic.title);
+  await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toBeVisible();
+  chats=await(await request.get('/api/conversations',{headers})).json();
+  expect(chats.filter((item:any)=>item.parentConversationId===original.id)).toHaveLength(2);
+  expect((await(await request.get('/api/state',{headers})).json()).nodes).toHaveLength(2);
+  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(7);
+  await page.reload();
+  await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toBeVisible();
+  if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-side-discussion.png'),animations:'disabled'});}
+  expect(errors).toEqual([]);
+});
+
+test('persist one global research and memory configuration across isolated workspaces',async({page,request})=>{
+  const first=await(await request.post('/api/workspaces',{data:{name:'Global defaults first',instructions:'FIRST_PROJECT_INSTRUCTIONS',seedExample:false}})).json();
+  const second=await(await request.post('/api/workspaces',{data:{name:'Global defaults second',instructions:'SECOND_PROJECT_INSTRUCTIONS',seedExample:false}})).json();
+  await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),first.id);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  const nav=page.getByRole('navigation',{name:'Settings sections',exact:true});
+  await expect(nav.getByRole('button')).toHaveText(['AI provider','Research','Memory & knowledge','Usage & limits','Connections','Appearance','Data']);
+  await page.getByLabel('Concurrent researchers',{exact:true}).fill('3');
+  await nav.getByRole('button',{name:'Memory & knowledge',exact:true}).click();
+  await page.getByRole('checkbox',{name:/Maintain conversation memory automatically/}).check();
+  await page.getByRole('checkbox',{name:/Maintain research summaries automatically/}).check();
+  await page.getByRole('checkbox',{name:/Allocate context automatically/}).check();
+  await page.getByRole('button',{name:'Save settings',exact:true}).click();
+  await expect(page.getByRole('status')).toContainText('Global settings saved');
+  await nav.getByRole('button',{name:'Usage & limits',exact:true}).click();
+  await expect(page.getByText('Advanced safety ceilings',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('Model requests per research',{exact:true})).toBeHidden();
+  if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-global-settings.png'),animations:'disabled'});}
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Switch workspace',exact:true}).click();
+  await page.locator('.workspace-list-select').filter({hasText:second.name}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await expect(page.getByLabel('Concurrent researchers',{exact:true})).toHaveValue('3');
+  await nav.getByRole('button',{name:'Memory & knowledge',exact:true}).click();
+  await expect(page.getByRole('checkbox',{name:/Maintain conversation memory automatically/})).toBeChecked();
+  await nav.getByRole('button',{name:'Data',exact:true}).click();
+  await page.getByRole('button',{name:'Workspace instructions',exact:true}).click();
+  await expect(page.getByLabel('Research instructions',{exact:true})).toHaveValue('SECOND_PROJECT_INSTRUCTIONS');
+  const global=await(await request.get('/api/settings')).json();expect(global.research.concurrentAgents).toBe(3);expect(global.memory.automaticCompaction).toBe(true);
+  expect((await(await request.get('/api/state',{headers:{'X-Atlas-Workspace':first.id}})).json()).workspace.instructions).toBe('FIRST_PROJECT_INSTRUCTIONS');
+});

@@ -60,7 +60,7 @@ Do not run two Atlas servers against the same database. An occupied port is repo
 
 ## Use the same executable for local MCP
 
-`ResearchAtlas --mcp` runs the local stdio tool adapter. Start the Atlas application normally first, then create an agent connection in **Settings → Agent connections** and copy the generated configuration into an MCP client that supports launching local stdio servers. Use the installed executable's absolute path in that configuration.
+`ResearchAtlas --mcp` runs the local stdio tool adapter. Start the Atlas application normally first, then create an agent connection in **Settings → Connections** and copy the generated configuration into an MCP client that supports launching local stdio servers. Use the installed executable's absolute path in that configuration.
 
 The adapter connects to Atlas's separate loopback agent surface using a revocable grant. It does not turn the ordinary application API into an unauthenticated MCP server. The grant restricts the research scope and permitted operations; human review remains required for proposed work. It does not sandbox an agent or process that already has arbitrary access to your OS account.
 
