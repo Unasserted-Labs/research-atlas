@@ -53,6 +53,31 @@ public sealed class KnowledgeReader(AtlasDb db, KnowledgeSummaryService summarie
             return new(new { nodeId = node.Id, topics = page, total = children.Length,
                 nextOffset = offset + page.Length < children.Length ? (int?)(offset + page.Length) : null, notice = Notice }, [], children.Length > offset + page.Length);
         }
+        if (tool == "get_chat_discovery")
+        {
+            if (conversationId is null) throw AtlasProblem.NotFound("Discovery in this conversation");
+            var messageId = Required(arguments, "messageId", 100);
+            var message = await db.Messages.AsNoTracking().SingleOrDefaultAsync(m => m.Id == messageId && m.ConversationId == conversationId, ct);
+            if (message?.Discovery is not { } discovery || message.ScopeNodeIds.Any(id => !ids.Contains(id)))
+                throw AtlasProblem.NotFound("Discovery in the current conversation scope");
+            var section = Required(arguments, "section", 20);
+            var offset = Number(arguments, "offset", 0, 0, 1000); var limit = Number(arguments, "limit", 1, 1, 3);
+            if (section == "sources")
+            {
+                var chatSources = discovery.Sources.Skip(offset).Take(limit).ToArray();
+                return new(new { messageId, discovery.OriginConversationId, discovery.OriginMessageId, sources = chatSources,
+                    total = discovery.Sources.Count, nextOffset = offset + chatSources.Length < discovery.Sources.Count ? (int?)(offset + chatSources.Length) : null,
+                    notice = "These URLs were returned by a provider web search in the original conversation. The assistant's paraphrases are not independently verified findings. " + Notice }, [], offset + chatSources.Length < discovery.Sources.Count);
+            }
+            if (section == "concepts")
+            {
+                var concepts = discovery.Concepts.Skip(offset).Take(limit).ToArray();
+                return new(new { messageId, discovery.OriginConversationId, discovery.OriginMessageId, concepts,
+                    total = discovery.Concepts.Count, nextOffset = offset + concepts.Length < discovery.Concepts.Count ? (int?)(offset + concepts.Length) : null,
+                    notice = "Concept explanations are conversational orientation. Source IDs remain pointers until you read their records. " + Notice }, [], offset + concepts.Length < discovery.Concepts.Count);
+            }
+            throw AtlasProblem.Invalid("Choose sources or concepts for the discovery section.");
+        }
         if (tool is "search_conversation" or "get_chat_message")
         {
             if (conversationId is null) throw AtlasProblem.NotFound("Original messages in this conversation");
@@ -62,7 +87,7 @@ public sealed class KnowledgeReader(AtlasDb db, KnowledgeSummaryService summarie
                 var message = await db.Messages.AsNoTracking().FirstOrDefaultAsync(m => m.Id == messageId && m.ConversationId == conversationId, ct);
                 if (message is null || message.ScopeNodeIds.Any(id => !ids.Contains(id))) throw AtlasProblem.NotFound("Message in the current conversation scope");
                 var range = Slice(message.Content, Number(arguments, "offset", 0, 0, message.Content.Length), Number(arguments, "length", 4000, 1, 8000));
-                return new(new { message.Id, message.Role, message.CreatedAt, message.Citations, text = range.Text,
+                return new(new { message.Id, message.Role, message.CreatedAt, message.Citations, hasDiscovery = message.Discovery is not null, text = range.Text,
                     offset = range.Offset, totalCharacters = message.Content.Length, nextOffset = range.NextOffset,
                     notice = "Original conversation text. An earlier assistant message is not independently verified research. " + Notice }, [], range.NextOffset is not null || range.Offset > 0);
             }
@@ -73,7 +98,7 @@ public sealed class KnowledgeReader(AtlasDb db, KnowledgeSummaryService summarie
                     .OrderByDescending(m => m.CreatedAt).Take(40).ToListAsync(ct));
             var found = candidates.Where(m => m.ScopeNodeIds.All(ids.Contains)).DistinctBy(m => m.Id)
                 .OrderByDescending(m => terms.Count(t => m.Content.Contains(t, StringComparison.OrdinalIgnoreCase))).ThenByDescending(m => m.CreatedAt).Take(limit)
-                .Select(m => new { m.Id, m.Role, m.CreatedAt, Text = Slice(m.Content, 0, 600).Text,
+                .Select(m => new { m.Id, m.Role, m.CreatedAt, HasDiscovery = m.Discovery is not null, Text = Slice(m.Content, 0, 600).Text,
                     TotalCharacters = m.Content.Length, Truncated = m.Content.Length > 600 }).ToArray();
             return new(new { query, messages = found, notice = "Selected relevant original turns, not a complete transcript search. Use get_chat_message for detail. " + Notice }, [], true);
         }

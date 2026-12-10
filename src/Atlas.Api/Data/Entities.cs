@@ -120,6 +120,7 @@ public sealed class ResearchJob
 
 public sealed class ChatMessage
 {
+    public Discovery.ConversationDiscovery? Discovery { get; set; }
     public Research.MessageResearchAction? ResearchAction { get; set; }
     public string? ConversationId { get; set; }
     public Context.ContextReport? ContextReport { get; set; }

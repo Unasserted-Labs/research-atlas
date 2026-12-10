@@ -1,4 +1,4 @@
-import { request, workspaceHeaders, serverDate } from './api';
+import { request, workspaceHeaders, serverDate, safeUrl } from './api';
 import type { ChatMessage, Proposal, ResearchActivity, ResearchNode, Scope, Source } from './types';
 import type { ContextProfile, TextAttachmentInput } from './contextApi';
 
@@ -36,7 +36,9 @@ export function messageMarkdown(message: ChatMessage, sources: Source[], proposa
   const references = message.citations.map(id => sources.find(source => source.id === id)).filter((source): source is Source => !!source);
   const approvals = (message.proposalIds || []).map(id => proposals.find(proposal => proposal.id === id)).filter((proposal): proposal is Proposal => !!proposal);
   const areas = (message.campaignScopeIds || []).map(id => { const scope = campaignScopes.find(item=>item.id===id); return `- ${scope?.title || 'Research area'}${scope ? ` — ${scope.status}` : ''}\n  Research area reference: ${id}`; });
-  return `${message.content}${references.length ? `\n\nSources\n${references.map(source => `- [${source.title}](${source.url})${source.origin && source.origin !== 'web' ? ' (unverified source pointer / imported record)' : ''}`).join('\n')}` : ''}${approvals.length ? `\n\nResearch proposals\n${approvals.map(proposal => `- ${proposal.title} — ${proposal.status}\n  Question: ${proposal.question}\n  Proposal reference: ${proposal.id}`).join('\n')}` : ''}${areas.length ? `\n\nResearch areas\n${areas.join('\n')}` : ''}`;
+  const discovered = message.discovery?.sources.filter(source => safeUrl(source.url) && !references.some(reference => reference.url === source.url)) || [];
+  const concepts = message.discovery?.concepts || [];
+  return `${message.content}${references.length ? `\n\nSources\n${references.map(source => `- [${source.title}](${source.url})${source.origin === 'conversation-web' ? ' (saved from a conversation web lookup)' : source.origin && source.origin !== 'web' ? ' (unverified source pointer / imported record)' : ''}`).join('\n')}` : ''}${discovered.length ? `\n\nConversation web sources\n${discovered.map(source => `- [${source.title}](${source.url}) — returned by web search`).join('\n')}` : ''}${concepts.length ? `\n\nIdeas to explore\n${concepts.map(concept => `- **${concept.title}**: ${concept.explanation}${concept.question ? `\n  Question: ${concept.question}` : ''}`).join('\n')}` : ''}${approvals.length ? `\n\nResearch proposals\n${approvals.map(proposal => `- ${proposal.title} — ${proposal.status}\n  Question: ${proposal.question}\n  Proposal reference: ${proposal.id}`).join('\n')}` : ''}${areas.length ? `\n\nResearch areas\n${areas.join('\n')}` : ''}`;
 }
 export async function copyText(text: string) {
   if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);

@@ -43,6 +43,9 @@ public sealed class ResponsesChatClient : IChatClient
     }
 
     public ReadOnlyKnowledgeSession? ReadTools { get; set; }
+    // Research investigations require observed web evidence. Ordinary discovery
+    // merely makes search available, so explanations need no artificial tool call.
+    public bool RequireWebSearch { get; set; } = true;
     public int? InputTokenBudget { get; set; }
     public int? ModelContextTokens { get; set; }
     public int OutputReserveTokens { get; set; } = 8192;
@@ -84,7 +87,7 @@ public sealed class ResponsesChatClient : IChatClient
                         description = d.Description, parameters = d.Parameters, strict = true }).ToArray() });
             }
             if (tools.Count > 0) body["tools"] = tools;
-            if (_webSearch) body["tool_choice"] = _observed.Count == 0 || ReadTools is null ? "required" : "auto";
+            if (_webSearch) body["tool_choice"] = RequireWebSearch && (_observed.Count == 0 || ReadTools is null) ? "required" : "auto";
             else if (ReadTools is not null && ordinal == maximum - 1) body["tool_choice"] = "none";
             var include = new List<string>();
             if (_webSearch) include.Add("web_search_call.action.sources");

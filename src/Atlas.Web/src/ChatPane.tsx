@@ -16,6 +16,9 @@ import { ChatContextDialog } from './ChatContext';
 import { bytesLabel, contextApi, MAX_ATTACHMENTS, MAX_MESSAGE_CHARACTERS, readTextAttachment, textAttachment } from './contextApi';
 import type { ChatAttachment, ContextProfile, ContextReport, TextAttachmentInput } from './contextApi';
 import { forgetChatDraft, readChatDraft, rememberChatDraft } from './chatDrafts';
+import { DiscoveryPanel, DiscoverySourceDialog } from './Discovery';
+import { discoveryApi } from './discoveryApi';
+import type { DiscoveryConcept, DiscoverySource } from './discoveryApi';
 
 interface ReadingPosition { id: string | null; offset: number; top: number; width: number; atBottom: boolean }
 
@@ -27,6 +30,7 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
   const profile: ContextProfile = 'auto';
   const [contextOpen, setContextOpen] = useState(false);
   const [inspectedReport, setInspectedReport] = useState<ContextReport | undefined>();
+  const [discoverySource, setDiscoverySource] = useState<DiscoverySource | null>(null);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const draftVersion = useRef(clearDraftVersion);
@@ -147,7 +151,7 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
     if (message) { message.scrollIntoView({ block: 'center', behavior: 'instant' }); message.classList.add('requested-message'); const timer = setTimeout(() => { message.classList.remove('requested-message'); onJumpComplete(); }, 3500); return () => { clearTimeout(timer); message.classList.remove('requested-message'); }; }
     onJumpComplete();
   }, [jumpToMessageId, loading, messages]);
-  async function send(text = content) {
+  async function send(text = content, useComposer = true) {
     if (!text.trim() || pending || attachmentBusy || !provider.configured || readOnly || !conversationReady) return;
     if (text.length > MAX_MESSAGE_CHARACTERS) { setError('Your complete text is still here. Keep the message within 100,000 characters or attach it as a document before sending.'); return; }
     const prompt = text;
@@ -157,9 +161,9 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
     try {
       const saved = await onEnsureConversation();
       if (!mounted.current) return;
-      const result = await conversationsApi.send(saved.id, prompt, includeRelated, crypto.randomUUID(), profile, attachments);
-      forgetChatDraft(draftKey); forgetChatDraft(`${selected.workspaceId}:${saved.id}`);
-      if (mounted.current) { setContent(''); setAttachments([]); setMessages(old => [...old.filter(m => m.id !== 'sending' && m.id !== result.user.id && m.id !== result.assistant.id), result.user, result.assistant]); void onWorkspaceChange(); void activity.refresh(); }
+      const result = await conversationsApi.send(saved.id, prompt, includeRelated, crypto.randomUUID(), profile, useComposer ? attachments : []);
+      if (useComposer) { forgetChatDraft(draftKey); forgetChatDraft(`${selected.workspaceId}:${saved.id}`); }
+      if (mounted.current) { if (useComposer) { setContent(''); setAttachments([]); } setMessages(old => [...old.filter(m => m.id !== 'sending' && m.id !== result.user.id && m.id !== result.assistant.id), result.user, result.assistant]); void onWorkspaceChange(); void activity.refresh(); }
     } catch (err) {
       if (mounted.current) { setError(errorMessage(err)); setMessages(old => old.filter(m => m.id !== 'sending')); if (conversation) conversationsApi.messages(conversation.id).then(history => { if (mounted.current) setMessages(history); }).catch(() => {}); }
     } finally { pendingRef.current = false; if (mounted.current) { setPending(false); setLoading(false); textarea.current?.focus(); } }
@@ -186,11 +190,11 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
     catch (reason) { setError(errorMessage(reason)); }
   }
   const prompts = ['What do we know so far?', 'What needs approval?', 'Help me choose the next investigation'];
-  async function branchMessage(message: ChatMessage) {
+  async function branchMessage(message: ChatMessage, title = 'Side discussion') {
     if (!conversation) return;
     setMessageBusy(message.id); setError('');
     try {
-      const child = await conversationsApi.branch(conversation.id, { messageId: message.id, title: 'Side discussion' });
+      const child = await conversationsApi.branch(conversation.id, { messageId: message.id, title });
       await onWorkspaceChange(); onConversation(child.id);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { if (mounted.current) setMessageBusy(''); }
@@ -214,6 +218,16 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
     } catch (reason) { setError(errorMessage(reason)); }
     finally { if (mounted.current) setMessageBusy(''); }
   }
+  async function applyDiscoveryAction(message: ChatMessage, concept: DiscoveryConcept, action: 'save' | 'investigate', nodeId?: string) {
+    if (!conversation || readOnly || pending || messageBusy) return;
+    setMessageBusy(message.id); setError('');
+    try {
+      const result = await discoveryApi.act(conversation.id, message.id, concept.id, action, nodeId);
+      if (mounted.current) setMessages(old => old.map(item => item.id === message.id ? result.message : item));
+      await onWorkspaceChange(); await activity.refresh();
+    } catch (reason) { if (mounted.current) setError(errorMessage(reason)); }
+    finally { if (mounted.current) setMessageBusy(''); }
+  }
   async function copyMessage(message: ChatMessage) { try { await copyText(messageMarkdown(message, sources, proposals, campaign?.scopes)); setCopied(message.id); setTimeout(() => { if (mounted.current) setCopied(null); }, 2000); } catch (reason) { setError(errorMessage(reason)); } }
   async function exportChat(format: 'md' | 'json' | 'copy') { if (!conversation) return; try { const blob = await conversationsApi.export(conversation.id, format === 'json' ? 'json' : 'md'); if (format === 'copy') { await copyText(await blob.text()); setCopied('chat'); } else downloadBlob(blob, `atlas-chat-${conversation.id}.${format}`); setMenuOpen(false); } catch (reason) { setError(errorMessage(reason)); } }
   const timeline = [...messages.map(message => ({ type: 'message' as const, createdAt: message.createdAt, id: message.id, message })), ...activity.events.map(event => ({ type: 'activity' as const, createdAt: event.createdAt, id: event.id, event }))].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -232,6 +246,7 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
         {!!message.attachments?.length && <div className="saved-chat-attachments" aria-label="Saved chat attachments">{message.attachments.map(attachment => <button className="chat-attachment-download" key={attachment.id} onClick={() => void downloadAttachment(attachment)}><FileText size={16}/><span><strong>{attachment.fileName}</strong><small>{bytesLabel(attachment.byteCount)} · complete original</small></span><Download size={15}/></button>)}</div>}
         {message.researchAction && <div className={`chat-research-action ${message.researchAction.status}`} aria-label="Research action"><div><Sparkles size={17}/><strong>{({ startResearch: 'Start research', pauseResearch: 'Pause research', resumeResearch: 'Resume research', redirectResearch: 'Change research direction' })[message.researchAction.kind]}</strong><span className="outline-pill">{message.researchAction.status === 'applied' ? ({startResearch:'Started',pauseResearch:'Paused',resumeResearch:'Resumed',redirectResearch:'Updated'})[message.researchAction.kind] : message.researchAction.status === 'dismissed' ? 'Dismissed' : 'Ready when you are'}</span></div>{message.researchAction.objective && <p>{message.researchAction.objective}</p>}{message.researchAction.status === 'pending' && <footer><button className="button primary small" disabled={readOnly || !!messageBusy || pending} onClick={() => void applyResearchAction(message)}>{messageBusy === message.id ? <LoaderCircle size={14} className="spin"/> : <Play size={14}/>}Run</button><button className="button subtle-button small" disabled={readOnly || !!messageBusy || pending} onClick={() => void applyResearchAction(message, true)}>Dismiss</button></footer>}</div>}
         {message.citations.length > 0 && <div className="message-citations">{message.citations.map((id, index) => { const source = sources.find(item => item.id === id); return source ? <button className="reference-chip" key={id} onClick={() => onInspectSource(source)}><BookOpen size={13}/>{index + 1}. {source.title}{['importedCitation','externalAgent'].includes(source.origin || '') && <span className="source-unverified-label">Unverified pointer</span>}</button> : null; })}</div>}
+        {message.discovery && <DiscoveryPanel message={message} nodes={nodes} sources={sources} defaultNodeId={effectiveScopeIds[0]} disabled={readOnly || pending || !!messageBusy || attachmentBusy || !provider.configured} onPrompt={text => void send(text, false)} onDiscuss={concept => void branchMessage(message, concept.title)} onAction={(concept, action, nodeId) => void applyDiscoveryAction(message, concept, action, nodeId)} onSource={setDiscoverySource} onSavedSource={onInspectSource} onSelect={onSelect}/>}
         {!!message.proposalIds?.length && <div className="message-proposal-references" aria-label="Referenced research proposals">{message.proposalIds.map(id => { const proposal = proposals.find(item => item.id === id); return proposal ? <button className="proposal-reference" key={id} onClick={() => onInspectProposal(proposal)}><Inbox size={15}/><span><strong>{proposal.title}</strong><small>{proposal.status === 'pending' ? 'Awaiting your review' : proposal.status === 'deferred' ? 'Saved for later' : proposal.status === 'approved' ? 'Approved' : 'Rejected'} · Inspect or discuss</small></span><ArrowUpRight size={15}/></button> : null; })}</div>}
         {!!message.campaignScopeIds?.length && <div className="message-proposal-references" aria-label="Referenced campaign areas">{message.campaignScopeIds.map(id=>{const scope=campaign?.scopes.find(item=>item.id===id);return <button className="proposal-reference" key={id} onClick={()=>onInspectCampaignScope(id)}><Inbox size={15}/><span><strong>{scope?.title||'Research area for review'}</strong><small>{scope?.status==='pending'?'Awaiting your approval · ':''}Inspect saved area or discuss it</small></span><ArrowUpRight size={15}/></button>;})}</div>}
         {message.role === 'user' && message.responseStatus === 'failed' && <p className="message-response-status">Your question was saved, but its response did not complete. Send a new message to try again.</p>}
@@ -253,6 +268,7 @@ export default function ChatPane({ selected, nodes, provider, readOnly = false, 
       <div className="composer-footer"><span><span className={`provider-dot ${provider.mode === 'demo' ? 'demo' : ''}`}/>{provider.mode === 'demo' ? 'Demo · no live model' : provider.model || provider.label}</span><span><CornerDownLeft size={10}/> to send</span></div>
     </div>
     {contextOpen && inspectedReport && <ChatContextDialog conversationId={conversation?.id || null} report={inspectedReport} onClose={() => setContextOpen(false)}/>}
+    {discoverySource && <DiscoverySourceDialog source={discoverySource} onClose={() => setDiscoverySource(null)}/>}
 
   </aside>;
 }

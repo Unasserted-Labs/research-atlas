@@ -24,7 +24,7 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is < 1 or > 8) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 8.");
+            if (version is < 1 or > 9) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 9.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
@@ -57,6 +57,7 @@ internal static class BackupReader
                 foreach (var conversation in Array(value, "conversations")) RequireFields(conversation, "parentConversationId", "originMessageId");
             }
             if (version >= 8) RequireFields(value, "campaignInvocations", "campaignEvidenceReceipts", "campaignReviews", "campaignPolicies");
+            if (version >= 9) foreach (var message in Array(value, "messages")) RequireFields(message, "discovery");
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -296,6 +297,7 @@ internal static class BackupReader
         ConversationBackupValidation.Validate(data);
         ContextBackupValidation.Validate(data);
         CampaignBackupValidation.Validate(data);
+        DiscoveryBackup.Validate(data);
     }
 
     private static void RequireFields(JsonElement item, params string[] fields)

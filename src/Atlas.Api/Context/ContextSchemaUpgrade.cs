@@ -24,7 +24,8 @@ public static class ContextSchemaUpgrade
                 ("Conversations", "OriginMessageId", "TEXT NULL"),
                 ("ResearchCampaigns", "ContextProfile", "TEXT NOT NULL DEFAULT 'balanced'"),
                 ("Messages", "ContextReport", "TEXT NULL"),
-                ("Messages", "ResearchAction", "TEXT NULL")
+                ("Messages", "ResearchAction", "TEXT NULL"),
+                ("Messages", "Discovery", "TEXT NULL")
             })
             {
                 await using var inspect = connection.CreateCommand(); inspect.Transaction = transaction.GetDbTransaction();

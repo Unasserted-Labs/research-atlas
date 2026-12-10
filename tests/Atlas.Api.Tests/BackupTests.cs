@@ -87,7 +87,7 @@ public sealed class BackupTests
         var messages = await copy.GetFromJsonAsync<JsonElement>($"/api/nodes/{methods.GetProperty("id").GetString()}/messages");
         Assert.Equal(source.GetProperty("id").GetString(), messages[0].GetProperty("citations")[0].GetString());
         var exported = await copy.GetFromJsonAsync<JsonElement>("/api/export");
-        Assert.Equal(8, exported.GetProperty("formatVersion").GetInt32());
+        Assert.Equal(9, exported.GetProperty("formatVersion").GetInt32());
         Assert.Single(exported.GetProperty("calls").EnumerateArray());
         Assert.Single(exported.GetProperty("relations").EnumerateArray());
         Assert.Single(exported.GetProperty("evidenceLinks").EnumerateArray());

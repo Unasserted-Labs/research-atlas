@@ -15,6 +15,7 @@ using Atlas.Api.Campaigns;
 using Atlas.Api.Context;
 using Atlas.Api.KnowledgeSummaries;
 using Atlas.Api.Settings;
+using Atlas.Api.Discovery;
 using Microsoft.EntityFrameworkCore;
 
 if (args.Contains("--mcp", StringComparer.Ordinal))
@@ -46,6 +47,8 @@ builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
 builder.Services.AddGlobalSettings();
 builder.Services.AddOperatorSettingsActions();
+builder.Services.AddScoped<DiscoveryApplication>();
+builder.Services.AddDiscoveryActions();
 builder.Services.AddKnowledgeSummaries(builder.Configuration);
 builder.Services.AddScoped<KnowledgeReader>();
 builder.Services.AddScoped<KnowledgeSessionFactory>();
@@ -115,6 +118,8 @@ app.MapWorkspaceEndpoints();
 app.MapOrganizationEndpoints();
 app.MapBackupEndpoints();
 app.MapConversationEndpoints();
+app.MapPost("/api/conversations/{conversationId}/messages/{messageId}/discoveries/{conceptId}/save", (string conversationId, string messageId, string conceptId, DiscoveryActionRequest request, DiscoveryApplication service, CancellationToken ct) => service.SaveAsync(conversationId, messageId, conceptId, request, ct));
+app.MapPost("/api/conversations/{conversationId}/messages/{messageId}/discoveries/{conceptId}/investigate", (string conversationId, string messageId, string conceptId, DiscoveryActionRequest request, DiscoveryApplication service, CancellationToken ct) => service.InvestigateAsync(conversationId, messageId, conceptId, request, ct));
 app.MapPost("/api/conversations/{conversationId}/messages/{messageId}/research-action", (string conversationId, string messageId, ChatActionRequest request, ChatResearchApplication application, CancellationToken ct) => application.ExecuteAsync(conversationId, messageId, request, ct));
 app.MapIntegrationEndpoints();
 app.MapCampaignEndpoints();

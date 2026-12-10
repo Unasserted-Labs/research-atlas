@@ -36,7 +36,7 @@ public sealed partial class ConversationApplication
                     NodeId = roots[0], ConversationId = branch.Id, Role = "assistant", ScopeNodeIds = original.ScopeNodeIds.ToArray(),
                     Content = $"Discussion opened from “{parent.Title}”\n\nThe following is a saved {(original.Role == "user" ? "user message" : "assistant answer")}, not new research or independent evidence. " +
                         (excerpt != original.Content ? "Only a bounded excerpt is copied here; the full original remains in the parent chat.\n\n" : "\n\n") + excerpt,
-                    Citations = original.Citations.ToArray(), ResponseStatus = "completed"
+                    Citations = original.Citations.ToArray(), Discovery = original.Discovery, ResponseStatus = "completed"
                 });
             }
             if (request.OpeningQuestion is not null)
@@ -87,7 +87,7 @@ public sealed partial class ConversationApplication
                 var content = $"Shared from the discussion “{child.Title}” at your request.\n\nThis is a saved assistant answer, not a new investigation or independently verified finding.\n\n" + original.Content;
                 if (content.Length > 128000) throw AtlasProblem.Invalid("This answer is too long to share as one message. Share a shorter conclusion; the full original remains in its branch.");
                 var message = new ChatMessage { NodeId = parent.ScopeNodeIds[0], ConversationId = parent.Id, Role = "assistant", Content = content,
-                    ScopeNodeIds = original.ScopeNodeIds.ToArray(), Citations = original.Citations.ToArray(), ResponseStatus = "completed" };
+                    ScopeNodeIds = original.ScopeNodeIds.ToArray(), Citations = original.Citations.ToArray(), Discovery = original.Discovery, ResponseStatus = "completed" };
                 db.Messages.Add(message);
                 db.Set<ConversationShare>().Add(new() { WorkspaceId = child.WorkspaceId, ChildConversationId = child.Id, ParentConversationId = parent.Id,
                     SourceMessageId = original.Id, ParentMessageId = message.Id, RequestId = requestId });

@@ -21,14 +21,16 @@ public record ChatInput(string Question, string Instructions, string Context, IR
     public int OutputReserveTokens { get; init; } = 8192;
     public string? ConversationId { get; init; }
     public string[] AllowedNodeIds { get; init; } = [];
+    public string[]? AllowedSourceIds { get; init; }
     public Context.ContextReport? Report { get; init; }
     public ReadOnlyKnowledgeSession? Knowledge { get; init; }
 }
-public record ChatTurn(string Role, string Content);
+public record ChatTurn(string Role, string Content, Discovery.ConversationDiscovery? Discovery = null);
 public record ChatOutput(string Content, IReadOnlyList<string> CitedSourceIds, IReadOnlyList<SuggestedTopic>? Proposals = null,
     IReadOnlyList<string>? ProposalIds = null, IReadOnlyList<string>? CampaignScopeIds = null)
 {
     public SuggestedResearchAction? ResearchAction { get; init; }
+    public Discovery.ConversationDiscovery? Discovery { get; init; }
     public ResearchUsage? Usage { get; init; }
     public int RetrievalCount { get; init; }
     public int ModelRequests { get; init; } = 1;

@@ -105,7 +105,7 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
         var estimateTotal = fixedTokens + scopeTokens + used + additionalTokens;
         var fits = fixedTokens <= profile.InputTokenBudget && estimateTotal <= profile.InputTokenBudget;
         if (!fits) notices.Add("Your current message and required context do not fit this profile. Choose a larger available profile, attach longer text as a document, or split the question. No part of the message will be removed automatically.");
-        return new(scope, selected.Select(m => new ChatTurn(m.Role, m.Content)).ToArray(), additional.ToString(), new()
+        return new(scope, selected.Select(m => new ChatTurn(m.Role, m.Content, m.Discovery)).ToArray(), additional.ToString(), new()
         {
             Profile = profile.Id, InputTokenBudget = profile.InputTokenBudget, EstimatedInputTokens = estimateTotal,
             SystemReserveTokens = ContextPolicy.SystemReserveTokens + 512, ToolReserveTokens = ContextPolicy.ToolReserveTokens,
@@ -145,7 +145,8 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
         }
         return groups;
     }
-    private static int Tokens(IEnumerable<ChatMessage> group) => group.Sum(m => ContextPolicy.EstimateTokens(m.Content) + 16);
+    private static int Tokens(IEnumerable<ChatMessage> group) => group.Sum(m => ContextPolicy.EstimateTokens(m.Content)
+        + (m.Discovery is null ? 0 : ContextPolicy.EstimateTokens(JsonSerializer.Serialize(m.Discovery, ContextPolicy.PromptJson))) + 16);
     internal static string[] Terms(string question) => Regex.Matches(question, @"[\p{L}\p{N}_-]{3,}").Select(m => m.Value)
         .Where(v => !new[] { "the", "this", "that", "with", "what", "which", "have", "about", "research", "please", "could", "would", "from", "your", "our", "and", "are" }.Contains(v.ToLowerInvariant()))
         .Distinct(StringComparer.OrdinalIgnoreCase).Take(24).ToArray();
