@@ -101,14 +101,16 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
             finally { runtime.Writes.Release(); }
         }, maximum, characterBudget: 12000, observeInvocation: async (observation, token) =>
         {
-            if (observation.Ordinal < 0 || observation.Ordinal >= invocationIds.Count) throw new InvalidOperationException("An unreserved campaign model invocation was attempted.");
+            // Provider observations number dispatches from one; reservations are stored in a zero-based list.
+            if (observation.Ordinal <= 0 || observation.Ordinal > invocationIds.Count) throw new InvalidOperationException("An unreserved campaign model invocation was attempted.");
+            var invocationIndex = observation.Ordinal - 1;
             using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
             await runtime.Writes.WaitAsync(token);
             try
             {
                 // Even a cancelled campaign can receive a provider usage receipt. Record the cost
                 // without applying its research output or reopening the campaign.
-                await CampaignAccountingLedger.ObserveUnderGateAsync(db, invocationIds[observation.Ordinal], observation, token);
+                await CampaignAccountingLedger.ObserveUnderGateAsync(db, invocationIds[invocationIndex], observation, token);
                 await db.SaveChangesAsync(token);
             }
             finally { runtime.Writes.Release(); }
