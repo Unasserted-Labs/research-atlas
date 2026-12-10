@@ -92,6 +92,7 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
             context.Grant = actor; context.GrantId = actor.Id; context.GrantName = actor.Name;
             receipt = new() { GrantId = actor.Id, GrantName = actor.Name, WorkspaceId = selectedWorkspace,
                 Action = name, IdempotencyKey = key, RequestHash = hash, ArgumentsJson = canonical };
+            context.ActionId = receipt.Id;
             db.Add(receipt); await db.SaveChangesAsync(ct);
             actions.Running[receipt.Id] = 0;
         }

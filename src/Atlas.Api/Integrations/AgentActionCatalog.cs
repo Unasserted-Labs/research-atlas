@@ -20,6 +20,7 @@ public sealed class AgentActionContext
     internal IntegrationGrant? Grant { get; set; }
     public string GrantId { get; internal set; } = "";
     public string GrantName { get; internal set; } = "";
+    public string ActionId { get; internal set; } = "";
     public string Actor => "Delegated agent '" + GrantName + "'";
 }
 
