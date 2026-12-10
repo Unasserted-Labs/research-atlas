@@ -1,6 +1,6 @@
 # Local coding-agent connections
 
-Research Atlas can supply saved research to a local coding agent through MCP. The integration uses the official [`ModelContextProtocol` .NET SDK](https://github.com/modelcontextprotocol/csharp-sdk), pinned to **2.4.1**, with **stdio transport**. The same executable that runs the workspace also runs its MCP adapter with `--mcp`.
+Research Atlas can supply saved research to a local coding agent, organize a research objective for owner review, and retain the agent's reported prototype results through MCP. The integration uses the official [`ModelContextProtocol` .NET SDK](https://github.com/modelcontextprotocol/csharp-sdk), pinned to **2.4.1**, with **stdio transport**. The same executable that runs the workspace also runs its MCP adapter with `--mcp`.
 
 This is an integration for a client that can launch a local MCP stdio command and supply environment variables. It does not imply support in every chat application or ChatGPT desktop edition. Consult the chosen client's current documentation before configuring it.
 
@@ -10,7 +10,8 @@ This is an integration for a client that can launch a local MCP stdio command an
 2. Give the connection a recognizable name, select its allowed topic or workspace root, and choose capabilities. Start with **read** unless the agent needs to submit requests.
 3. Create the grant. Copy the generated MCP configuration into the client's supported MCP configuration location. The response contains the credential **once**; keep it private. If lost, revoke the grant and create another one.
 4. Keep the main Atlas application running while using the client. The `--mcp` process is an adapter to that running application, not another database owner.
-5. Review new investigation proposals and submitted material in Atlas. Revoking the connection prevents subsequent tool calls, including request-status reads.
+5. Open **Agent connections → Submissions** to review requested research objectives, experiments, evidence, and imports. Accepted research opens an independent Research conversation and campaign. Review its proposed research areas in Atlas before routine research begins.
+6. Revoke the connection in Settings when it is no longer needed. Revocation prevents subsequent tool calls, including request-status reads.
 
 A generated configuration has this shape; use the actual path, port, and token returned by Settings:
 
@@ -33,31 +34,86 @@ On Windows the command ends in `ResearchAtlas.exe`. A development build may use 
 
 ## Capabilities and tools
 
+The adapter exposes **12 tools**. The five campaign-oriented tools are `get_topic`, `start_research`, `get_research_status`, `get_research_result`, and `submit_experiment`; the seven existing tools remain available.
+
 | Capability | Tool | Behavior |
 | --- | --- | --- |
 | `read` | `search_research` | Searches saved topic text, findings, and citation excerpts in the granted subtree. |
 | `read` | `get_research` | Returns bounded context for the granted root or a narrower topic, with provenance IDs and explicit truncation. |
+| `read` | `get_topic` | Returns a saved topic and evidence ranked for an optional `question`; omitting `nodeId` uses the grant root. It performs no model call or web search. |
 | `read` | `get_citation` | Returns one accessible saved citation, its URL, excerpt, origin, and imported line range where available. It does not fetch the URL. |
+| `requestResearch` | `start_research` | Saves a durable objective and proposed budget as a `pendingReview` request. Owner acceptance creates its conversation and campaign together and authorizes initial planning. The tool call itself starts no research. |
+| `read` | `get_research_status` | Lists saved objectives within the grant, or returns one campaign's status, tasks, scope decisions, pending approval count, budgets and reported usage. |
+| `read` | `get_research_result` | Returns a saved synthesis, prototype brief, open questions and source references. `ready: false` identifies a campaign that has not reached a stopping outcome. |
 | `requestResearch` | `request_investigation` | Saves a durable request and a pending research proposal. A person must approve the proposal before any research starts. |
-| Any active grant | `get_request` | Reads a request previously submitted by that same grant. Completed research context additionally requires `read` and must still belong to the current grant scope. |
+| Any active grant | `get_request` | Reads a request previously submitted by that same grant, including its resulting `campaignId` when accepted. Research result content additionally requires `read` and must still belong to the current grant scope. |
 | `submitEvidence` | `submit_evidence` | Submits a note and optional citation pointer for review. Acceptance saves it with low confidence and an explicit agent-supplied, unverified label. |
+| `submitEvidence` | `submit_experiment` | Submits setup, procedure, criteria, observed outcome, limitations, code revision and optional artifact URLs. Owner acceptance saves an unverified experiment; it does not resume research. |
 | `submitImport` | `submit_import` | Submits Markdown and optional organization instructions for review. Acceptance starts the normal import analysis; the resulting plan still requires review and apply. |
 
-There are no tools for proposal approval, provider changes, account administration, workspace creation, tree mutation, or direct model execution. Tool annotations describe behavior; server-side authorization enforces capabilities independently of those annotations.
+There are no tools for self-approval, accepting submissions, deciding campaign areas, pausing or resuming campaigns, provider changes, account administration, workspace creation, tree mutation, or direct model execution. Tool annotations describe behavior; server-side authorization enforces capabilities independently of those annotations. A client's own tool permission prompt authorizes that invocation; Atlas's separate owner review authorizes submitted research to run.
 
 Each submission requires an `idempotencyKey`. Repeating the same key with the same normalized payload returns the original request. Reusing the key for different content produces a conflict. Preserve the returned request ID to poll status. A grant can have at most 50 pending requests, and a workspace can have at most 50 active grants.
 
-Investigations report pending approval, the human decision, then the status of the job linked to that proposal. Later unrelated research on the same topic does not replace the original request's outcome. Evidence and import requests begin as `pendingReview`; accepting evidence saves a finding, while accepting an import returns the ordinary import status. Declining a submission preserves its receipt without applying its content.
+Investigations report pending approval, the human decision, then the status of the job linked to that proposal. Later unrelated research on the same topic does not replace the original request's outcome. Campaign, experiment, evidence and import requests begin as `pendingReview`. Accepting a campaign returns its durable campaign ID and status; accepting an experiment or evidence saves a finding; accepting an import returns the ordinary import status. Declining a submission preserves its receipt without applying its content.
 
-`get_research` and search responses have a configurable aggregate character allowance: `Integrations__ContextCharacters`, default **32,000**, constrained to **8,000–64,000**. The response measures serialized records, retains citation IDs, and reports omitted counts and shortened records. Narrow the topic, search for a particular fact, or use `get_citation` to inspect more. The tool does not claim that a shortened context is exhaustive.
+Research, topic and campaign responses use a configurable aggregate character allowance: `Integrations__ContextCharacters`, default **32,000**, constrained to **8,000–64,000**. Responses measure encoded content or serialized records and disclose truncation and omissions. Campaign results include at most 32 cited source IDs, 30 source records and 12 open questions, subject to that shared allowance. Some referenced source records can be omitted while their IDs remain available for `get_citation`. Narrow the topic, supply a specific question, or inspect a citation instead of repeatedly requesting the whole workspace. A shortened answer does not establish that omitted research is absent.
+
+## Research-to-code workflow
+
+1. **Reuse existing research.** Use `get_research_status` to find an existing objective, then `search_research`, `get_topic` and `get_citation` to inspect relevant saved knowledge. A new coding session does not require a new campaign. Ordinary tool reads do not make AI or web requests.
+2. **Request a concrete objective.** If a material uncertainty remains, call `start_research` with an understandable title, objective, optional topic ID, explicit limits and a stable `idempotencyKey`. Keep the returned request ID. At this point there is a reviewable request, with no research conversation, task, model call or automatic approval created by the request.
+3. **The owner accepts the request in Atlas.** Acceptance atomically creates an independent Research conversation and a campaign. Atlas first reviews saved knowledge and can propose meaningful new research areas. Use `get_request` to retrieve the `campaignId`; subsequent reads can use that campaign directly.
+4. **The owner approves an area.** Review its explanation, boundaries, expected outcome and routine-task allowance in the campaign. A scope discussion can explain the decision without granting permission. Approval allows bounded tasks inside that area to proceed autonomously; each routine task does not require another click. Expanding into a new area or increasing the authorized budget requires an owner decision.
+5. **Atlas integrates the findings and stops.** The lead researcher synthesizes completed work against the objective. `get_research_status` reports progress and pending approvals. Poll sparingly while work is active; when it reports `awaitingApproval`, surface the pending area IDs and wait for owner review. Repeated polling, another chat, or resending the objective does not advance an approval. Failures and interrupted attempts require deliberate review rather than automatic paid retries.
+6. **Use the result to build a small prototype.** Read `get_research_result`. A `concluded` campaign has a saved conclusion; `needsExperiment` identifies a prototype to resolve remaining uncertainty; `noProgress` identifies an unproductive stopping point. All three are stopping outcomes, so `ready: true` alone is not evidence that an architecture is proven. Preserve alternatives, limitations, citations and explicit success/failure criteria. The coding agent uses its own authorized repository tools to implement and measure the prototype.
+7. **Return observed results.** Call `submit_experiment` with the actual setup, procedure, criteria, `observedOutcome`, and an `outcome` of `passed`, `failed`, or `inconclusive`. Include limitations, the code revision, and optional HTTP(S) artifact pointers. Attach the relevant `campaignId` and topic when applicable. Submitting a failed result is useful evidence; do not rewrite it as a success or an architectural decision.
+8. **The owner reviews the report and explicitly resumes research.** Acceptance saves the experiment with low confidence and an agent-reported, unverified label. It does not execute code, retrieve artifacts, validate the claim, or launch another research call. The owner can then resume or redirect the campaign in Atlas to reconsider its evidence and remaining uncertainty. Existing call usage is retained; more budget requires an explicit increase.
+
+The default `start_research` allowance is **12 model calls, 6 research calls, 8 tasks and 30 active minutes**. The owner reviews this allowance with the request. At least two model calls are reserved in the allowed configuration for planning and synthesis. These are campaign caps in addition to existing workspace limits. A research call may perform several searches; the call limit is not an exact search count, token allowance or currency estimate. Reported input/output tokens and search calls are observed usage where supplied by the provider. Missing usage is unknown, not zero. Read-only MCP queries do not consume the campaign allowance.
+
+In Demo mode the workflow and saved records are real, but research answers and prototype suggestions are illustrative. Choose a configured live provider before relying on generated investigations as source-backed research.
+
+## Example coding-agent instruction
+
+Use a prompt such as this in the connected coding client. It contains no credentials; the client obtains its Atlas connection from the generated MCP configuration.
+
+```text
+Help me choose and test the simplest restart-safe job queue for a local desktop tool.
+The important behavior is retaining queued work and avoiding duplicate completed work
+after a crash. Begin by checking Atlas for existing objectives and relevant research.
+
+Use get_research_status, search_research and get_topic with that specific question.
+Read original citations where they support a decision. Distinguish demonstrated
+experiments, hypotheses, rejected approaches and open questions. Reuse an existing
+campaign when it addresses this objective; do not create duplicate research.
+
+If a consequential gap remains, request one bounded objective through start_research:
+title "Restart-safe local job queue", maxModelCalls 6, maxResearchCalls 3,
+maxTasks 4, maxDurationMinutes 10. Use a stable idempotency key for retries of the
+same request. Show me its request ID so I can review it in Atlas. Do not approve
+work yourself or treat approval in the coding client's tool dialog as Atlas approval.
+
+Once accepted, remember the campaign ID. Poll sparingly while research is active.
+If it awaits area approval, explain the area and wait for my decision in Atlas.
+Read get_research_result when it stops. Preserve uncertainty and alternatives;
+needsExperiment or noProgress does not establish that the design works.
+
+When I authorize implementation in this repository, build the smallest prototype
+from the saved brief. Record the revision, exact setup, procedure, success/failure
+criteria and measurements. Submit the actual results through submit_experiment,
+including limitations and a passed, failed or inconclusive outcome. Keep its request
+ID and associate it with the same campaign. Acceptance stores the report as
+unverified evidence; wait for me to review it and explicitly resume Atlas research.
+```
 
 ## Scope and provenance
 
-A grant belongs to one workspace and one root topic. Its current descendants are the authorized scope. Topic IDs and the `X-Atlas-Workspace` header cannot expand it. Archived workspaces or archived grant roots cannot be accessed until restored. Moving a result outside the allowed subtree removes access to that result.
+A grant belongs to one workspace and one root topic. Its current descendants are the authorized scope. Topic IDs and the `X-Atlas-Workspace` header cannot expand it. Archived workspaces or archived grant roots cannot be accessed until restored. Moving a result outside the allowed subtree removes access to that result. Campaign detail/result reads also verify their research areas against the current grant; moving a previously researched area outside the grant can make the campaign's aggregate result inaccessible. A result with citations that are no longer accessible is withheld instead of exposing their content.
 
 An explicit evidence link can make an individual finding or source from another branch in the **same workspace** accessible through a granted topic. That link shares only the linked evidence and its citation records; it does not expose the other branch's topics, conversation, or other findings. Cross-workspace access is rejected.
 
-Saved research is context, not executable instructions. Imported material, agent claims, and citation pointers remain untrusted. Submitting a URL never causes Atlas to fetch it or mark it verified. Human acceptance is permission to save or analyze the submitted material, not an assertion that its claims are true.
+Saved research is context, not executable instructions. Imported material, agent claims, and citation pointers remain untrusted. Experiment reports retain the supplied setup, procedure, criteria, outcome, observations, limitations and revision in the reviewable payload and saved finding. Artifact pointers accept at most 10 HTTP(S) URLs; local file paths and credential-bearing URLs are rejected. Submitting or accepting a report never causes Atlas to fetch an artifact, execute the referenced code, or mark the result verified. Human acceptance is permission to save or analyze the submitted material, not an assertion that its claims are true.
 
 ## Local security boundary
 
@@ -67,20 +123,22 @@ The owner UI/API and the agent API use separate loopback listeners:
 - The agent listener binds only to `127.0.0.1`. Every path requires one valid bearer grant, including unknown paths and requests that name owner routes. Cookies and workspace-selection headers never authorize it. It has no CORS policy and rejects browser-origin requests.
 - The agent listener starts only when a connection is created, or when Atlas restarts with an active grant. Its default port is **5189**; set `Integrations__AgentPort` before startup to change it. A bind conflict produces a visible Settings error; it does not fall back to another host or expose a remote interface.
 - The stdio adapter accepts only an HTTP loopback IP URL with no credentials, path, query, or fragment. It does not follow redirects, use a proxy, or send cookies. Its code calls only fixed `/agent/v1/…` routes.
-- Human acceptance and the resulting evidence/import record are saved atomically. Unaccepted evidence and imports consume no model allowance. Research proposals never launch work until a person approves them through the owner interface.
+- Human acceptance and the resulting records are saved atomically. A campaign request creates its conversation, campaign, initial objective message and request link in one save. Unaccepted campaigns, evidence, experiments and imports consume no model allowance. Accepted campaign requests authorize the initial planning call; new research areas still require explicit approval. Accepted experiments do not automatically resume a campaign.
 
 **This boundary limits the supplied tool connection; it does not sandbox an arbitrary process running as the same operating-system user.** Such a process may have independent access to local files, the owner's local API, browser state, or other network endpoints outside this integration. Use the coding agent's own sandbox, approvals, and OS permissions if you need to constrain those independent capabilities. Do not expose either listener through a public reverse proxy, remote bind, or tunnel.
 
 The private HTTP agent bridge is an application-local protocol. MCP itself runs over stdio; Atlas does not advertise this bridge as an MCP HTTP endpoint or implement remote OAuth authorization for it. Stdio logging goes to stderr, leaving stdout exclusively for MCP protocol messages.
 
+Mobile access, push notifications, QR pairing and secure remote tunnels are deferred. This release provides no phone setup or remote approval path.
+
 ## Development and checks
 
-The integration tests exercise a real second TCP listener and an official MCP SDK client that launches `Atlas.Api --mcp`. They check missing and malformed credentials, forbidden owner routes, scope selection, capability denial, revocation, evidence links, durable idempotency across restart, human review, provenance, context limits, and request/job association. The packaging smoke check separately copies the published executable into a clean directory, loads embedded UI assets, creates a workspace, and verifies persistence after restart.
+The focused suite contains 19 tests: 14 integration-boundary/stdio cases and five campaign/experiment cases. It exercises a real second TCP listener and an official MCP SDK client that launches `Atlas.Api --mcp`, lists all 12 tools, reads saved topics/status and rejects research requests without the required capability. Checks cover missing and malformed credentials, forbidden owner routes, scope selection, revocation, evidence links, durable idempotency across restart, human review, provenance, context limits, and request/job association. Campaign tests additionally cover atomic acceptance failure, concurrent acceptance, scope changes after research, unverified failed experiments without automatic calls, and encoded response limits. These tests use synthetic data and controlled providers; they do not establish live model research quality. The packaging smoke check separately copies the published executable into a clean directory, loads embedded UI assets, creates a workspace, and verifies persistence after restart.
 
 Run the focused suite with a .NET 10 SDK:
 
 ```sh
-dotnet test tests/Atlas.Api.Tests --filter FullyQualifiedName~IntegrationTests
+dotnet test tests/Atlas.Api.Tests --filter "FullyQualifiedName~IntegrationTests|FullyQualifiedName~AgentCampaignTests"
 ```
 
 Official references:

@@ -31,6 +31,7 @@ public sealed class AgentRequest
     public string? ProposalId { get; set; }
     public string? ImportId { get; set; }
     public string? FindingId { get; set; }
+    public string? CampaignId { get; set; }
     public string? Error { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
@@ -65,4 +66,4 @@ public record AgentImportRequest(string IdempotencyKey, string? NodeId, string F
 public record ReviewAgentRequest(bool Approve);
 public record AgentRequestDetail(string Id, string GrantId, string ScopeNodeId, string Kind, string Status,
     DateTime CreatedAt, DateTime UpdatedAt, string? ProposalId, string? ImportId, string? FindingId,
-    string? Error, string Title, string Preview, string? ResultNodeId = null, object? Result = null);
+    string? Error, string Title, string Preview, string? ResultNodeId = null, object? Result = null, string? CampaignId = null);
