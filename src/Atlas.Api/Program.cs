@@ -49,6 +49,7 @@ builder.Services.AddGlobalSettings();
 builder.Services.AddOperatorSettingsActions();
 builder.Services.AddScoped<DiscoveryApplication>();
 builder.Services.AddDiscoveryActions();
+builder.Services.AddAgentWorkflows();
 builder.Services.AddKnowledgeSummaries(builder.Configuration);
 builder.Services.AddScoped<KnowledgeReader>();
 builder.Services.AddScoped<KnowledgeSessionFactory>();
