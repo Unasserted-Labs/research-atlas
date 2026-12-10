@@ -92,6 +92,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         db.Messages.Add(new ChatMessage { NodeId = node.Id, ConversationId = conversation.Id, Role = "user", Content = objective,
             ScopeNodeIds = [node.Id], ResponseStatus = "completed" });
         conversation.UpdatedAt = DateTime.UtcNow;
+        if (conversation.Title == "New chat") conversation.Title = WorkflowService.Bound(objective.Split('\n')[0], 160);
         return campaign;
     }
 
