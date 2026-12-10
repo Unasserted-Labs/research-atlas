@@ -4,6 +4,8 @@ A personal, locally hosted research system with multiple independent workspaces,
 
 Start with [the practical research workflow](docs/getting-useful-research.md) to import accumulated notes, study without starting more work, or resume an objective after a prototype.
 
+Ordinary questions can surface approaches to explain, compare, save, or investigate. Research records why the next step reuses evidence, investigates a new question, runs an experiment, or revises an approach. See [conversational discovery](docs/conversational-discovery.md), [adaptive research](docs/adaptive-research.md), and [usage and evidence accounting](docs/research-accounting.md).
+
 Long messages and objectives retain up to **100,000 characters**, with visible counts and chat-only text attachments for larger material. Automatic research summaries, conversation memory, and adaptive context are enabled by default. One global **Settings** surface controls their behavior across workspaces. See [adaptive context and summaries](docs/adaptive-context.md) for defaults, usage reporting, and preservation guarantees.
 
 ## The experience
@@ -127,7 +129,7 @@ A campaign alternates a lead researcher with bounded investigations. The lead fi
 
 Returned source URLs must have appeared in the provider's web-search results or citation annotations. Model-invented URLs are discarded; a live research result without observed sources fails. This verifies source provenance, not that every claim is logically supported by its cited page. Excerpts are clearly labelled researcher paraphrases, and findings without supporting references are marked unverified/low confidence.
 
-Ordinary chat answers and side discussions explain saved scoped evidence and history without web search. Explicit research commands or accepted action cards start, pause, resume, or redirect execution; a model suggestion alone cannot do so. Existing one-shot research jobs and proposal histories remain available for compatibility. Opening a chat does not replay them.
+Ordinary chat answers and side discussions explain saved scoped evidence and history, with optional hosted web lookup controlled globally in Settings. Suggested concepts stay private to the conversation until explicitly saved or investigated. Observed web sources, saved evidence, and general explanations are labeled separately. Explicit research commands, selected investigations, or accepted action cards authorize execution; a model suggestion alone cannot do so. Existing one-shot research jobs and proposal histories remain available for compatibility. Opening a chat does not replay them.
 
 ## Import and organize existing research
 
@@ -149,7 +151,9 @@ Choose **New chat**, keep **All research** or select a narrower knowledge scope,
 
 Approve a meaningful area with clear boundaries and expected outcome. Routine follow-ups inside it use the global research allowance without another approval for each search or question. A substantially new field or direction requires another decision. Findings, papers, and experiments attach to their relevant concepts; only approval of an explicitly new concept adds a map branch. Open a side discussion to understand a proposal before deciding.
 
-The originating chat shows the research summary, pending decisions, work, new and reused evidence, and final result. Research can conclude, stop with a prototype brief, or explain why more reading would not help. It reserves a final synthesis call and retains finite emergency ceilings alongside no-progress and provider pauses. Reported token/search usage is shown when available; missing usage stays unknown.
+The originating chat shows the research summary, pending decisions, work, new and reused evidence, and final result. Research can conclude, produce a testable experiment specification, or explain why more reading would not help. Call, task, time, and root-call ceilings are optional owner settings; new installations leave them disabled. No-progress detection is independent. When a finite call ceiling is enabled, research preserves a final synthesis opportunity. Purpose accounting distinguishes investigator, planning, synthesis, experiment-evaluation, and evidence-lookup calls. Research calls are included in total model calls; missing token/search usage stays unknown.
+
+Advance a testable milestone while preserving the overall goal and approved areas. Linked reports retain the requested experiment, observed result, revision, and limitations. Their receipts distinguish received, accepted, evaluated, and applied evidence. New accepted measurements can reopen a prior conclusion for reassessment. Finishing one prototype does not establish the broader architecture.
 
 Send `/resume` or choose **Resume** after saving new experimental evidence. **Follow existing research** attaches another conversation to the same work without duplicating it. New chats and side discussions do not pause running research. **Pause**, **Cancel**, and **Redirect** remain explicit controls; redirecting retains evidence and spent allowance while superseding old area permissions. Saving Settings alone does not resume stopped work; an explicit resume adopts the current global defaults without resetting spent counters.
 
@@ -196,9 +200,9 @@ For API clients, scoped requests use **`X-Atlas-Workspace: <workspace-id>`**. Om
 
 ## Export and restore a workspace
 
-**Settings → Data → Export workspace** produces a format-7 JSON backup, preserving research, original documents, instructions, imports, proposals, jobs, research objectives, conversations, complete chat attachments, memories, activity, usage, associations, and structural history. It also preserves side-chat relationships, shared-answer provenance, and research-action records. Provider credentials, agent grants, global preferences, and derived research-summary caches are excluded. Restored pending chat actions are dismissed and active investigations stay paused or failed until an explicit continuation. The installation's current global maintenance policy applies to restored workspaces, so summaries may be regenerated automatically; this does not resume their investigations.
+**Settings → Data → Export workspace** produces a format-10 JSON backup, preserving research, original documents, instructions, imports, proposals, jobs, research objectives, conversations, complete chat attachments, memories, activity, usage, associations, and structural history. It also preserves side-chat relationships, discovery and shared-answer provenance, research-action records, invocation accounting, evidence receipts, milestones, hypotheses, experiment specifications and results, decisions, and review lineage. Provider credentials, agent grants, global preferences, and derived research-summary caches are excluded. Restored pending chat actions are dismissed and active investigations stay paused or failed until an explicit continuation. The installation's current global maintenance policy applies to restored workspaces, so summaries may be regenerated automatically; this does not resume their investigations.
 
-**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1–7, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
+**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1–10, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
 
 Restored queued/running jobs and imports are marked failed with an explicit continuation message. Organization drafts must be regenerated against the restored tree. Restore never restarts investigations automatically. The file limit is **64 MiB**; depth and node limits also apply. Larger backups are rejected explicitly, without truncating saved originals. See [backup and restore](docs/backups.md) for format compatibility, validation, and maintenance behavior.
 
@@ -222,9 +226,10 @@ Operational preferences are saved globally under the application's data director
 | Research timeout | 180 seconds |
 | Maximum research depth, workspace root = 0 | 8 |
 | Maximum nodes per workspace | 200 |
-| Research and assessment runs charged to each original root-topic budget | 20 |
-| Model requests charged to each original root-topic budget, including assessments, imports, organization, and chat | 10,000 |
-| New research objective allowance | 96 model attempts, 64 research attempts, 48 tasks, 180 active minutes |
+| Legacy one-shot research and assessment runs charged to each original root-topic budget | 20 |
+| Optional root model-call ceiling, including assessments, imports, organization, and chat | Disabled for new installations; configured value 10,000 when enabled |
+| Optional new research objective ceilings | Disabled for new installations; configured values 96 model attempts, 64 research attempts, 48 tasks, 180 active minutes when enabled |
+| Stop repeated work without new evidence or a meaningful decision | Enabled; 3 rounds |
 | Proposed children per run | 4 maximum; live prompt returns up to 3 |
 | Initial research-evidence selection | 32,000 characters, within the selected adaptive context profile |
 | Chat message or campaign objective | 100,000 characters |

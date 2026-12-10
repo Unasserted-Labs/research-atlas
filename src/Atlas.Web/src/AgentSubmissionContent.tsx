@@ -1,10 +1,31 @@
 import { ArrowUpRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { safeUrl, serverDate } from './api';
+import { campaignsApi } from './campaignsApi';
+import type { CampaignDetail } from './campaignsApi';
 import type { AgentCampaignPayload, AgentEvidencePayload, AgentExperimentPayload, AgentImportPayload, AgentInvestigationPayload, AgentSubmission, AgentSubmissionDetail } from './integrationsApi';
 import './agent-submissions.css';
 
 function TextSection({ title, children }: { title: string; children: string }) {
   return <section className="agent-submission-section"><h5>{title}</h5><p>{children}</p></section>;
+}
+
+function LinkedExperiment({ payload }: { payload: AgentExperimentPayload }) {
+  const [detail, setDetail] = useState<CampaignDetail | null>(null);
+  useEffect(() => {
+    if (!payload.campaignId) return;
+    const controller = new AbortController();
+    campaignsApi.detail(payload.campaignId, controller.signal).then(setDetail).catch(() => {});
+    return () => controller.abort();
+  }, [payload.campaignId, payload.experimentId, payload.milestoneId]);
+  const experiment = detail?.lifecycle?.experiments.find(item => item.id === payload.experimentId);
+  const milestone = detail?.lifecycle?.milestones.find(item => item.id === (payload.milestoneId || experiment?.milestoneId));
+  return <section className="agent-submission-section agent-linked-experiment"><h5>Research this report addresses</h5>
+    {payload.experimentId && <p><strong>{experiment?.title || 'Saved experiment'}</strong><small>Experiment reference: {payload.experimentId}</small></p>}
+    {(payload.milestoneId || milestone) && <p><strong>Milestone: {milestone?.title || 'Saved milestone'}</strong><small>Milestone reference: {payload.milestoneId || milestone?.id}</small></p>}
+    {experiment && <details><summary>Original experiment criteria</summary><TextSection title="Success criteria">{experiment.successCriteria}</TextSection><TextSection title="Failure criteria">{experiment.failureCriteria}</TextSection><TextSection title="Measurements to collect">{experiment.measurements}</TextSection></details>}
+    <p className="field-hint">The agent’s claimed outcome is retained as reported. Atlas evaluates the measurements against the experiment criteria separately.</p>
+  </section>;
 }
 
 export function SubmissionAge({ submission }: { submission: AgentSubmission }) {
@@ -30,13 +51,14 @@ export function AgentSubmissionContent({ detail }: { detail: AgentSubmissionDeta
         <div className="agent-campaign-context"><dt>Context per model request</dt><dd>{context}</dd></div>
       </dl></section>
       <p className="field-hint">Accepting creates a research conversation and authorizes initial planning with your selected model. Atlas reviews saved knowledge, then asks you to approve new research areas. Routine work stays within those areas and this allowance.</p>
-      <p className="field-hint">Call limits are not token or currency estimates. A research call can contain several searches.</p>
+      <p className="field-hint">Call limits are not token or currency estimates. Research-enabled calls are included in the model-call allowance and can contain several searches.</p>
     </div>;
   }
   if (detail.request.kind === 'experiment') {
     const payload = detail.payload as AgentExperimentPayload;
     return <div className="agent-experiment-submission">
       <div className="agent-experiment-outcome"><span>Agent-reported outcome</span><strong>{payload.outcome === 'passed' ? 'Passed' : payload.outcome === 'failed' ? 'Failed' : 'Inconclusive'}</strong><span>Unverified report</span></div>
+      {(payload.experimentId || payload.milestoneId) && <LinkedExperiment payload={payload}/>}
       <TextSection title="Research question">{payload.question}</TextSection>
       <TextSection title="Setup">{payload.setup}</TextSection>
       <TextSection title="Procedure">{payload.procedure}</TextSection>

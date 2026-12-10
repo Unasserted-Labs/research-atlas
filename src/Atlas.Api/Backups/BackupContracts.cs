@@ -37,6 +37,12 @@ internal sealed class BackupSnapshot
     public List<CampaignEvidenceReceipt> CampaignEvidenceReceipts { get; init; } = [];
     public List<CampaignReviewReceipt> CampaignReviews { get; init; } = [];
     public List<CampaignPolicyState> CampaignPolicies { get; init; } = [];
+    public List<CampaignMilestone> CampaignMilestones { get; init; } = [];
+    public List<CampaignHypothesis> CampaignHypotheses { get; init; } = [];
+    public List<CampaignExperimentSpecification> CampaignExperiments { get; init; } = [];
+    public List<CampaignExperimentResult> CampaignExperimentResults { get; init; } = [];
+    public List<CampaignResearchDecision> CampaignResearchDecisions { get; init; } = [];
+    public List<CampaignReviewLineage> CampaignReviewLineage { get; init; } = [];
     public List<MarkdownImport> Imports { get; init; } = [];
     public List<ModelCall> Calls { get; init; } = [];
     public List<ResearchGoal> Goals { get; init; } = [];

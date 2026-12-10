@@ -120,8 +120,14 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
                 IdempotencyKey = idempotencyKey, PayloadHash = hash, Kind = kind, PayloadJson = serialized,
                 CampaignId = experimentCampaign?.Id };
             if (experimentCampaign is not null)
+            {
+                var report = (AgentExperimentRequest)payload;
                 CampaignEvidenceLedger.RecordReceivedUnderGate(db, experimentCampaign, item.Id, node.Id,
-                    ((AgentExperimentRequest)payload).Title, item.CreatedAt);
+                    report.Title, item.CreatedAt);
+                await CampaignLifecycleLedger.BindResultUnderGateAsync(db, experimentCampaign.Id, item.Id,
+                    report.ExperimentId, report.MilestoneId, report.Outcome, report.ObservedOutcome, report.CodeRevision,
+                    report.Limitations, report.ArtifactUrls, ct);
+            }
             if (kind == "investigation")
             {
                 var request = (AgentInvestigationRequest)payload;

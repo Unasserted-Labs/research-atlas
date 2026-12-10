@@ -15,7 +15,9 @@ public record AgentCampaignBudgetOverrides(int? MaxModelCalls = null, int? MaxRe
     int? MaxTasks = null, int? MaxDurationMinutes = null);
 public record AgentExperimentRequest(string IdempotencyKey, string? NodeId, string Title, string Question,
     string Setup, string Procedure, string ExpectedOutcome, string ObservedOutcome, string Outcome,
-    string[]? ArtifactUrls = null, string? CodeRevision = null, string? Limitations = null, string? CampaignId = null);
+    string[]? ArtifactUrls = null, string? CodeRevision = null, string? Limitations = null, string? CampaignId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExperimentId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MilestoneId = null);
 
 public sealed partial class AgentApplication
 {
@@ -57,6 +59,10 @@ public sealed partial class AgentApplication
         if (artifacts.Length > 10 || artifacts.Any(url => url is null || url.Length > 2048 || !InputRules.IsSourceUrl(url)))
             throw AtlasProblem.Invalid("Provide at most 10 HTTP(S) artifact pointers without embedded credentials. Atlas does not fetch or execute them.");
         if (request.CampaignId is not null && !Guid.TryParse(request.CampaignId, out _)) throw AtlasProblem.Invalid("Use a saved campaign ID.");
+        if (request.ExperimentId is not null && !Guid.TryParse(request.ExperimentId, out _)) throw AtlasProblem.Invalid("Use a saved experiment specification ID.");
+        if (request.MilestoneId is not null && !Guid.TryParse(request.MilestoneId, out _)) throw AtlasProblem.Invalid("Use a saved milestone ID.");
+        if ((request.ExperimentId is not null || request.MilestoneId is not null) && request.CampaignId is null)
+            throw AtlasProblem.Invalid("A linked experiment or milestone requires its original campaign ID.");
         var normalized = request with
         {
             Title = InputRules.Text(request.Title, "Experiment title", 160), Question = InputRules.Text(request.Question, "Experiment question", 2000),

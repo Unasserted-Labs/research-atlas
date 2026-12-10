@@ -118,6 +118,36 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         finally { runtime.Writes.Release(); }
     }
 
+    public async Task<CampaignDetail> SetMilestoneAsync(string id, SetCampaignMilestoneRequest request, CancellationToken ct)
+    {
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var campaign = await RequireAsync(id, ct);
+            if (campaign.Version != request.ExpectedVersion) throw AtlasProblem.Conflict("The objective changed. Refresh before setting the next milestone.");
+            var title = InputRules.Text(request.Title, "Milestone title", 300);
+            var question = InputRules.Text(request.Question, "Milestone question", 8000);
+            var criteria = InputRules.Text(request.SuccessCriteria, "Milestone success criteria", 4000);
+            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
+                throw AtlasProblem.Conflict("Reconnect this campaign's provider before advancing its research milestone.");
+            var current = await db.Set<CampaignMilestone>().Where(m => m.CampaignId == id && (m.Status == "active" || m.Status == "blocked")).ToListAsync(ct);
+            if (current.Any(m => m.ObjectiveVersion == campaign.Version && m.Title == title && m.Question == question && m.SuccessCriteria == criteria))
+                return await DetailUnderGateAsync(campaign, ct);
+            foreach (var previous in current) { previous.Status = "superseded"; previous.UpdatedAt = DateTime.UtcNow; }
+            var milestone = new CampaignMilestone { CampaignId = id, ObjectiveVersion = campaign.Version, Title = title, Question = question, SuccessCriteria = criteria };
+            db.Add(milestone); campaign.NoProgressRounds = 0; campaign.UpdatedAt = DateTime.UtcNow; campaign.CompletedAt = null;
+            await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
+            if (campaign.Status is not ("running" or "queued"))
+            {
+                campaign.Status = HasBudget(campaign) ? "queued" : "budgetExhausted"; campaign.Phase = "synthesizing";
+                campaign.Error = HasBudget(campaign) ? null : "The milestone was saved. Its assessment awaits an increase to the owner-controlled ceiling.";
+            }
+            Event(campaign, "milestoneChanged", $"Current milestone: {title}. Atlas will explicitly decide whether saved evidence, a fresh investigation, or an experiment is the useful next step. The overall objective and approved research areas are retained.");
+            await db.SaveChangesAsync(ct); return await DetailUnderGateAsync(campaign, ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
     internal async Task<ResearchCampaign> StageControlUnderGateAsync(string id, CampaignControlRequest request, CancellationToken ct)
     {
         if (request.Action is not ("pause" or "resume" or "cancel" or "redirect")) throw AtlasProblem.Invalid("Choose pause, resume, cancel, or redirect.");
@@ -176,7 +206,12 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         else
         {
             if (campaign.Status is "queued" or "running" or "awaitingApproval") return campaign;
-            if (campaign.Status is not ("paused" or "failed" or "budgetExhausted" or "needsExperiment" or "noProgress")) throw AtlasProblem.Conflict("This campaign reached a conclusion. Redirect it to start a different objective.");
+            var reopeningConclusion = campaign.Status == "concluded" && await db.Set<CampaignEvidenceReceipt>()
+                .AnyAsync(r => r.CampaignId == campaign.Id && r.AcceptedAt != null && r.EvaluatedAt == null, ct);
+            if (!reopeningConclusion && campaign.Status is not ("paused" or "failed" or "budgetExhausted" or "needsExperiment" or "noProgress"))
+                throw AtlasProblem.Conflict(campaign.Status == "concluded"
+                    ? "This objective is concluded. Submit new evidence to reassess it, or set the next milestone to extend the same goal. Redirect only when the overall objective changes."
+                    : "This campaign is cancelled. Set an explicit new milestone or redirect it before starting more work.");
             if (!HasBudget(campaign)) throw AtlasProblem.Conflict("This research has reached its allowance. Review global Settings before resuming.");
             if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
                 throw AtlasProblem.Conflict("Reconnect the campaign's original provider and model before resuming it.");
@@ -186,6 +221,11 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             campaign.ContextProfile = selectedProfile;
             campaign.Status = "queued"; campaign.Phase = await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.ObjectiveVersion == campaign.Version && t.Status == "queued", ct) ? "researching" : "synthesizing";
             campaign.Error = null; campaign.CompletedAt = null;
+            if (reopeningConclusion)
+            {
+                campaign.Conclusion = "";
+                Event(campaign, "conclusionReopened", "Newly accepted experiment evidence requires reassessment of the previous conclusion. The original objective, version and approved areas remain unchanged.");
+            }
             Event(campaign, "resumed", "Research resumed. Interrupted attempts remain stopped; Atlas will reconsider completed evidence and remaining approved work.");
         }
         campaign.UpdatedAt = DateTime.UtcNow;
@@ -326,6 +366,8 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         var policy = await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
         await db.SaveChangesAsync(ct);
         var events = await db.Set<CampaignEvent>().AsNoTracking().Where(e => e.CampaignId == campaign.Id).OrderByDescending(e => e.CreatedAt).Take(200).OrderBy(e => e.CreatedAt).ToListAsync(ct);
+        var reviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct);
+        await CampaignLifecycleLedger.PopulateLineageAsync(db, reviews, ct);
         return new(campaign,
             await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id).OrderBy(s => s.CreatedAt).ToListAsync(ct),
             await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id).OrderBy(t => t.CreatedAt).ToListAsync(ct), events,
@@ -333,7 +375,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         {
             Accounting = await CampaignAccountingLedger.ReadAsync(db, campaign, events.Count, ct), Policy = policy,
             EvidenceReceipts = await db.Set<CampaignEvidenceReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.ReceivedAt).ToListAsync(ct),
-            Reviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct)
+            Reviews = reviews, Lifecycle = await CampaignLifecycleLedger.ReadAsync(db, campaign, ct)
         };
     }
 

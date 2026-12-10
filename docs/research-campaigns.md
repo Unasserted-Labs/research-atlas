@@ -31,6 +31,8 @@ Two successive investigations that add no new evidence force a stop if the lead 
 
 After a prototype is run elsewhere and its results are saved in Atlas, explicitly **Resume** a `needsExperiment` or `noProgress` campaign. It first reassesses saved evidence under the same objective and retained budget. Completed tasks are not replayed. Atlas itself does not launch a shell, build code, or certify that a reported experiment ran.
 
+New accepted experiment evidence can also reopen a concluded objective without replacing it. A milestone changes the immediate question and acceptance criteria while preserving that overall objective and approved areas. See [adaptive research](adaptive-research.md) for hypotheses, testable specifications, result lineage, and repeat protection.
+
 ## Controls and history
 
 Pause and cancel retain completed evidence. Resume is explicit. Redirect changes the objective version, cancels outstanding work, and supersedes prior scope authorizations. It retains all prior evidence, events, and spending counters; it does not reset allowance. Completion checks the exact objective version and execution state, so a provider that returns after cancellation or redirection cannot publish stale findings.
@@ -43,9 +45,9 @@ Workspace structure and provider changes are blocked while a campaign is queued 
 
 ## Spending and time
 
-New chat-directed research uses the global defaults: **96 model attempts, 64 research-enabled attempts, 48 tasks, and 180 active minutes**. These are emergency ceilings, not targets. Configure them once in **Settings → Usage & limits**. **Settings → Research** controls concurrent researchers, two by default. Shrinking concurrency lets active calls finish and delays new calls until capacity is available.
+New chat-directed research uses live global execution preferences. **Model-call, research-call, task, active-time, and root-call ceilings are optional and disabled in new installations.** Their saved values are initially 96 model attempts, 64 research-enabled attempts, 48 tasks, 180 active minutes, and 10,000 root model calls if the owner enables them. Configure them in **Settings → Usage & limits**. Existing installations retain previously configured ceilings; legacy and explicit campaign policies remain identified until a deliberate resume adopts global policy. **Settings → Research** controls concurrent researchers, two by default. Shrinking concurrency lets active calls finish and delays new calls until capacity is available.
 
-At least two model calls remain outside the research allowance for planning and synthesis. The scheduler preserves the last available call for a result synthesis instead of spending it on another investigation. Area approval controls which directions are permitted; finite ceilings, no-progress checks, and provider pauses bound work inside those directions.
+When a finite model-call ceiling applies, the scheduler preserves the last available call for synthesis instead of spending it on another investigation. Area approval controls directions. Independent no-progress detection is enabled by default with a threshold of three rounds; it does not require a spending ceiling. No investigator quota is imposed: deliberate reuse of saved evidence can be the correct next step.
 
 Calls are reserved durably before provider invocation and failed/cancelled attempts retain their reservation. These are conservative admission counters, not a claim that every reserved attempt was billed by the provider. Existing root-topic model-call limits apply as well.
 
@@ -59,7 +61,7 @@ Campaigns, areas, tasks, evidence IDs, measured usage, linked conversations, and
 
 Startup pauses queued/running campaigns. Interrupted calls are marked failed instead of being replayed. A user explicitly resumes after checking saved work. Existing legacy research jobs are not converted into active campaigns.
 
-Workspace backup format **7** preserves complete campaign and chat-action records and accepts formats 1–7. Every structured reference is validated before writes, then IDs are remapped consistently. Restored active campaigns are paused and pending chat actions are dismissed; interrupted tasks are not replayed. Active elapsed time is snapshotted at export, so time spent in the backup file does not consume research allowance. Credentials, remote-agent grants, and global preferences remain outside exports. The installation's automatic summary policy still applies to restored research; maintaining summaries does not resume investigations.
+Workspace backup format **10** preserves campaign and chat-action records, invocation/evidence accounting, conversational discoveries, and the adaptive research lifecycle. Formats 1–10 are accepted. Every structured reference is validated before writes, then IDs are remapped consistently. Restored active campaigns are paused and pending chat actions are dismissed; interrupted tasks are not replayed. Active elapsed time is snapshotted at export, so time spent in the backup file does not consume research allowance. Credentials, remote-agent grants, and global preferences remain outside exports. The installation's automatic summary policy still applies to restored research; maintaining summaries does not resume investigations.
 
 The detail endpoint returns the latest 200 campaign events; the backup preserves all events. Context supplied to a lead is bounded and reports omissions. A broad workspace review cannot claim to have evaluated every stored source when material was omitted.
 
@@ -75,6 +77,7 @@ All owner requests use `X-Atlas-Workspace` selection and the existing local-orig
 | `GET /api/campaigns/scopes/{scopeId}` | Resolve a saved chat reference to its campaign detail in the selected workspace. |
 | `POST /api/campaigns/{id}/control` | `pause`, `resume`, `cancel`, or `redirect`, with the current `expectedVersion`; `useGlobalSettings:true` adopts current defaults on resume/redirect. |
 | `POST /api/campaigns/{id}/budget` | Compatibility API for an explicit increase, preserving consumed allowance; normal UI limits live in Settings. |
+| `POST /api/campaigns/{id}/milestones` | Set the next question and acceptance criteria within the same overall objective; uses `expectedVersion`. |
 | `POST /api/campaigns/{id}/scopes/{scopeId}/decision` | Approve, reject, or defer an area; optional `maxTasks` remains supported for legacy clients. |
 | `POST /api/campaigns/{id}/scopes/{scopeId}/discussion` | Create/reopen a discussion without authorizing work. |
 | `POST /api/campaigns/{id}/conversations` | Attach an existing compatible conversation; no new model call or campaign. |

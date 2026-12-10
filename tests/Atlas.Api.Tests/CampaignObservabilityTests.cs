@@ -214,6 +214,24 @@ public sealed class CampaignObservabilityTests
         finally { await worker.StopAsync(default); }
     }
 
+    [Fact]
+    public async Task Prior_assessment_schema_upgrade_preserves_old_reviews_and_original_evidence_without_inventing_reuse()
+    {
+        using var host = new CampaignHost(); using var owner = host.CreateClient(); var setup = await host.Setup(owner);
+        const string original = "Original externally reported durability observation; no independent verification.";
+        var fixture = await SeedReport(host, setup, original);
+        using var scope = host.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        var review = new CampaignReviewReceipt { CampaignId = fixture.Campaign, ObjectiveVersion = 1, Status = "completed",
+            Summary = "Historical review with no recorded derived reuse.", CompletedAt = DateTime.UtcNow };
+        db.Add(review); await db.SaveChangesAsync(); var id = review.Id;
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"CampaignReviewReceipts\" DROP COLUMN \"ReusedEvidenceAssessments\"");
+        await WorkflowSchemaUpgrade.ApplyAsync(db); await WorkflowSchemaUpgrade.ApplyAsync(db); db.ChangeTracker.Clear();
+        var restored = await db.Set<CampaignReviewReceipt>().SingleAsync(r => r.Id == id);
+        Assert.Empty(restored.ReusedEvidenceAssessments); Assert.Equal(review.Summary, restored.Summary);
+        Assert.Equal(original, (await db.Findings.SingleAsync(f => f.Id == fixture.Finding)).Text);
+        Assert.Single(await db.Set<CampaignEvidenceReceipt>().Where(r => r.CampaignId == fixture.Campaign).ToListAsync());
+    }
+
     private static async Task<(string Campaign, string Finding)> SeedReport(CampaignHost host, (string Workspace, string Root, string Conversation) setup, string text)
     {
         using var scope = host.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();

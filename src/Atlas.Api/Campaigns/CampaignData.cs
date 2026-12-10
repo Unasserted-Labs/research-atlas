@@ -7,10 +7,10 @@ namespace Atlas.Api.Campaigns;
 
 internal static class CampaignData
 {
-    public static void Array(PropertyBuilder<string[]> property) => property.HasConversion(
+    public static void Array<T>(PropertyBuilder<T[]> property) => property.HasConversion(
         value => JsonSerializer.Serialize(value, (JsonSerializerOptions?)null),
-        value => JsonSerializer.Deserialize<string[]>(value, (JsonSerializerOptions?)null) ?? System.Array.Empty<string>())
-        .Metadata.SetValueComparer(new ValueComparer<string[]>((a, b) => a != null && b != null && a.SequenceEqual(b),
+        value => JsonSerializer.Deserialize<T[]>(value, (JsonSerializerOptions?)null) ?? System.Array.Empty<T>())
+        .Metadata.SetValueComparer(new ValueComparer<T[]>((a, b) => a != null && b != null && a.SequenceEqual(b),
             value => value.Aggregate(0, (hash, item) => HashCode.Combine(hash, item)), value => value.ToArray()));
 }
 public sealed class ResearchCampaignConfiguration : IEntityTypeConfiguration<ResearchCampaign>

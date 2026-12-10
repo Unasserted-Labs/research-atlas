@@ -293,7 +293,7 @@ public sealed class CampaignTests
             var stopped = await Wait(client, created.Campaign.Id, "noProgress");
             Assert.Equal(2, stopped.Tasks.Count); Assert.Equal(4, stopped.Campaign.ModelCallsUsed); Assert.Equal(2, stopped.Campaign.ResearchCallsUsed);
             Assert.Equal(80, stopped.Campaign.InputTokens); Assert.Equal(120, stopped.Campaign.OutputTokens); Assert.Equal(4, stopped.Campaign.ObservedSearchCalls); Assert.True(stopped.Campaign.UsageComplete);
-            Assert.Contains("no new evidence", stopped.Campaign.Summary); Assert.Equal(2, stopped.Campaign.NoProgressRounds);
+            Assert.Contains("without new evidence", stopped.Campaign.Summary); Assert.Equal(2, stopped.Campaign.NoProgressRounds);
         }
         finally { await worker.StopAsync(default); }
     }
@@ -355,7 +355,7 @@ public sealed class CampaignTests
         var unfinished = await Start(client, setup.Conversation, setup.Root, request: "restore-queued");
         Assert.All(finished.Tasks, task => { Assert.NotEmpty(task.ReuseKey); Assert.NotEmpty(task.ResultKey); });
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(9, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
+        Assert.Equal(10, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
         await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup }));
         var restored = await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup, name = "Restored objective research" }));
         var restoredWorkspace = restored.GetProperty("workspace").GetProperty("id").GetString()!;
@@ -433,7 +433,8 @@ public sealed class CampaignTests
                     [new(input.Campaign.ScopeNodeId, false, "Identity", "Stable identity.", "Does identity persist?", "Identity evidence.", "Only evidence identity.", ["Does identity persist?"]),
                     new(input.Campaign.ScopeNodeId, false, "Recovery", "Failure recovery.", "Are incomplete writes rejected?", "Recovery evidence.", "Only incomplete writes.", ["Are incomplete writes rejected?"])], []);
             if (input.Tasks.Count == 1) { entered.TrySetResult(); await release.Task; }
-            return new("concluded", "The available checks appear sufficient.", "Choose stable IDs with atomic writes.", "", input.Context.AllowedSourceIds, [], [], []);
+            return new("concluded", "The available checks appear sufficient.", "Choose stable IDs with atomic writes.", "", input.Context.AllowedSourceIds, [], [], [])
+            { NextDecision = new("conclude", "The available checks appear sufficient for the scoped objective.", "", []) };
         };
         host.Engine.ResearchHandler = (input, _) => Task.FromResult(new ResearchOutput("A checked invariant.", [], [new(input.Question, [], "low")], []));
         using var worker = host.Worker(); await worker.StartAsync(default);
@@ -447,6 +448,9 @@ public sealed class CampaignTests
             Assert.Equal(2, done.Tasks.Count); Assert.All(done.Tasks, t => Assert.Equal("completed", t.Status));
             Assert.Equal(3, host.Lead.Calls); Assert.Equal(5, done.Campaign.ModelCallsUsed);
             Assert.Contains(done.Events, e => e.Summary.Contains("approved during this review"));
+            var deferred = Assert.Single(done.Reviews, r => r.Summary.Contains("approved during this review"));
+            var decision = Assert.Single(done.Lifecycle!.Decisions, d => d.ReviewId == deferred.Id);
+            Assert.Equal("investigate", decision.Action); Assert.Single(decision.InvestigationTaskIds);
         }
         finally { release.TrySetResult(); await worker.StopAsync(default); }
     }
