@@ -22,7 +22,8 @@ public sealed class ResearchLimits(IConfiguration configuration, Atlas.Api.Setti
     public int MaxDepth { get; } = Math.Clamp(configuration.GetValue("Research:MaxDepth", 8), 1, 20);
     public int MaxNodes { get; } = Math.Clamp(configuration.GetValue("Research:MaxNodes", 200), 2, 2000);
     public int MaxJobsPerTopic { get; } = Math.Clamp(configuration.GetValue("Research:MaxJobsPerTopic", 20), 1, 200);
-    public int MaxModelCallsPerRootTopic => settings?.Current.Research.RootModelCallLimit ?? Math.Clamp(configuration.GetValue("Research:MaxModelCallsPerRootTopic", 10000), 1, 1000000);
+    public int MaxModelCallsPerRootTopic => settings is null ? Math.Clamp(configuration.GetValue("Research:MaxModelCallsPerRootTopic", 10000), 1, 1000000)
+        : settings.Current.Research.EnableRootCallLimit ? settings.Current.Research.RootModelCallLimit : int.MaxValue;
     public int MaxProposalsPerRun { get; } = Math.Clamp(configuration.GetValue("Research:MaxProposalsPerRun", 3), 1, 3);
     public int ContextCharacters { get; } = Math.Clamp(configuration.GetValue("Research:ContextCharacters", 32000), 2000, 100000);
 }

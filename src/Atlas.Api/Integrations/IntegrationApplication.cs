@@ -158,9 +158,17 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
                 db.Sources.AddRange(sources); finding.SourceIds = sources.Select(s => s.Id).ToArray();
                 db.Findings.Add(finding); item.FindingId = finding.Id;
                 if (item.CampaignId is not null)
+                {
+                    await CampaignEvidenceLedger.RecordAcceptedUnderGateAsync(db, item.CampaignId, item.Id, finding.Id, ct);
                     db.Set<CampaignEvent>().Add(new CampaignEvent { CampaignId = item.CampaignId,
                         ObjectiveVersion = (await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == item.CampaignId, ct)).Version,
                         Kind = "experimentAccepted", Summary = (actorName ?? "An owner") + " accepted an agent-reported experiment record: " + input.Title + ". Its result is unverified. Resume research explicitly to reassess this evidence." });
+                }
+            }
+            if (!decision.Approve && item.Kind == "experiment" && item.CampaignId is not null)
+            {
+                var receipt = await db.Set<CampaignEvidenceReceipt>().SingleOrDefaultAsync(r => r.CampaignId == item.CampaignId && r.RequestId == item.Id, ct);
+                if (receipt is not null) { receipt.Status = "rejected"; receipt.RejectedAt = DateTime.UtcNow; }
             }
             item.Status = desired; item.UpdatedAt = DateTime.UtcNow; item.Error = null;
             await db.SaveChangesAsync(ct); return await requests.DescribeAsync(item, null, false, ct);

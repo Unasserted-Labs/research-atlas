@@ -111,7 +111,7 @@ public sealed class ConversationBranchTests
         var child = await Good<Conversation>(await client.PostAsJsonAsync($"/api/conversations/{parent.Id}/branches", new BranchConversationRequest("Auxiliary chat", MessageId: original.Id)));
         var answer = await Answer(host, child, root, "A useful conclusion that remains provisional.", source: true);
         var shared = await Good<SharedConversationMessage>(await client.PostAsJsonAsync($"/api/conversations/{child.Id}/share-to-parent", new ShareConversationMessageRequest(answer.Id, "shared-once")));
-        var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!; Assert.Equal(7, backup["formatVersion"]!.GetValue<int>());
+        var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!; Assert.Equal(8, backup["formatVersion"]!.GetValue<int>());
         Assert.Single(backup["conversationShares"]!.AsArray());
         var invalid = backup.DeepClone().AsObject();
         invalid["conversations"]!.AsArray().Single(c => c!["id"]!.GetValue<string>() == parent.Id)!["parentConversationId"] = child.Id;

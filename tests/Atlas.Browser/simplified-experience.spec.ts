@@ -93,7 +93,7 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   chats=await(await request.get('/api/conversations',{headers})).json();
   expect(chats.filter((item:any)=>item.parentConversationId===original.id)).toHaveLength(2);
   expect((await(await request.get('/api/state',{headers})).json()).nodes).toHaveLength(2);
-  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(7);
+  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(8);
   await page.reload();
   await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toBeVisible();
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-side-discussion.png'),animations:'disabled'});}
@@ -116,7 +116,7 @@ test('persist one global research and memory configuration across isolated works
   await page.getByRole('button',{name:'Save settings',exact:true}).click();
   await expect(page.getByRole('status')).toContainText('Global settings saved');
   await nav.getByRole('button',{name:'Usage & limits',exact:true}).click();
-  await expect(page.getByText('Advanced safety ceilings',{exact:true})).toBeVisible();
+  await expect(page.getByText('Optional research ceilings',{exact:true})).toBeVisible();
   await expect(page.getByLabel('Model requests per research',{exact:true})).toBeHidden();
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-global-settings.png'),animations:'disabled'});}
   await page.getByRole('button',{name:'Done',exact:true}).click();

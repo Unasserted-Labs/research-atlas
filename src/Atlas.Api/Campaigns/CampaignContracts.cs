@@ -121,7 +121,13 @@ public record CampaignControlRequest(string Action, int ExpectedVersion, string?
 public record CampaignBudgetChange(int ExpectedVersion, int MaxModelCalls, int MaxResearchCalls, int MaxTasks, int MaxDurationMinutes, string? ContextProfile = null);
 public record CampaignScopeDecision(string Decision, int? MaxTasks = null);
 public record LinkCampaignConversation(string ConversationId);
-public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks, IReadOnlyList<CampaignEvent> Events, IReadOnlyList<CampaignConversationLink>? Conversations = null);
+public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks, IReadOnlyList<CampaignEvent> Events, IReadOnlyList<CampaignConversationLink>? Conversations = null)
+{
+    public CampaignAccounting? Accounting { get; init; }
+    public CampaignPolicyDetail? Policy { get; init; }
+    public IReadOnlyList<CampaignEvidenceReceipt> EvidenceReceipts { get; init; } = [];
+    public IReadOnlyList<CampaignReviewReceipt> Reviews { get; init; } = [];
+}
 
 public record ProposedCampaignScope(string NodeId, bool CreateTopic, string Title, string Description, string Question,
     string ExpectedOutcome, string Boundaries, IReadOnlyList<string> TaskQuestions);
@@ -133,11 +139,16 @@ public record CampaignReviewInput(ResearchCampaign Campaign, string Instructions
     public int InputTokenBudget { get; init; } = 32_768;
     public int? ModelContextTokens { get; init; }
     public int OutputReserveTokens { get; init; } = 8192;
+    public CampaignEvidencePacket AcceptedEvidence { get; init; } = CampaignEvidencePacket.Empty;
 }
 public record CampaignReview(string Status, string Summary, string Conclusion, string PrototypeBrief,
     IReadOnlyList<string> CitedSourceIds, IReadOnlyList<string> OpenQuestions,
     IReadOnlyList<ProposedCampaignScope> Scopes, IReadOnlyList<ProposedCampaignTask> Tasks,
-    ResearchUsage? Usage = null);
+    ResearchUsage? Usage = null)
+{
+    public IReadOnlyList<CampaignEvidenceAssessment> EvidenceAssessments { get; init; } = [];
+    public string DecisionRationale { get; init; } = "";
+}
 public interface ICampaignReasoner
 {
     Task<CampaignReview> ReviewCampaignAsync(CampaignReviewInput input, CancellationToken ct);
@@ -149,5 +160,6 @@ public sealed class CampaignLimits(IConfiguration configuration, Atlas.Api.Setti
     public int MaxResearchCalls => Math.Max(global?.Current.Research.MaxResearchCalls ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxResearchCalls", 64), 1, 998));
     public int MaxTasks => Math.Max(global?.Current.Research.MaxTasks ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxTasks", 50), 1, 1000));
     public int MaxDurationMinutes => Math.Max(global?.Current.Research.MaxDurationMinutes ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxDurationMinutes", 180), 1, 1440));
-    public int TasksPerScope => global?.Current.Research.MaxTasks ?? Math.Clamp(configuration.GetValue("Campaigns:TasksPerScope", 3), 1, 10);
+    public int TasksPerScope => global is not null && !global.Current.Research.EnableTaskLimit ? int.MaxValue
+        : global?.Current.Research.MaxTasks ?? Math.Clamp(configuration.GetValue("Campaigns:TasksPerScope", 3), 1, 10);
 }

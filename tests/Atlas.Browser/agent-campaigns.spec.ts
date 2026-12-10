@@ -80,7 +80,13 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   if (process.env.ATLAS_SCREENSHOT_DIR) { await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'v04-agent-experiment-review.png'), animations: 'disabled', timeout: 30000 }); }
   await review.getByRole('button', { name: 'Accept experiment record', exact: true }).click();
   await expect(review.getByRole('button', { name: 'Open research campaign', exact: true })).toBeVisible();
-  await review.getByRole('button', { name: 'Open accepted experiment', exact: true }).click();
+  await review.getByRole('button', { name: 'Open research campaign', exact: true }).click();
+  await expect(card.locator('.campaign-evidence-notice')).toContainText('1 accepted experiment awaiting evaluation');
+  await card.getByRole('button', { name: 'Show what Atlas did', exact: true }).click();
+  await card.getByText('Experiment handoff · 1 report', { exact: true }).click();
+  await expect(card.locator('[data-receipt-status="accepted"]')).toContainText(experiment.title);
+  await expect(card.locator('[data-receipt-status="accepted"]')).toContainText('Accepted · awaiting evaluation');
+  await card.getByRole('button', { name: 'Open saved experiment', exact: true }).click();
   await expect(page.locator('.evidence-view')).toContainText('Agent-reported experiment; not independently verified');
   await expect(page.locator('.evidence-view')).toContainText('FINAL_OBSERVATION: replay is not yet safe.');
   const saved = await state();

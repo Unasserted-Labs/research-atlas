@@ -3,6 +3,7 @@ using Atlas.Api.Data;
 using Atlas.Api.Context;
 using Atlas.Api.Knowledge;
 using Atlas.Api.Research;
+using Atlas.Api.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Campaigns;
@@ -19,7 +20,7 @@ public sealed class CampaignRuntime
     }
 }
 
-internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds);
+internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds, string InvocationId);
 
 public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runtime, CampaignRuntime campaignRuntime,
     ResearchLimits limits, ILogger<CampaignWorker> logger) : BackgroundService
@@ -58,6 +59,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             {
                 // A database restart is never permission to replay a paid campaign call.
                 if (campaign.Status == "running") campaign.UsageComplete = false;
+                await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "interrupted", ct);
                 CampaignApplication.StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
                 campaign.Error = "The application restarted. Review completed work and explicitly resume this campaign.";
                 campaign.UpdatedAt = DateTime.UtcNow;
@@ -85,6 +87,8 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 if (campaign.LeaseId is not null) continue;
                 try
                 {
+                    var policy = await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, scope.ServiceProvider.GetRequiredService<GlobalSettingsStore>(), ct);
+                    await CampaignEvidenceLedger.ReconcileHistoricalUnderGateAsync(db, campaign, ct);
                     var node = await db.Nodes.FirstOrDefaultAsync(n => n.Id == campaign.ScopeNodeId && n.WorkspaceId == campaign.WorkspaceId, ct);
                     var conversation = await db.Set<Conversation>().FirstOrDefaultAsync(c => c.Id == campaign.ConversationId && c.WorkspaceId == campaign.WorkspaceId, ct);
                     if (node is null || node.ArchivedAt is not null || conversation is null || conversation.ArchivedAt is not null
@@ -118,29 +122,46 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                         }
                         else
                         {
+                            var operationId = Guid.NewGuid().ToString();
                             await budgets.ReserveCallAsync(target, "campaignResearch", ct);
                             campaign.ModelCallsUsed++; campaign.ResearchCallsUsed++; campaign.Phase = "researching";
                             campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow; campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
                             queued.Status = "running"; queued.StartedAt = DateTime.UtcNow;
+                            CampaignAccountingLedger.Reserve(db, campaign, operationId, "investigation", "investigation", queued.Id, operationId);
                             Event(db, campaign, "taskRunning", $"Investigating within the approved area: {queued.Question}", area.Id, queued.Id);
                             await db.SaveChangesAsync(ct);
-                            return new(campaign.Id, campaign.Version, Guid.NewGuid().ToString(), queued.Id, Remaining(campaign));
+                            return new(campaign.Id, campaign.Version, operationId, queued.Id, Remaining(campaign), operationId);
                         }
                     }
                     if (tasks.Any(t => t.Status == "running")) { await db.SaveChangesAsync(ct); continue; }
+                    var pendingEvidence = await db.Set<CampaignEvidenceReceipt>().AnyAsync(r => r.CampaignId == campaign.Id && r.AcceptedAt != null && r.EvaluatedAt == null, ct);
+                    var lastReviewAt = await db.Set<CampaignReviewReceipt>().Where(r => r.CampaignId == campaign.Id && r.ObjectiveVersion == campaign.Version && r.CompletedAt != null)
+                        .Select(r => (DateTime?)r.CreatedAt).MaxAsync(ct);
+                    var unsynthesizedTasks = tasks.Any(t => t.CompletedAt is not null && (lastReviewAt is null || t.CompletedAt > lastReviewAt));
+                    if (policy.StopOnNoProgress && campaign.NoProgressRounds >= policy.NoProgressRoundLimit && !pendingEvidence && !unsynthesizedTasks)
+                    {
+                        campaign.Status = "noProgress"; CampaignApplication.StopClock(campaign);
+                        Event(db, campaign, "noProgress", "Repeated reviews produced no new evidence or decision. Add a result, revise the question, or change the no-progress policy before resuming.");
+                        await db.SaveChangesAsync(ct); continue;
+                    }
                     await budgets.ReserveCallAsync(node, campaign.Phase == "planning" ? "campaignPlanning" : "campaignSynthesis", ct);
                     campaign.ModelCallsUsed++; campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow;
                     campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
                     campaign.LeaseId = Guid.NewGuid().ToString();
                     if (campaign.Phase != "planning") campaign.Phase = "synthesizing";
+                    var operation = campaign.Phase == "planning" ? "planning" : "synthesis";
+                    var invocation = CampaignAccountingLedger.Reserve(db, campaign, campaign.LeaseId, operation,
+                        pendingEvidence && operation == "synthesis" ? "experimentEvaluation" : operation);
+                    db.Add(new CampaignReviewReceipt { Id = campaign.LeaseId, CampaignId = campaign.Id, ObjectiveVersion = campaign.Version, Phase = operation });
                     Event(db, campaign, campaign.Phase, campaign.Phase == "planning" ? "Reviewing existing knowledge before proposing research areas." : "Comparing completed work with the objective and deciding whether further research would help.");
                     await db.SaveChangesAsync(ct);
-                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign));
+                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign), invocation.Id);
                 }
                 catch (AtlasProblem problem)
                 {
                     if (campaign.Status == "running") campaign.UsageComplete = false;
                     campaignRuntime.Cancel(campaign.Id);
+                    await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "cancelled", ct);
                     foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync(ct))
                     { task.Status = "cancelled"; task.CompletedAt = DateTime.UtcNow; task.Error = problem.Message; }
                     CampaignApplication.StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
@@ -181,16 +202,20 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             }
             if (claim.TaskId is null)
             {
+                var totalEvidenceBudget = EvidenceBudget(campaign.Objective, workspace.Instructions);
+                var packet = await CampaignEvidenceLedger.PrepareAsync(db, campaign, Math.Min(18000, totalEvidenceBudget / 2), cancellation.Token);
+                var packetCharacters = packet.Evidence.Sum(e => e.Text.Length + e.Title.Length + 500);
                 var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForScopesAsync([campaign.ScopeNodeId], campaign.Objective, cancellation.Token,
-                    characterBudget: EvidenceBudget(campaign.Objective, workspace.Instructions));
+                    characterBudget: Math.Max(320, totalEvidenceBudget - packetCharacters));
                 var areas = await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
-                var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, null, context, cancellation.Token);
+                await PrepareReviewReceiptAsync(claim, campaign, tasks, packet, cancellation.Token);
+                var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, null, context, cancellation.Token, claim.LeaseId, claim.InvocationId);
                 var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks)
-                { Knowledge = knowledge, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
+                { Knowledge = knowledge, AcceptedEvidence = packet, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 context = context with { AllowedSourceIds = context.AllowedSourceIds.Concat(knowledge.AllowedSourceIds).Distinct().ToArray(), Truncated = context.Truncated || knowledge.Notices.Count > 0 };
-                await CompleteReviewAsync(claim, review, context, cancellation.Token);
+                await CompleteReviewAsync(claim, review, context, packet, knowledge.FullyReadFindingIds, cancellation.Token);
             }
             else
             {
@@ -204,7 +229,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 var question = $"Campaign objective: {campaign.Objective}\nApproved area: {area.Title}\nPurpose: {area.Description}\nBoundaries: {area.Boundaries}\nExpected outcome: {area.ExpectedOutcome}\nAssigned uncertainty: {task.Question}";
                 var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForScopesAsync([task.NodeId], task.Question, cancellation.Token,
                     characterBudget: EvidenceBudget(question, instructions));
-                var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, task, context, cancellation.Token);
+                var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, task, context, cancellation.Token, claim.LeaseId, claim.InvocationId);
                 var output = await engine.ResearchAsync(new(task.Title, question, instructions, context.Text)
                 { Knowledge = knowledge, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
@@ -227,11 +252,28 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         }
     }
 
-    private async Task CompleteReviewAsync(CampaignClaim claim, CampaignReview output, ScopeContext context, CancellationToken ct)
+    private async Task PrepareReviewReceiptAsync(CampaignClaim claim, ResearchCampaign campaign, IReadOnlyList<CampaignTask> tasks,
+        CampaignEvidencePacket packet, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var receipt = await db.Set<CampaignReviewReceipt>().SingleAsync(r => r.Id == claim.LeaseId, ct);
+            receipt.Status = "running"; receipt.BasisHash = CampaignEvidenceLedger.Basis(campaign, tasks, packet);
+            receipt.IncludedEvidenceIds = packet.Evidence.Where(e => e.Complete).Select(e => e.ReceiptId).ToArray();
+            receipt.OmittedEvidenceIds = packet.OmittedReceiptIds.ToArray(); await db.SaveChangesAsync(ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    private async Task CompleteReviewAsync(CampaignClaim claim, CampaignReview output, ScopeContext context,
+        CampaignEvidencePacket packet, IReadOnlySet<string> fullyReadFindingIds, CancellationToken ct)
     {
         if (output is null || output.Status is not ("continue" or "concluded" or "needsExperiment" or "noProgress")
             || string.IsNullOrWhiteSpace(output.Summary) || output.Summary.Length > 12000 || output.Conclusion is null || output.Conclusion.Length > 16000
             || output.PrototypeBrief is null || output.PrototypeBrief.Length > 16000 || output.CitedSourceIds is null || output.OpenQuestions is null || output.Scopes is null || output.Tasks is null
+            || output.DecisionRationale is null || output.DecisionRationale.Length > 6000
             || output.CitedSourceIds.Any(id => !context.AllowedSourceIds.Contains(id)) || output.Scopes.Count > 3 || output.Tasks.Count > 3
             || output.OpenQuestions.Count > 12 || output.OpenQuestions.Any(q => string.IsNullOrWhiteSpace(q) || q.Length > 2000)
             || output.Status == "concluded" && string.IsNullOrWhiteSpace(output.Conclusion)
@@ -244,6 +286,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         {
             var campaign = await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == claim.CampaignId, ct);
             if (!Current(campaign, claim)) return;
+            var executionPolicy = await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, scope.ServiceProvider.GetRequiredService<GlobalSettingsStore>(), ct);
             if (!HasTime(campaign)) { await StopBudgetAsync(db, campaign, ct); return; }
             var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == campaign.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
             var permitted = ContextBuilder.Descendants(nodes, campaign.ScopeNodeId).Select(n => n.Id).ToHashSet();
@@ -258,7 +301,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     Summary = output.Summary + "\nAn additional area was approved during this review. Atlas will complete that authorized work before its next synthesis." };
             var cannotContinue = output.Status == "continue" && (campaign.ResearchCallsUsed >= campaign.MaxResearchCalls
                 || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1 || !newlyApprovedWork && tasks.Count >= campaign.MaxTasks);
-            if (output.Status == "continue" && !newlyApprovedWork && campaign.NoProgressRounds >= 2)
+            if (output.Status == "continue" && !newlyApprovedWork && executionPolicy.StopOnNoProgress && campaign.NoProgressRounds >= executionPolicy.NoProgressRoundLimit)
                 output = output with { Status = "noProgress", Summary = output.Summary + "\nTwo successive investigations added no new evidence. Atlas stopped instead of expanding the research indefinitely.", Scopes = [], Tasks = [] };
             if (output.Status == "continue" && !cannotContinue)
             {
@@ -292,11 +335,36 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     Event(db, campaign, "taskQueued", $"Within approved area: {question}", area.Id, task.Id);
                 }
             }
+            var reviewReceipt = await db.Set<CampaignReviewReceipt>().SingleAsync(r => r.Id == claim.LeaseId, ct);
+            await CampaignEvidenceLedger.CompleteReviewUnderGateAsync(db, campaign, reviewReceipt, output, packet, fullyReadFindingIds, ct);
+            var snapshotReceipts = packet.Evidence.Select(e => e.ReceiptId).Concat(packet.OmittedReceiptIds).Distinct().ToArray();
+            var lateEvidence = await db.Set<CampaignEvidenceReceipt>().AnyAsync(r => r.CampaignId == campaign.Id && r.AcceptedAt != null
+                && !snapshotReceipts.Contains(r.Id), ct);
+            var previousReview = await db.Set<CampaignReviewReceipt>().Where(r => r.CampaignId == campaign.Id && r.Id != reviewReceipt.Id
+                && r.ObjectiveVersion == campaign.Version && r.CompletedAt != null).OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync(ct);
+            var repeated = previousReview is not null && previousReview.BasisHash == reviewReceipt.BasisHash
+                && (previousReview.DecisionHash == reviewReceipt.DecisionHash || stagedTasks + stagedScopes == 0);
+            if (repeated && stagedTasks + stagedScopes == 0) campaign.NoProgressRounds++;
+            else if (reviewReceipt.EvaluatedEvidenceIds.Length > 0 || stagedTasks + stagedScopes > 0) campaign.NoProgressRounds = 0;
+            if (reviewReceipt.OmittedEvidenceIds.Length > 0)
+            {
+                output = output with { Summary = output.Summary + $"\nEvidence coverage: {reviewReceipt.OmittedEvidenceIds.Length} accepted experiment report(s) still await explicit evaluation; acceptance alone does not mean they informed this result." };
+                if (output.Status == "concluded") output = output with { Status = "noProgress", Conclusion = "" };
+            }
+            if (repeated && executionPolicy.StopOnNoProgress && campaign.NoProgressRounds >= executionPolicy.NoProgressRoundLimit)
+                output = output with { Status = "noProgress", Summary = output.Summary + "\nPaused repeated synthesis: no new evidence or meaningful decision was produced." };
+            reviewReceipt.Summary = output.Summary;
             campaign.Summary = output.Summary.Trim(); campaign.Conclusion = output.Conclusion.Trim(); campaign.PrototypeBrief = output.PrototypeBrief.Trim();
             campaign.CitedSourceIds = output.CitedSourceIds.Distinct().ToArray(); campaign.OpenQuestions = output.OpenQuestions.ToArray();
             campaign.ContextTruncated |= context.Truncated; campaign.UpdatedAt = DateTime.UtcNow; campaign.Error = null; campaign.LeaseId = null;
             ApplyUsage(campaign, output.Usage);
-            if (output.Status != "continue")
+            await CampaignAccountingLedger.CompleteOperationUnderGateAsync(db, claim.LeaseId, output.Usage, ct);
+            if (lateEvidence)
+            {
+                campaign.Status = "queued"; campaign.Phase = "synthesizing"; campaign.Conclusion = ""; campaign.CompletedAt = null;
+                Event(db, campaign, "evidenceReassessmentQueued", "An experiment was accepted after this review's evidence snapshot. One follow-up assessment is queued to incorporate it; this partial review is not the final conclusion.");
+            }
+            else if (output.Status != "continue")
             {
                 campaign.Status = output.Status; campaign.CompletedAt = DateTime.UtcNow; CampaignApplication.StopClock(campaign);
                 Event(db, campaign, output.Status, output.Status == "needsExperiment" ? output.PrototypeBrief : output.Conclusion.Length > 0 ? output.Conclusion : output.Summary);
@@ -372,6 +440,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             campaign.TasksCompleted++; campaign.ContextTruncated |= context.Truncated; campaign.UpdatedAt = DateTime.UtcNow;
             campaign.NoProgressRounds = newFindings.Count + newSources.Count == 0 ? campaign.NoProgressRounds + 1 : 0;
             ApplyUsage(campaign, output.Usage); node.UpdatedAt = DateTime.UtcNow;
+            await CampaignAccountingLedger.CompleteOperationUnderGateAsync(db, claim.LeaseId, output.Usage, ct);
             Event(db, campaign, "taskCompleted", $"{task.Title}: {task.Summary}\nSaved {newFindings.Count} findings and {newSources.Count} sources; reused {reusedFindings.Count} findings and {reusedSources.Count} sources.", area.Id, task.Id);
             // The scheduler waits for the whole active batch, then always calls the lead
             // researcher once to integrate the result. Worker output cannot self-approve work.
@@ -387,7 +456,10 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         try
         {
             var campaign = await db.Set<ResearchCampaign>().FirstOrDefaultAsync(c => c.Id == claim.CampaignId);
-            if (campaign is null || !Current(campaign, claim)) return;
+            if (campaign is null) return;
+            if (!Current(campaign, claim))
+            { await CampaignAccountingLedger.StopOperationUnderGateAsync(db, claim.LeaseId, "cancelled", default); await db.SaveChangesAsync(); return; }
+            await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "failed", default);
             if (claim.TaskId is not null)
             {
                 var task = await db.Set<CampaignTask>().SingleAsync(t => t.Id == claim.TaskId);
@@ -409,6 +481,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
     {
         if (campaign.Status == "running") campaign.UsageComplete = false;
         campaignRuntime.Cancel(campaign.Id); CampaignApplication.StopClock(campaign); campaign.Status = "budgetExhausted";
+        await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "cancelled", ct);
         campaign.Error = "The authorized campaign budget is exhausted. Completed work is retained; explicitly increase the limits and resume to continue.";
         campaign.LeaseId = null; campaign.UpdatedAt = DateTime.UtcNow;
         foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync(ct))
@@ -418,7 +491,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
     private static bool Current(ResearchCampaign campaign, CampaignClaim claim) => campaign.Version == claim.Version
         && campaign.Status is "running" or "queued" && (claim.TaskId is not null || campaign.LeaseId == claim.LeaseId);
     private static bool HasTime(ResearchCampaign campaign) => Remaining(campaign) > 0;
-    private static double Remaining(ResearchCampaign campaign) => campaign.MaxDurationMinutes * 60 - CampaignApplication.ElapsedSeconds(campaign);
+    private static double Remaining(ResearchCampaign campaign) => campaign.MaxDurationMinutes * 60d - CampaignApplication.ElapsedSeconds(campaign);
     private static string Bound(string? value, int max) => WorkflowService.Bound(value, max);
     private static void ApplyUsage(ResearchCampaign campaign, ResearchUsage? usage)
     {

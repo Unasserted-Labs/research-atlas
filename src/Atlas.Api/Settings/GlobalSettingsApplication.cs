@@ -10,12 +10,12 @@ public sealed class GlobalSettingsApplication(GlobalSettingsStore settings, IRes
 {
     public GlobalPreferences Read() => settings.Current;
 
-    public async Task<GlobalPreferences> UpdateAsync(GlobalSettingsChange change, CancellationToken ct)
+    public async Task<GlobalPreferences> UpdateAsync(GlobalSettingsChange change, CancellationToken ct, bool delegated = false)
     {
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            var saved = settings.Update(change, engine.Info.Model);
+            var saved = settings.Update(change, engine.Info.Model, delegated);
             if (!saved.Memory.AutomaticSummaries)
             {
                 summaries.CancelAllAutomatic();

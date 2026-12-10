@@ -72,13 +72,14 @@ public sealed class AgentCampaignTests
     }
 
     [Fact]
-    public async Task Omitted_agent_allowances_use_global_defaults_and_retry_keeps_the_reviewed_snapshot()
+    public async Task Omitted_agent_allowances_follow_global_policy_and_retry_keeps_the_same_request()
     {
         using var host = new IntegrationTestHost(); using var owner = host.CreateClient(); var (_, root) = await host.SetupAsync(owner);
         var grant = await host.GrantAsync(owner, root, "read", "requestResearch"); using var agent = IntegrationTestHost.Agent(grant.Url, grant.Token);
         var settings = host.Services.GetRequiredService<GlobalSettingsStore>();
         var original = settings.Current;
-        settings.Update(new(original.Version, Research: original.Research with { MaxModelCalls = 70, MaxResearchCalls = 40, MaxTasks = 35 }), "test");
+        settings.Update(new(original.Version, Research: original.Research with { MaxModelCalls = 70, MaxResearchCalls = 40, MaxTasks = 35,
+            EnableModelCallLimit = true, EnableResearchCallLimit = true, EnableTaskLimit = true }), "test");
         var input = new AgentCampaignRequest("global-defaults", null, "Retain citation identity", "Research citation retention across restart.");
         var pending = await Success<AgentRequestDetail>(await agent.PostAsJsonAsync("/agent/v1/campaigns", input));
         settings.Update(new(settings.Current.Version, Research: settings.Current.Research with { MaxModelCalls = 80 }), "test");
@@ -88,7 +89,8 @@ public sealed class AgentCampaignTests
         using (var scope = host.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AtlasDb>(); var campaign = await db.Set<ResearchCampaign>().SingleAsync();
-            Assert.Equal(70, campaign.MaxModelCalls); Assert.Equal(40, campaign.MaxResearchCalls); Assert.Equal(35, campaign.MaxTasks);
+            Assert.Equal(80, campaign.MaxModelCalls); Assert.Equal(40, campaign.MaxResearchCalls); Assert.Equal(35, campaign.MaxTasks);
+            Assert.Equal("global", (await db.Set<CampaignPolicyState>().SingleAsync()).Source);
             Assert.Equal("auto", campaign.ContextProfile); Assert.Empty(await db.Calls.ToListAsync());
         }
         var overridden = input with { IdempotencyKey = "partial-override", BudgetOverrides = new(MaxModelCalls: 6) };
@@ -189,7 +191,9 @@ public sealed class AgentCampaignTests
             Assert.Contains(input.Limitations!, reviewInput.Context.Text); Assert.Contains(source.Id, reviewInput.Context.AllowedSourceIds);
             Assert.Empty(reviewInput.Tasks);
             return Task.FromResult(new CampaignReview("concluded", "The reported trial changes the assessment.",
-                "The submitted implementation failed the identity check. Its report remains unverified; preserve source identity before repeating the prototype.", "", [source.Id], [], [], []));
+                "The submitted implementation failed the identity check. Its report remains unverified; preserve source identity before repeating the prototype.", "", [source.Id], [], [], [])
+            { EvidenceAssessments = reviewInput.AcceptedEvidence.Evidence.Where(e => e.Complete)
+                .Select(e => new CampaignEvidenceAssessment(e.ReceiptId, "applied", "The external failure changes the identity decision; its provenance remains unverified.")).ToArray() });
         };
         var engine = Assert.IsType<RecordingEngine>(host.Services.GetRequiredService<IResearchEngine>());
         engine.ResearchHandler = (_, _) => throw new InvalidOperationException("Reassessment must not launch an investigation.");

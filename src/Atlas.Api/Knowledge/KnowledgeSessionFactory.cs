@@ -53,8 +53,10 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
     }
 
     public async Task<ReadOnlyKnowledgeSession> ForCampaignAsync(ResearchCampaign campaign, CampaignTask? task,
-        ScopeContext context, CancellationToken ct)
+        ScopeContext context, CancellationToken ct, string? operationId = null, string? initialInvocationId = null)
     {
+        var operation = operationId ?? campaign.LeaseId ?? task?.Id ?? Guid.NewGuid().ToString();
+        var invocationIds = new List<string> { initialInvocationId ?? operation };
         var root = task?.NodeId ?? campaign.ScopeNodeId; var initialIds = context.NodeIds.ToHashSet();
         var maximumExtra = Math.Max(0, campaign.MaxModelCalls - campaign.ModelCallsUsed - (task is null ? 0 : 1));
         if (task is not null) maximumExtra = Math.Min(maximumExtra, Math.Max(0, campaign.MaxResearchCalls - campaign.ResearchCallsUsed));
@@ -78,6 +80,7 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
             try
             {
                 var current = await RequireCampaignAsync(db, campaign, task, token);
+                await CampaignExecutionPolicy.ApplyUnderGateAsync(db, current, scope.ServiceProvider.GetRequiredService<Atlas.Api.Settings.GlobalSettingsStore>(), token);
                 if (current.ModelCallsUsed >= current.MaxModelCalls - (task is null ? 0 : 1))
                     throw AtlasProblem.Conflict("The campaign model allowance cannot cover another context lookup. No further call was made.");
                 if (task is not null && current.ResearchCallsUsed >= current.MaxResearchCalls)
@@ -86,6 +89,9 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
                 await scope.ServiceProvider.GetRequiredService<BudgetService>().ReserveCallAsync(node, "campaignContextLookup", token);
                 current.ModelCallsUsed++; current.UpdatedAt = DateTime.UtcNow;
                 if (task is not null) current.ResearchCallsUsed++;
+                var invocation = CampaignAccountingLedger.Reserve(db, current, operation,
+                    task is not null ? "investigation" : campaign.Phase == "planning" ? "planning" : "synthesis", "evidenceLookup", task?.Id);
+                invocationIds.Add(invocation.Id);
                 db.Set<CampaignEvent>().Add(new() { CampaignId = current.Id, ObjectiveVersion = current.Version,
                     TaskId = task?.Id, Kind = "contextLookup", Summary = task is null
                         ? "One additional model call reserved to inspect scoped saved evidence. No new research area was authorized."
@@ -93,7 +99,22 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
                 await db.SaveChangesAsync(token);
             }
             finally { runtime.Writes.Release(); }
-        }, maximum, characterBudget: 12000);
+        }, maximum, characterBudget: 12000, observeInvocation: async (observation, token) =>
+        {
+            // Provider observations number dispatches from one; reservations are stored in a zero-based list.
+            if (observation.Ordinal <= 0 || observation.Ordinal > invocationIds.Count) throw new InvalidOperationException("An unreserved campaign model invocation was attempted.");
+            var invocationIndex = observation.Ordinal - 1;
+            using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+            await runtime.Writes.WaitAsync(token);
+            try
+            {
+                // Even a cancelled campaign can receive a provider usage receipt. Record the cost
+                // without applying its research output or reopening the campaign.
+                await CampaignAccountingLedger.ObserveUnderGateAsync(db, invocationIds[invocationIndex], observation, token);
+                await db.SaveChangesAsync(token);
+            }
+            finally { runtime.Writes.Release(); }
+        });
     }
 
     private async Task<int> AvailableRequestsAsync(string nodeId, int maximumExtra, CancellationToken ct)

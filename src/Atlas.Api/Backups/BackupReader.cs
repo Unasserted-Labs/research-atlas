@@ -24,7 +24,7 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is not (1 or 2 or 3 or 4 or 5 or 6 or 7)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 7.");
+            if (version is < 1 or > 8) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 8.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
@@ -56,6 +56,7 @@ internal static class BackupReader
                 Required(value, "conversationShares");
                 foreach (var conversation in Array(value, "conversations")) RequireFields(conversation, "parentConversationId", "originMessageId");
             }
+            if (version >= 8) RequireFields(value, "campaignInvocations", "campaignEvidenceReceipts", "campaignReviews", "campaignPolicies");
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -74,6 +75,11 @@ internal static class BackupReader
                 Campaigns = Records<ResearchCampaign>(Array(value, "campaigns")), CampaignScopes = Records<CampaignScope>(Array(value, "campaignScopes")),
                 CampaignTasks = Records<CampaignTask>(Array(value, "campaignTasks")), CampaignEvents = Records<CampaignEvent>(Array(value, "campaignEvents")),
                 CampaignConversations = Records<CampaignConversationLink>(Array(value, "campaignConversations")),
+                CampaignInvocations = Records<CampaignInvocation>(Array(value, "campaignInvocations")),
+                CampaignEvidenceReceipts = Records<CampaignEvidenceReceipt>(Array(value, "campaignEvidenceReceipts")),
+                CampaignReviews = Records<CampaignReviewReceipt>(Array(value, "campaignReviews")),
+                CampaignPolicies = Array(value, "campaignPolicies").Select(p => p.Deserialize<CampaignPolicyState>(Json)
+                    ?? throw AtlasProblem.Invalid("A campaign policy is missing.")).ToList(),
                 Calls = Records<ModelCall>(Array(value, "calls")),
                 Goals = Records<ResearchGoal>(Array(value, "goals")), Activities = Records<ResearchActivity>(Array(value, "activities")),
                 GoalLinks = Records<GoalProposalLink>(Array(value, "goalLinks")),

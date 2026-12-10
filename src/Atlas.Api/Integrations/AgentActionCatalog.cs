@@ -210,8 +210,6 @@ public static partial class AgentActionCatalog
         {
             var conversation = await App<ConversationApplication>(services).RequireAsync(request.ConversationId, ct);
             conversation.ContextProfile = App<ContextPolicy>(services).DefaultProfileId();
-            var defaults = App<GlobalSettingsStore>(services).Current.Research;
-            request = request with { Budget = request.Budget ?? new(defaults.MaxModelCalls, defaults.MaxResearchCalls, defaults.MaxTasks, defaults.MaxDurationMinutes) };
             var application = App<CampaignApplication>(services);
             var campaign = await application.StageCreateUnderGateAsync(request, ct, fromChat: true);
             await App<AtlasDb>(services).SaveChangesAsync(ct);

@@ -275,6 +275,8 @@ public sealed class CampaignTests
     public async Task Reported_usage_is_measured_and_redundant_task_batches_stop_without_more_research()
     {
         using var host = new CampaignHost(); using var client = host.CreateClient(); var setup = await host.Setup(client);
+        var policy = host.Services.GetRequiredService<Atlas.Api.Settings.GlobalSettingsStore>();
+        policy.Update(new(policy.Current.Version, Research: policy.Current.Research with { NoProgressRoundLimit = 2 }), host.Engine.Info.Model);
         using (var scope = host.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AtlasDb>(); db.Findings.Add(new() { NodeId = setup.Root, Text = "Unverified: saved invariant" }); await db.SaveChangesAsync();
@@ -353,7 +355,7 @@ public sealed class CampaignTests
         var unfinished = await Start(client, setup.Conversation, setup.Root, request: "restore-queued");
         Assert.All(finished.Tasks, task => { Assert.NotEmpty(task.ReuseKey); Assert.NotEmpty(task.ResultKey); });
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(7, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
+        Assert.Equal(8, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
         await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup }));
         var restored = await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup, name = "Restored objective research" }));
         var restoredWorkspace = restored.GetProperty("workspace").GetProperty("id").GetString()!;

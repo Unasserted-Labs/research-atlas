@@ -134,10 +134,11 @@ public sealed class UnifiedChatTests
         var before = (await host.Client.GetFromJsonAsync<CampaignDetail>($"/api/campaigns/{campaignId}"))!;
         Assert.Equal("paused", before.Campaign.Status);
         var current = (await host.Client.GetFromJsonAsync<GlobalPreferences>("/api/settings"))!;
-        var limits = current.Research with { MaxModelCalls = 24, MaxResearchCalls = 16, MaxTasks = 20, MaxDurationMinutes = 90 };
+        var limits = current.Research with { MaxModelCalls = 24, MaxResearchCalls = 16, MaxTasks = 20, MaxDurationMinutes = 90,
+            EnableModelCallLimit = true, EnableResearchCallLimit = true, EnableTaskLimit = true, EnableDurationLimit = true };
         var saved = await Good<GlobalPreferences>(await host.Client.PatchAsJsonAsync("/api/settings", new GlobalSettingsChange(current.Version, Research: limits)));
         var unchanged = (await host.Client.GetFromJsonAsync<CampaignDetail>($"/api/campaigns/{campaignId}"))!;
-        Assert.Equal("paused", unchanged.Campaign.Status); Assert.Equal(before.Campaign.MaxModelCalls, unchanged.Campaign.MaxModelCalls);
+        Assert.Equal("paused", unchanged.Campaign.Status); Assert.Equal(limits.MaxModelCalls, unchanged.Campaign.MaxModelCalls);
         Assert.Equal(before.Events.Count, unchanged.Events.Count); Assert.Null(unchanged.Campaign.ActiveSince);
         Assert.Equal("completed", Assert.Single(unchanged.Tasks).Status);
         var resumed = await Send(host.Client, conversation.Id, "Resume research.");
@@ -273,8 +274,10 @@ public sealed class UnifiedChatTests
 
     private static void AssertLimits(ResearchPreferences expected, ResearchCampaign actual)
     {
-        Assert.Equal(expected.MaxModelCalls, actual.MaxModelCalls); Assert.Equal(expected.MaxResearchCalls, actual.MaxResearchCalls);
-        Assert.Equal(expected.MaxTasks, actual.MaxTasks); Assert.Equal(expected.MaxDurationMinutes, actual.MaxDurationMinutes);
+        Assert.Equal(expected.EnableModelCallLimit ? expected.MaxModelCalls : int.MaxValue, actual.MaxModelCalls);
+        Assert.Equal(expected.EnableResearchCallLimit ? expected.MaxResearchCalls : int.MaxValue, actual.MaxResearchCalls);
+        Assert.Equal(expected.EnableTaskLimit ? expected.MaxTasks : int.MaxValue, actual.MaxTasks);
+        Assert.Equal(expected.EnableDurationLimit ? expected.MaxDurationMinutes : int.MaxValue, actual.MaxDurationMinutes);
     }
 
     private static string ActionUrl(string conversationId, string messageId) => $"/api/conversations/{conversationId}/messages/{messageId}/research-action";

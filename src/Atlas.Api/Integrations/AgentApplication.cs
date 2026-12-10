@@ -7,6 +7,7 @@ using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
 using Atlas.Api.Settings;
 using Atlas.Api.Workspaces;
+using Atlas.Api.Campaigns;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Integrations;
@@ -97,8 +98,9 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
                 node = selected.Nodes.FirstOrDefault(n => n.Id == (nodeId ?? selected.Workspace.RootNodeId))
                     ?? throw AtlasProblem.NotFound("Research topic in the selected workspace");
             }
+            ResearchCampaign? experimentCampaign = null;
             if (kind == "experiment" && ((AgentExperimentRequest)payload).CampaignId is { } experimentCampaignId)
-                await RequireAgentCampaignAsync(grant, experimentCampaignId, node.Id, ct, operatorWorkspaceId);
+                experimentCampaign = await RequireAgentCampaignAsync(grant, experimentCampaignId, node.Id, ct, operatorWorkspaceId);
             var existing = await db.Set<AgentRequest>().FirstOrDefaultAsync(r => r.GrantId == grant.Id && r.IdempotencyKey == idempotencyKey, ct);
             if (existing is not null)
             {
@@ -115,7 +117,11 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
                 (r.ProposalId == null || db.Proposals.Any(p => p.Id == r.ProposalId && p.Status == "pending")), ct);
             if (pending >= 50) throw AtlasProblem.Conflict("This connection has 50 pending requests. Review them in Atlas before submitting more.");
             var item = new AgentRequest { GrantId = grant.Id, WorkspaceId = node.WorkspaceId, ScopeNodeId = node.Id,
-                IdempotencyKey = idempotencyKey, PayloadHash = hash, Kind = kind, PayloadJson = serialized };
+                IdempotencyKey = idempotencyKey, PayloadHash = hash, Kind = kind, PayloadJson = serialized,
+                CampaignId = experimentCampaign?.Id };
+            if (experimentCampaign is not null)
+                CampaignEvidenceLedger.RecordReceivedUnderGate(db, experimentCampaign, item.Id, node.Id,
+                    ((AgentExperimentRequest)payload).Title, item.CreatedAt);
             if (kind == "investigation")
             {
                 var request = (AgentInvestigationRequest)payload;
@@ -180,7 +186,8 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
                 result = await GetCampaignResultAsync(grant, item.CampaignId, ct);
         }
         return new(item.Id, item.GrantId, item.ScopeNodeId, item.Kind, status, item.CreatedAt, item.UpdatedAt,
-            item.ProposalId, item.ImportId, item.FindingId, item.Error, title, Snippet(preview, 2000), resultId, result, item.CampaignId);
+            item.ProposalId, item.ImportId, item.FindingId, item.Error, title, Snippet(preview, 2000), resultId, result, item.CampaignId,
+            item.Kind == "experiment" ? await db.Set<CampaignEvidenceReceipt>().AsNoTracking().SingleOrDefaultAsync(r => r.RequestId == item.Id, ct) : null);
     }
 
     private async Task<(IReadOnlyList<Finding> Findings, IReadOnlyList<Source> Sources)> EvidenceAsync(IntegrationGrant grant, string[] nodeIds, CancellationToken ct)

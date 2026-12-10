@@ -394,7 +394,7 @@ test('review organization, undo it, and restore an exported workspace through th
   expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(workspace.rootNodeId);
   expect((await state()).nodes.find((node: any) => node.id === architecture.id).parentId).toBe(workspace.rootNodeId);
   const exported = await (await request.get('/api/export', { headers })).json();
-  expect(exported.formatVersion).toBe(7);
+  expect(exported.formatVersion).toBe(8);
   await dataAction(page, 'Restore backup');
   await page.getByLabel('Choose workspace backup', { exact: true }).setInputFiles({ name: 'organization-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)) });
   await page.getByRole('button', { name: 'Validate backup', exact: true }).click();

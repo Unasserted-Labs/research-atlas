@@ -140,6 +140,15 @@
 }
 
 .global-settings-content .form-fields .settings-toggle { flex-direction:row; }
+.research-progress-settings { border-top:1px solid var(--line); padding-top:20px; display:grid; gap:16px; }
+.global-settings-content .form-fields .progress-round-input { max-width:420px; }
+.progress-round-input input { width:140px; }
+.research-ceiling-list { display:grid; gap:18px; margin:20px 0; }
+.research-ceiling { display:grid; grid-template-columns:minmax(0,1fr) 145px; gap:16px; align-items:start; padding-bottom:17px; border-bottom:1px solid var(--line-soft); }
+.research-ceiling-value input { width:100%; }
+.research-ceiling-value span:not(.sr-only) { font-size:13px; color:var(--muted); line-height:1.6; }
+.research-ceiling input:disabled { opacity:.5; }
+@media(max-width:760px){.research-ceiling{grid-template-columns:1fr}.research-ceiling-value{max-width:180px;margin-left:28px}}
 
 /* Delegated local-agent permissions share the global Settings surface. */
 .agent-grant-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }

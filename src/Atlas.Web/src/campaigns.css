@@ -78,4 +78,37 @@
 .legacy-research-runs .activity-view { padding:22px 0 0; }
 .conversation-research-tools { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px 15px; }
 .conversation-tools { flex-wrap:wrap; row-gap:8px; }
+.campaign-evidence-notice { display:flex; align-items:flex-start; gap:12px; margin:16px 0 0; padding:15px; border:1px solid var(--line); border-radius:8px; background:var(--panel-raised); }
+.campaign-evidence-notice > svg { flex-shrink:0; margin-top:3px; }
+.campaign-evidence-notice p { margin:0; font-size:15px; line-height:1.7; }
+.campaign-evidence-notice p + p { margin-top:6px; }
+.campaign-accounting { min-width:0; font-size:15px; line-height:1.7; }
+.campaign-accounting .field-hint,.campaign-evidence-notice .field-hint { font-size:14px; line-height:1.7; color:var(--muted); }
+.campaign-accounting-summary { display:flex; align-items:flex-start; gap:10px; }
+.campaign-accounting-summary > svg { margin-top:5px; flex-shrink:0; }
+.campaign-accounting-summary p { margin:0; }
+.campaign-accounting-summary p + p { margin-top:5px; color:var(--muted); font-size:14px; }
+.campaign-accounting-details { margin-top:14px; border:1px solid var(--line); border-radius:7px; padding:12px 14px; }
+.campaign-accounting-details > summary { display:flex; gap:10px; align-items:center; justify-content:space-between; font-size:15px; cursor:pointer; }
+.campaign-accounting-details[open] > summary { margin-bottom:16px; }
+.campaign-table-scroll { overflow-x:auto; }
+.campaign-usage-table { width:100%; border-collapse:collapse; font-size:14px; line-height:1.6; }
+.campaign-usage-table caption { text-align:left; font-size:14px; margin-bottom:9px; color:var(--muted); }
+.campaign-usage-table th,.campaign-usage-table td { padding:9px 10px; text-align:right; border-bottom:1px solid var(--line-soft); vertical-align:top; }
+.campaign-usage-table th:first-child { text-align:left; padding-left:0; }
+.campaign-usage-table tbody th { font-weight:500; }
+.campaign-usage-table tfoot td { font-size:13px; }
+.campaign-token-report { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0; }
+.campaign-token-report dt { font-size:13px; line-height:1.6; color:var(--muted); }
+.campaign-token-report dd { margin:3px 0 0; font-size:15px; }
+.campaign-call-records > summary { cursor:pointer; font-size:14px; }
+.campaign-call-records ol,.campaign-evidence-handoff ol { list-style:none; padding:0; margin:12px 0 0; }
+.campaign-call-records li,.campaign-evidence-handoff li { border-top:1px solid var(--line-soft); padding:13px 0; }
+.campaign-call-records li > div,.campaign-receipt-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; }
+.campaign-call-records li strong,.campaign-receipt-heading strong { flex:1; font-size:14px; min-width:160px; }
+.campaign-call-records li span,.campaign-call-records li time { color:var(--muted); font-size:13px; }
+.campaign-call-records li p { margin:4px 0 0; font-size:14px; overflow-wrap:anywhere; }
+.campaign-receipt-times { display:grid; gap:5px; margin:8px 0; color:var(--muted); font-size:13px; }
+.campaign-receipt-times > span { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+@media(max-width:760px){.campaign-token-report{grid-template-columns:1fr}.campaign-usage-table{min-width:520px}}
 @media(max-width:760px){.campaign-progress-view{padding:22px 18px}.campaign-card{padding:17px}.campaign-approval-link{flex-wrap:wrap}.campaign-approval-link>.button{margin-left:auto}.campaign-budget-fields{grid-template-columns:1fr}.campaign-objective{font-size:18px}.conversation-tools>.conversation-research-tools{justify-content:flex-start}.campaign-history li{gap:9px}}

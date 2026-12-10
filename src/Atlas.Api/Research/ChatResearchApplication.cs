@@ -15,7 +15,7 @@ public record ChatActionResult(ChatMessage Message, CampaignDetail? Research, bo
 /// <summary>Conversation commands and reviewable model suggestions share the existing
 /// research state machine. Reading evidence can never invoke this owner-only path.</summary>
 public sealed class ChatResearchApplication(AtlasDb db, WorkRuntime runtime, WorkspaceScope workspaces,
-    ConversationApplication conversations, CampaignApplication campaigns, GlobalSettingsStore settings, ContextPolicy contextPolicy)
+    ConversationApplication conversations, CampaignApplication campaigns, ContextPolicy contextPolicy)
 {
     private static readonly HashSet<string> Kinds = ["startResearch", "pauseResearch", "resumeResearch", "redirectResearch"];
 
@@ -152,9 +152,8 @@ public sealed class ChatResearchApplication(AtlasDb db, WorkRuntime runtime, Wor
             if (active is not null && Ongoing(active))
                 throw AtlasProblem.Conflict("Research has already started in this chat. Discuss or redirect it before beginning another objective.");
             conversation.ContextProfile = contextPolicy.DefaultProfileId();
-            var defaults = settings.Current.Research;
             return await campaigns.StageCreateUnderGateAsync(new(conversation.Id, action.ScopeNodeId, ContextPolicy.Message(action.Objective),
-                new(defaults.MaxModelCalls, defaults.MaxResearchCalls, defaults.MaxTasks, defaults.MaxDurationMinutes), "chat-action:" + message.Id), ct,
+                Budget: null, "chat-action:" + message.Id), ct,
                 fromChat: true, addObjectiveMessage: false);
         }
         if (action.CampaignId is null || action.ExpectedVersion is null) throw AtlasProblem.Invalid("This action is missing its original research reference.");
