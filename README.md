@@ -294,6 +294,8 @@ The browser test starts isolated temporary demo data, the real .NET API, and Vit
 
 See [verification results](docs/verification.md) for what was actually exercised, including external-service limits.
 
+The [research evaluation harness](docs/research-evaluation.md) scores recorded evidence handoffs, useful decision artifacts, repeated work, omitted accepted reports, and model-call purpose. Its bundled three-condition comparison is an explicitly scripted offline replay, not a live product benchmark. The same document defines a controlled live comparison; no token savings or research-quality improvement is inferred from fixture data.
+
 ## Current boundaries
 
 This is for one person, multiple workspaces, and one API instance. There is no multi-user login or public-hosted authorization layer. The server defaults to loopback addresses and local-origin checks. A workspace-selection header is not an access-control credential.

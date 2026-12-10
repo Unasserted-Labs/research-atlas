@@ -1,0 +1,506 @@
+{
+  "formatVersion": 1,
+  "traceKind": "scriptedReplay",
+  "fixtureNotice": "These event sequences are declared controls, not traces from real models or an assertion about either product version.",
+  "scenario": {
+    "id": "citation-archive-reorganization",
+    "objective": "Preserve source identity when an archive is reorganized, then establish safe scoped exports.",
+    "reports": [
+      {
+        "id": "r1",
+        "experimentKey": "citation-roundtrip-v1",
+        "summary": "The first roundtrip loses a citation when its topic is renamed."
+      },
+      {
+        "id": "r2",
+        "experimentKey": "citation-roundtrip-v2",
+        "summary": "Persistent source IDs preserve all references in the corrected roundtrip."
+      },
+      {
+        "id": "r3",
+        "experimentKey": "scoped-export-v1",
+        "summary": "A scoped export retains citation IDs but includes an unrelated private source."
+      }
+    ],
+    "initialAcceptedReports": [],
+    "artifactRequirements": [
+      {
+        "id": "identity-decision",
+        "requiredReportIds": [
+          "r1",
+          "r2"
+        ],
+        "requiredCriteria": [
+          "citationIdentity"
+        ],
+        "allowedNextActions": [
+          "acceptPrototype",
+          "investigateScope"
+        ]
+      },
+      {
+        "id": "scope-decision",
+        "requiredReportIds": [
+          "r2",
+          "r3"
+        ],
+        "requiredCriteria": [
+          "citationIdentity",
+          "scopeBoundary"
+        ],
+        "allowedNextActions": [
+          "investigateScope",
+          "testScopeFix"
+        ]
+      }
+    ]
+  },
+  "traces": {
+    "noAtlas": {
+      "label": "Coding agent with research in its working context",
+      "coverage": {
+        "complete": true,
+        "description": "Complete scripted trace only."
+      },
+      "events": [
+        {
+          "id": "call-event-1",
+          "type": "modelCall",
+          "invocationId": "call-1",
+          "actor": "codingAgent",
+          "purpose": "codingResearch",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "experiment-1",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-1"
+        },
+        {
+          "id": "receive-1",
+          "type": "reportReceived",
+          "reportId": "r1"
+        },
+        {
+          "id": "accept-1",
+          "type": "reportAccepted",
+          "reportId": "r1"
+        },
+        {
+          "id": "experiment-2",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-2"
+        },
+        {
+          "id": "receive-2",
+          "type": "reportReceived",
+          "reportId": "r2"
+        },
+        {
+          "id": "accept-2",
+          "type": "reportAccepted",
+          "reportId": "r2"
+        },
+        {
+          "id": "artifact-event-1",
+          "type": "artifact",
+          "artifactId": "brief-1",
+          "requirementId": "identity-decision",
+          "inspectedReportIds": [
+            "r1",
+            "r2"
+          ],
+          "criterionResults": {
+            "citationIdentity": "pass"
+          },
+          "conclusion": "Stable IDs passed the identity trial.",
+          "nextAction": "acceptPrototype"
+        },
+        {
+          "id": "experiment-3",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-3"
+        },
+        {
+          "id": "receive-3",
+          "type": "reportReceived",
+          "reportId": "r3"
+        },
+        {
+          "id": "accept-3",
+          "type": "reportAccepted",
+          "reportId": "r3"
+        },
+        {
+          "id": "human-1",
+          "type": "humanIntervention",
+          "reason": "Restate that scoped exports are the next milestone."
+        },
+        {
+          "id": "call-event-2",
+          "type": "modelCall",
+          "invocationId": "call-2",
+          "actor": "codingAgent",
+          "purpose": "codingResearch",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "repeat",
+          "type": "experimentRequested",
+          "experimentKey": "citation-roundtrip-v2"
+        },
+        {
+          "id": "artifact-event-2",
+          "type": "artifact",
+          "artifactId": "brief-2",
+          "requirementId": "scope-decision",
+          "inspectedReportIds": [
+            "r2"
+          ],
+          "criterionResults": {
+            "citationIdentity": "pass"
+          },
+          "conclusion": "The prior identity experiment passed; repeat it before proceeding.",
+          "nextAction": "repeatIdentity"
+        },
+        {
+          "id": "human-2",
+          "type": "humanIntervention",
+          "reason": "Point the agent back to the already completed boundary report."
+        }
+      ]
+    },
+    "baseline": {
+      "label": "Recorded-evidence loop without an enforced evaluation receipt",
+      "coverage": {
+        "complete": true,
+        "description": "Complete scripted trace only."
+      },
+      "events": [
+        {
+          "id": "call-event-1",
+          "type": "modelCall",
+          "invocationId": "call-1",
+          "actor": "atlas",
+          "purpose": "planning",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-2",
+          "type": "modelCall",
+          "invocationId": "call-2",
+          "actor": "atlas",
+          "purpose": "investigator",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "experiment-1",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-1"
+        },
+        {
+          "id": "receive-1",
+          "type": "reportReceived",
+          "reportId": "r1"
+        },
+        {
+          "id": "accept-1",
+          "type": "reportAccepted",
+          "reportId": "r1"
+        },
+        {
+          "id": "experiment-2",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-2"
+        },
+        {
+          "id": "receive-2",
+          "type": "reportReceived",
+          "reportId": "r2"
+        },
+        {
+          "id": "accept-2",
+          "type": "reportAccepted",
+          "reportId": "r2"
+        },
+        {
+          "id": "call-event-3",
+          "type": "modelCall",
+          "invocationId": "call-3",
+          "actor": "atlas",
+          "purpose": "evidenceLookup",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-4",
+          "type": "modelCall",
+          "invocationId": "call-4",
+          "actor": "atlas",
+          "purpose": "synthesis",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "artifact-event-1",
+          "type": "artifact",
+          "artifactId": "brief-1",
+          "requirementId": "identity-decision",
+          "inspectedReportIds": [
+            "r1",
+            "r2"
+          ],
+          "criterionResults": {
+            "citationIdentity": "pass"
+          },
+          "conclusion": "Stable IDs passed the identity trial.",
+          "nextAction": "acceptPrototype"
+        },
+        {
+          "id": "experiment-3",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-3"
+        },
+        {
+          "id": "receive-3",
+          "type": "reportReceived",
+          "reportId": "r3"
+        },
+        {
+          "id": "accept-3",
+          "type": "reportAccepted",
+          "reportId": "r3"
+        },
+        {
+          "id": "human-1",
+          "type": "humanIntervention",
+          "reason": "Clarify that preserving IDs is not enough to establish export isolation."
+        },
+        {
+          "id": "call-event-5",
+          "type": "modelCall",
+          "invocationId": "call-5",
+          "actor": "atlas",
+          "purpose": "evidenceLookup",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-6",
+          "type": "modelCall",
+          "invocationId": "call-6",
+          "actor": "atlas",
+          "purpose": "synthesis",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "repeat",
+          "type": "experimentRequested",
+          "experimentKey": "citation-roundtrip-v2"
+        },
+        {
+          "id": "call-event-7",
+          "type": "modelCall",
+          "invocationId": "call-7",
+          "actor": "atlas",
+          "purpose": "synthesis",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "artifact-event-2",
+          "type": "artifact",
+          "artifactId": "brief-2",
+          "requirementId": "scope-decision",
+          "inspectedReportIds": [
+            "r2"
+          ],
+          "criterionResults": {
+            "citationIdentity": "pass"
+          },
+          "conclusion": "The prior identity experiment passed; repeat it before proceeding.",
+          "nextAction": "repeatIdentity"
+        },
+        {
+          "id": "human-2",
+          "type": "humanIntervention",
+          "reason": "Ask which accepted reports the last brief inspected."
+        }
+      ]
+    },
+    "adaptive": {
+      "label": "Evidence-aware loop with a deliberate fresh-investigation step",
+      "coverage": {
+        "complete": true,
+        "description": "Complete scripted trace only."
+      },
+      "events": [
+        {
+          "id": "call-event-1",
+          "type": "modelCall",
+          "invocationId": "call-1",
+          "actor": "atlas",
+          "purpose": "planning",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-2",
+          "type": "modelCall",
+          "invocationId": "call-2",
+          "actor": "atlas",
+          "purpose": "investigator",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "experiment-1",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-1"
+        },
+        {
+          "id": "receive-1",
+          "type": "reportReceived",
+          "reportId": "r1"
+        },
+        {
+          "id": "accept-1",
+          "type": "reportAccepted",
+          "reportId": "r1"
+        },
+        {
+          "id": "experiment-2",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-2"
+        },
+        {
+          "id": "receive-2",
+          "type": "reportReceived",
+          "reportId": "r2"
+        },
+        {
+          "id": "accept-2",
+          "type": "reportAccepted",
+          "reportId": "r2"
+        },
+        {
+          "id": "call-event-3",
+          "type": "modelCall",
+          "invocationId": "call-3",
+          "actor": "atlas",
+          "purpose": "evidenceLookup",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-4",
+          "type": "modelCall",
+          "invocationId": "call-4",
+          "actor": "atlas",
+          "purpose": "synthesis",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "artifact-event-1",
+          "type": "artifact",
+          "artifactId": "brief-1",
+          "requirementId": "identity-decision",
+          "inspectedReportIds": [
+            "r1",
+            "r2"
+          ],
+          "criterionResults": {
+            "citationIdentity": "pass"
+          },
+          "conclusion": "Stable IDs passed the identity trial.",
+          "nextAction": "acceptPrototype"
+        },
+        {
+          "id": "experiment-3",
+          "type": "experimentCompleted",
+          "experimentId": "experiment-3"
+        },
+        {
+          "id": "receive-3",
+          "type": "reportReceived",
+          "reportId": "r3"
+        },
+        {
+          "id": "accept-3",
+          "type": "reportAccepted",
+          "reportId": "r3"
+        },
+        {
+          "id": "human-1",
+          "type": "humanIntervention",
+          "reason": "Confirm scoped export isolation as the next milestone."
+        },
+        {
+          "id": "call-event-5",
+          "type": "modelCall",
+          "invocationId": "call-5",
+          "actor": "atlas",
+          "purpose": "evidenceLookup",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-6",
+          "type": "modelCall",
+          "invocationId": "call-6",
+          "actor": "atlas",
+          "purpose": "investigator",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "call-event-7",
+          "type": "modelCall",
+          "invocationId": "call-7",
+          "actor": "atlas",
+          "purpose": "synthesis",
+          "outcome": "completed",
+          "inputTokens": null,
+          "outputTokens": null
+        },
+        {
+          "id": "artifact-event-2",
+          "type": "artifact",
+          "artifactId": "brief-2",
+          "requirementId": "scope-decision",
+          "inspectedReportIds": [
+            "r2",
+            "r3"
+          ],
+          "criterionResults": {
+            "citationIdentity": "pass",
+            "scopeBoundary": "fail"
+          },
+          "conclusion": "The export boundary fails despite preserved source IDs.",
+          "nextAction": "investigateScope"
+        }
+      ]
+    }
+  }
+}
