@@ -131,6 +131,9 @@ internal static class CampaignBackupValidation
             task.Id = map(task.Id); task.CampaignId = map(task.CampaignId); task.ScopeId = map(task.ScopeId); task.NodeId = map(task.NodeId);
             task.FindingIds = task.FindingIds.Select(map).ToArray(); task.SourceIds = task.SourceIds.Select(map).ToArray();
             task.ReusedFindingIds = task.ReusedFindingIds.Select(map).ToArray(); task.ReusedSourceIds = task.ReusedSourceIds.Select(map).ToArray();
+            // These hashes describe the source database's identity and evidence revisions.
+            // Keep portable receipts, but never carry an execution cache across a restore.
+            task.ReuseKey = ""; task.ResultKey = "";
             if (task.Status == "running") { task.Status = "failed"; task.CompletedAt = DateTime.UtcNow; task.Error = "Restored interrupted work without retrying a paid call."; }
         }
         foreach (var item in data.CampaignEvents)

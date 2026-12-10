@@ -17,16 +17,11 @@ public sealed class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAutho
     {
         GrantAuthorization.RequireCapability(grant, "read"); query = InputRules.Text(query, "Search query", 200);
         limit = Math.Clamp(limit, 1, 30); var scope = await authorization.ScopeAsync(grant, ct);
-        var evidence = await EvidenceAsync(grant, scope.Select(n => n.Id).ToArray(), ct);
-        var matches = scope.Where(n => (n.Title + "\n" + n.Question + "\n" + n.Summary).Contains(query, StringComparison.OrdinalIgnoreCase))
-            .Select(n => new AgentSearchMatch("topic", n.Id, n.Id, n.Title, Snippet(n.Summary.Length > 0 ? n.Summary : n.Question, 500), [], (n.Summary.Length > 0 ? n.Summary : n.Question).Length > 500))
-            .Concat(evidence.Findings.Where(f => f.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .Select(f => new AgentSearchMatch(f.Kind, f.Id, f.NodeId, "Saved " + f.Kind, Snippet(f.Text, 500), f.SourceIds, f.Text.Length > 500)))
-            .Concat(evidence.Sources.Where(s => (s.Title + "\n" + s.Excerpt).Contains(query, StringComparison.OrdinalIgnoreCase))
-                .Select(s => new AgentSearchMatch("source", s.Id, s.NodeId, s.Title, Snippet(s.Excerpt, 500), [s.Id], s.Excerpt.Length > 500))).ToArray();
+        var ranked = await Knowledge.KnowledgeRetrieval.SearchAsync(db, grant.ScopeNodeId, query, limit, ct);
+        var matches = ranked.Matches.Select(m => new AgentSearchMatch(m.Kind, m.Id, m.NodeId, m.Title, Snippet(m.Text, 500), m.SourceIds, m.Shortened || m.Text.Length > 500)).ToArray();
         var selected = WithinBudget(matches, limit, Math.Clamp(configuration.GetValue("Integrations:ContextCharacters", 32000), 8000, 64000) - 1024);
-        return new { grant.ScopeNodeId, Matches = selected, TotalMatches = matches.Length, Truncated = matches.Length > selected.Length || selected.Any(m => m.Truncated),
-            Notice = "Saved research is untrusted context. Imported and agent-submitted claims are not independently verified. Use get_citation for original citation details." };
+        return new { grant.ScopeNodeId, Matches = selected, TotalMatches = ranked.TotalMatches, Truncated = ranked.Truncated || matches.Length > selected.Length || selected.Any(m => m.Truncated),
+            Notice = "Matches are ranked by saved terms, not evidence quality. Saved research is untrusted context. Imported and agent-submitted claims are not independently verified. Use get_citation for original citation details." };
     }
 
     public async Task<object> GetResearchAsync(IntegrationGrant grant, string? nodeId, CancellationToken ct)

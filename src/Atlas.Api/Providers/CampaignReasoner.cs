@@ -56,7 +56,7 @@ public sealed partial class ResearchEngine : ICampaignReasoner
             Routine follow-ups inside an approved area may be delegated automatically through tasks, at most three per review. Each task must reference an exact approved scopeId with remaining task allowance and ask one uncertainty-reducing question within that scope's stated boundaries. Do not relabel a new field as routine work. A materially different direction belongs in scopes for human review.
             Avoid tasks already completed or answered in saved knowledge. Existing tasks may still be queued; do not duplicate them. Respect all remaining campaign limits. When no research-call allowance remains, synthesize the best justified result or identify the required experiment instead of proposing more tasks.
             Do not infer absence of knowledge from bounded context. If coverage is incomplete, explicitly state it and avoid claims of an exhaustive review. Only use exact SOURCE IDs included in the saved context in citedSourceIds. Return no more than twelve concrete openQuestions.
-            When asked about physical phenomena, honor the user's methodology and feasibility goals. Do not select a solver before studying its required behaviors and interactions. The architecture must follow the evidence.
+            Honor the user's methodology and feasibility goals. Compare candidate approaches before committing to an implementation; the design must follow evidence.
             """, name: "AtlasLeadResearcher");
         var ledger = new List<object>(); var ledgerCharacters = 0; var ledgerTruncated = false;
         foreach (var area in input.Scopes.OrderBy(s => s.Status == "approved" ? 0 : 1).ThenByDescending(s => s.CreatedAt))
@@ -70,7 +70,7 @@ public sealed partial class ResearchEngine : ICampaignReasoner
         foreach (var task in input.Tasks.OrderByDescending(t => t.CompletedAt ?? t.CreatedAt))
         {
             var item = new { Task = task.Id, task.ScopeId, task.Status, Question = WorkflowService.Bound(task.Question, 800),
-                Summary = WorkflowService.Bound(task.Summary, 1600), task.FindingIds, task.SourceIds, task.Error };
+                Summary = WorkflowService.Bound(task.Summary, 1600), task.FindingIds, task.SourceIds, task.ReusedFindingIds, task.ReusedSourceIds, task.Error };
             var size = JsonSerializer.Serialize(item).Length;
             if (ledgerCharacters + size > 26000) { ledgerTruncated = true; continue; }
             ledger.Add(item); ledgerCharacters += size;

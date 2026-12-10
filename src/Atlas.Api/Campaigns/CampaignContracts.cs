@@ -76,6 +76,8 @@ public sealed class CampaignTask
     public string Title { get; set; } = "";
     public string Question { get; set; } = "";
     public string QuestionKey { get; set; } = "";
+    public string ReuseKey { get; set; } = "";
+    public string ResultKey { get; set; } = "";
     public string Status { get; set; } = "queued";
     public string Summary { get; set; } = "";
     public string[] FindingIds { get; set; } = [];

@@ -99,13 +99,14 @@ public sealed class ResearchWorker(IServiceScopeFactory scopes, WorkRuntime runt
             if (job.Status != "running") return;
             var node = await db.Nodes.AsNoTracking().FirstAsync(n => n.Id == job.NodeId, cancellation.Token);
             var workspace = await db.Workspaces.AsNoTracking().SingleAsync(w => w.Id == node.WorkspaceId, cancellation.Token);
-            var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildAsync(node.Id, cancellation.Token);
+            var focus = job.Kind == "assessment" && job.GoalId is not null
+                ? await db.ResearchGoals.Where(g => g.Id == job.GoalId && g.WorkspaceId == node.WorkspaceId).Select(g => g.Objective).SingleAsync(cancellation.Token)
+                : node.Question;
+            var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForQuestionAsync(node.Id, focus, cancellation.Token);
             var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
             if (job.Kind == "assessment")
             {
-                var objective = job.GoalId is null ? node.Question : await db.ResearchGoals.Where(g => g.Id == job.GoalId && g.WorkspaceId == node.WorkspaceId)
-                    .Select(g => g.Objective).SingleAsync(cancellation.Token);
-                var assessment = await engine.AssessAsync(new(node.Title, objective, workspace.Instructions, context.Text), cancellation.Token);
+                var assessment = await engine.AssessAsync(new(node.Title, focus, workspace.Instructions, context.Text), cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 await CompleteAssessmentAsync(jobId, assessment, context, cancellation.Token);
             }

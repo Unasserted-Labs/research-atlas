@@ -52,6 +52,11 @@ public record ScopeContext(string[] NodeIds, string[] AncestorIds, int FindingCo
 
 public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits)
 {
+    public Task<ScopeContext> BuildForQuestionAsync(string nodeId, string question, CancellationToken ct, bool includeRelated = false) =>
+        Knowledge.KnowledgeRetrieval.BuildAsync(db, limits, nodeId, question, ct, includeRelated);
+    public Task<ScopeContext> BuildForScopesAsync(IReadOnlyList<string> nodeIds, string question, CancellationToken ct, bool includeRelated = false, int? characterBudget = null) =>
+        Knowledge.KnowledgeRetrieval.BuildManyAsync(db, limits, nodeIds, question, ct, includeRelated, characterBudget);
+
     public async Task<ScopeContext> BuildAsync(string nodeId, CancellationToken ct, bool includeRelated = false)
     {
         var owner = await db.Nodes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == nodeId, ct) ?? throw AtlasProblem.NotFound("Research topic");
