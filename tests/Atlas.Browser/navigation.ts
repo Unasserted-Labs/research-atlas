@@ -25,6 +25,7 @@ export async function dataAction(page: Page, label: string) {
   await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
 }
 export async function showMapChat(page: Page) {
+  await expect(page.getByRole('button', { name: /^(Show|Hide) chat beside map$/ })).toBeVisible();
   const show = page.getByRole('button', { name: 'Show chat beside map', exact: true });
   if (await show.isVisible()) await show.click();
   await expect(page.locator('#research-chat-panel')).toBeVisible();
