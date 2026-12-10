@@ -7,6 +7,9 @@ test.use({ timezoneId: 'America/Phoenix' });
 test('preserve oversized research documents, disclose reply context, and retain unsent drafts', async ({ page, request }) => {
   test.setTimeout(90000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  const originalSettings = await (await request.get('/api/settings')).json();
+  expect((await request.patch('/api/settings', {data:{expectedVersion:originalSettings.version,context:{...originalSettings.context,inputTokenLimit:16384,modelContextTokens:null,modelContextModel:null}}})).ok()).toBe(true);
+  try {
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Long research handoffs', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
@@ -50,6 +53,10 @@ test('preserve oversized research documents, disclose reply context, and retain 
   expect(state.jobs).toHaveLength(0); expect(state.nodes).toHaveLength(1);
   expect(await (await request.get('/api/campaigns', { headers })).json()).toHaveLength(0);
   expect(errors).toEqual([]);
+  } finally {
+    const current=await(await request.get('/api/settings')).json();
+    expect((await request.patch('/api/settings',{data:{expectedVersion:current.version,context:originalSettings.context}})).ok()).toBe(true);
+  }
 });
 
 test('start a long objective from chat verbatim without truncating oversized drafts', async ({ page, request }) => {
