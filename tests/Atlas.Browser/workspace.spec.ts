@@ -507,8 +507,7 @@ test('focus chat preserves its scope, draft, history, reading position, and mobi
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: 'Focused reading' }).click();
   await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: 'Evidence quality', exact: true }).click();
-  await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Open chat: Evidence quality', exact: true }).click();
   await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await expect(page.locator('.chat-message')).toHaveCount(8);
   const composer = page.getByRole('textbox', { name: 'Ask about Evidence quality', exact: true });
