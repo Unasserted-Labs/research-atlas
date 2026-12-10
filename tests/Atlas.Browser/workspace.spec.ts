@@ -17,8 +17,13 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
     await page.getByLabel('Workspace name', { exact: true }).fill('Agentic Research Lab');
     await page.getByLabel('Research instructions', { exact: true }).fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
   }
+  const creationResponse = page.waitForResponse(response => response.request().method() === 'POST'
+    && ['/api/setup', '/api/workspaces'].includes(new URL(response.url()).pathname));
   await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
-  const workspace = (await (await request.get('/api/workspaces')).json()).find((item: any) => item.name === 'Agentic Research Lab');
+  const created = await creationResponse;
+  expect(created.ok()).toBeTruthy();
+  const creation = await created.json();
+  const workspace = creation.workspace ?? creation;
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const scopedGet = (url: string) => request.get(url, { headers });
   await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
