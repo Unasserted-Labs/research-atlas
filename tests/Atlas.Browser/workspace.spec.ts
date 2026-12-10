@@ -82,10 +82,10 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   expect(messages[1].scopeNodeIds).toContain(child.id);
   expect(messages[1].scopeNodeIds).not.toContain(topic.id);
   await page.reload();
-  await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toBeVisible();
+  await expect(page.locator('.chat-message').getByText('What evidence belongs to this branch?', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
-  await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.chat-message').getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
   const beforeChatProposal = await (await scopedGet('/api/state')).json();
   await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
