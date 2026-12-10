@@ -23,6 +23,8 @@ jobs:
           cache-dependency-path: src/Atlas.Web/package-lock.json
       - run: dotnet restore tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj --locked-mode
       - run: dotnet test tests/Atlas.Api.Tests/Atlas.Api.Tests.csproj --no-restore --configuration Release
+      - name: Validate offline research replay metrics
+        run: python3 -m unittest discover -s tests/replay -p 'test_*.py' -v
       - run: npm ci
         working-directory: src/Atlas.Web
       - run: npm run build
