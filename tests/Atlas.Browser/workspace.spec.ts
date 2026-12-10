@@ -313,7 +313,7 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await expect(navigation.getByRole('button', { name: 'Retrieval latency', exact: true })).toHaveCount(0);
   await expect(page.getByText('What did this experiment establish?', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
-  await page.locator('.workspace-list-select').filter({ hasText: 'Research lab' }).click();
+  await page.locator('.workspace-list-select').filter({ has: page.getByText('Research lab', { exact: true }) }).click();
   await expect(page.getByRole('heading', { name: 'Retrieval latency', exact: true })).toBeVisible();
   await expect(page.getByText('What did this experiment establish?', { exact: true })).toBeVisible();
   await page.reload();
