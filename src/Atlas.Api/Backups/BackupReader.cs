@@ -21,11 +21,23 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is not (1 or 2)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 and 2.");
+            if (version is not (1 or 2 or 3)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1, 2, and 3.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
             var workspace = workspaceJson.Deserialize<Workspace>(Json) ?? throw AtlasProblem.Invalid("The backup has no workspace.");
+            if (version == 3)
+            {
+                Required(value, "goals"); Required(value, "activities"); Required(value, "goalLinks");
+                foreach (var job in Array(state, "jobs")) RequireFields(job, "kind", "goalId", "originMessageId", "originConversationNodeId", "proposalId", "newFindingIds", "newSourceIds", "newNodeIds", "proposalIds", "reusedFindingIds", "reusedSourceIds", "reusedNodeIds", "reusedProposalIds");
+                foreach (var proposal in Array(state, "proposals")) RequireFields(proposal, "goalId", "originMessageId", "originConversationNodeId", "originJobId", "originRequestId");
+                foreach (var message in Array(value, "messages")) RequireFields(message, "goalId", "replyToMessageId", "clientRequestId", "responseStatus");
+                foreach (var import in Array(value, "imports"))
+                {
+                    Required(import, "instructionsHash");
+                    RequireFields(Required(import, "detail"), "instructions", "instructionsVersion", "instructionsHistory");
+                }
+            }
             var nodeValues = Required(state, "nodes").EnumerateArray().ToArray();
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
@@ -39,6 +51,8 @@ internal static class BackupReader
                 Proposals = Records<Proposal>(Array(state, "proposals")), Jobs = Records<ResearchJob>(Array(state, "jobs")),
                 Messages = Records<ChatMessage>(Array(value, "messages")),
                 Calls = Records<ModelCall>(Array(value, "calls")),
+                Goals = Records<ResearchGoal>(Array(value, "goals")), Activities = Records<ResearchActivity>(Array(value, "activities")),
+                GoalLinks = Records<GoalProposalLink>(Array(value, "goalLinks")),
                 Relations = Records<NodeRelation>(Array(value, "relations")),
                 EvidenceLinks = Records<EvidenceLink>(Array(value, "evidenceLinks")),
                 TreeChanges = Records<TreeChange>(Array(value, "treeChanges")),
@@ -52,6 +66,7 @@ internal static class BackupReader
             workspace.Name = InputRules.Text(name ?? defaultName, "Restored workspace name", 120);
             snapshot.Warnings.Add("Restoration creates a separate workspace and consistently assigns new IDs. Existing workspaces are unchanged.");
             snapshot.Warnings.Add("Saved evidence and source labels are preserved as supplied; restoration does not independently verify claims or retrieve URLs.");
+            if (snapshot.Jobs.Any(j => j.GoalId is null)) snapshot.Warnings.Add("Some historical research runs have no detailed causal provenance. Their origins and new/reused result IDs are preserved as unknown, not reconstructed.");
             if (version == 1) snapshot.Warnings.Add("Format 1 did not export model-request reservations or structural history. Those records cannot be reconstructed from this file.");
             if (snapshot.Jobs.Any(j => j.Status is "queued" or "running") || snapshot.Imports.Any(i => i.Status is "queued" or "analyzing")
                 || snapshot.OrganizationPreviews.Any(p => p.Status is "queued" or "analyzing" or "ready"))
@@ -76,10 +91,16 @@ internal static class BackupReader
             throw AtlasProblem.Invalid("An embedded Markdown document does not match its saved content hash.");
         if (detail.LineCount != validated.Lines || detail.CharacterCount != markdown.Length)
             throw AtlasProblem.Invalid("An embedded Markdown document has inconsistent line or character counts.");
+        var instructions = InputRules.Text(detail.Instructions, "Import instructions", 8000, false);
+        var instructionHash = ImportApplication.HashInstructions(instructions);
+        if (item.TryGetProperty("instructionsHash", out var suppliedHash) && suppliedHash.GetString() != instructionHash)
+            throw AtlasProblem.Invalid("Import instructions do not match their saved instruction hash.");
         return new MarkdownImport
         {
             Id = detail.Id, TargetNodeId = detail.TargetNodeId, FileName = ImportRules.ValidateFileName(detail.FileName),
             Markdown = markdown, ContentHash = validated.Hash, Status = detail.Status, Provider = detail.Provider,
+            Instructions = instructions, InstructionsHash = instructionHash, InstructionsVersion = detail.InstructionsVersion,
+            InstructionsHistoryJson = JsonSerializer.Serialize(detail.InstructionsHistory ?? [], Json),
             Model = detail.Model, Attempt = item.TryGetProperty("attempt", out var attempt) ? attempt.GetInt32() : 1,
             CompletedSteps = detail.CompletedSteps, TotalSteps = detail.TotalSteps, CharacterCount = detail.CharacterCount,
             LineCount = detail.LineCount, CreatedAt = detail.CreatedAt, UpdatedAt = detail.UpdatedAt, Error = detail.Error,
@@ -92,7 +113,8 @@ internal static class BackupReader
         if (data.Nodes.Count is < 1 || data.Nodes.Count > limits.MaxNodes)
             throw AtlasProblem.Invalid($"The backup must contain between 1 and {limits.MaxNodes} research nodes under the configured workspace limit.");
         if (data.Counts.Findings > 50_000 || data.Counts.Sources > 50_000 || data.Messages.Count > 50_000
-            || data.Imports.Count > 1_000 || data.TreeChanges.Count > 10_000 || data.OrganizationPreviews.Count > 10_000)
+            || data.Imports.Count > 1_000 || data.TreeChanges.Count > 10_000 || data.OrganizationPreviews.Count > 10_000
+            || data.Goals.Count > 50_000 || data.Activities.Count > 200_000 || data.GoalLinks.Count > 200_000)
             throw AtlasProblem.Invalid("The backup exceeds the supported record limits. Restore a smaller workspace.");
         InputRules.Text(data.Workspace.Name, "Workspace name", 120);
         if (data.Workspace.StructureVersion < 0 || data.Workspace.StructureVersion == long.MaxValue)
@@ -108,7 +130,8 @@ internal static class BackupReader
         foreach (var node in data.Nodes) { Unique(node.Id); foreach (var finding in node.Findings) Unique(finding.Id); foreach (var source in node.Sources) Unique(source.Id); }
         foreach (var id in data.Proposals.Select(p => p.Id).Concat(data.Jobs.Select(j => j.Id)).Concat(data.Messages.Select(m => m.Id))
             .Concat(data.Imports.Select(i => i.Id)).Concat(data.Calls.Select(c => c.Id)).Concat(data.Relations.Select(r => r.Id))
-            .Concat(data.EvidenceLinks.Select(l => l.Id)).Concat(data.TreeChanges.Select(h => h.Id)).Concat(data.OrganizationPreviews.Select(p => p.Id))) Unique(id);
+            .Concat(data.EvidenceLinks.Select(l => l.Id)).Concat(data.TreeChanges.Select(h => h.Id)).Concat(data.OrganizationPreviews.Select(p => p.Id))
+            .Concat(data.Goals.Select(g => g.Id)).Concat(data.Activities.Select(a => a.Id)).Concat(data.GoalLinks.Select(l => l.Id))) Unique(id);
         var nodes = data.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(data.Workspace.RootNodeId) || !nodes.TryGetValue(data.Workspace.RootNodeId, out var root) || root.ParentId is not null || root.Kind != "workspace"
             || data.Nodes.Count(n => n.ParentId is null || n.Kind == "workspace") != 1)
@@ -198,7 +221,7 @@ internal static class BackupReader
             }
             else if (item.Status is "ready" or "applied") throw AtlasProblem.Invalid("A ready or applied import is missing its analysis plan.");
         }
-        if (data.Imports.GroupBy(i => (i.TargetNodeId, i.ContentHash)).Any(g => g.Count() > 1)) throw AtlasProblem.Invalid("The backup repeats the same imported source under one target.");
+        if (data.Imports.GroupBy(i => (i.TargetNodeId, i.ContentHash, i.InstructionsHash)).Any(g => g.Count() > 1)) throw AtlasProblem.Invalid("The backup repeats the same imported source under one target.");
         foreach (var item in data.Calls) { NodeId(item.NodeId); NodeId(item.BudgetRootId); InputRules.Text(item.Kind, "Model request kind", 120); }
         foreach (var item in data.Relations)
         {
@@ -237,6 +260,14 @@ internal static class BackupReader
             if (item.HistoryId is not null && !historyIds.Contains(item.HistoryId)) throw AtlasProblem.Invalid("An organization preview refers to missing structural history.");
             if (item.PlanJson is not null) using (JsonDocument.Parse(item.PlanJson)) { }
         }
+        WorkflowBackupValidation.Validate(data);
+    }
+
+    private static void RequireFields(JsonElement item, params string[] fields)
+    {
+        foreach (var field in fields)
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(field, out _))
+                throw AtlasProblem.Invalid($"The format-3 backup is missing workflow field '{field}'.");
     }
 
     private static JsonElement Required(JsonElement item, string property) => item.ValueKind == JsonValueKind.Object

@@ -1,4 +1,4 @@
-# V0.2 design decisions
+# Architecture and design decisions
 
 ## Separate hierarchy, evidence, and conversations
 
@@ -38,6 +38,16 @@ Agents return structured proposals. They have no tool that approves or creates a
 
 A user can explicitly create a node and authorize its initial research job in one action. That action is distinct from an agent suggesting new work.
 
+## Goals and durable conversation activity
+
+`ResearchGoal` retains the objective, originating scope/user message, and optional request/import IDs. Proposals and jobs preserve their canonical origin. `GoalProposalLink` associates additional objectives with reused pending proposals; successful runs propagate those associations to their follow-ups. This preserves later causal branches without rewriting the original provenance or relying on today's tree structure. `ResearchActivity` stores a delivery to the target, its parent scopes, and every linked originating conversation. It is status/synthesis metadata, never a finding.
+
+The job result contains exact new and reused finding/source/node/proposal IDs. New evidence records retain their originating job ID; reused rows retain their earlier provenance. Evidence, run completion, pending proposals, goal links, and completion receipts commit together. Delivery never invokes a model. Per-conversation activity reads are a recent 200-row window; goal details and exports retain the full records.
+
+A root or topic assessment is an explicit queued job of kind `assessment`. It makes one no-search model call over bounded saved context, saves a summary and optional ranked proposals, and creates no findings or new research nodes. It does not overwrite existing summaries. Provider output can nominate an existing conceptual parent only within the active selected subtree. The context includes category/parent IDs, so useful follow-ups can remain under existing concepts. Truncation is disclosed in the saved assessment. See [research workflow](research-workflow.md).
+
+Chat request IDs bind an intentional submission to its content and related-scope choice. Duplicate completed requests return the existing answer; pending/failed duplicates require an explicit new request ID. A failed response transaction clears staged model output and marks only the saved user request failed. Startup marks interrupted pending messages failed before accepting HTTP requests, without replaying them. Historical runs lacking causal details retain empty origins/results rather than inferred provenance.
+
 ## Durable execution with bounded concurrency
 
 Jobs are stored before worker execution. The worker claims queued work, resolves the owning workspace, reserves the original root-topic model-request allowance, and marks the node researching. Each model response is validated before findings, sources, proposals, summary, and completion state commit together. The cancellation endpoint and completion path share the write gate, so cancellation wins over a late model result.
@@ -48,7 +58,7 @@ One process owns the execution and mutation gates. This is deliberate V0 scope, 
 
 ## Provider integrity
 
-Provider selection is explicit. A queued job records its provider, and changes are blocked while research, imports, organization analysis, or executing model calls are active across workspaces. A chat waiting for a scope/execution gate rechecks the submitted provider/model before any budget reservation or saved user message. The OAuth callback only clears a pause and cannot change billing selection.
+Provider selection is explicit. A queued job records its provider and model, and changes are blocked while research, imports, organization analysis, or executing model calls are active across workspaces. A chat waiting for a scope/execution gate rechecks the submitted provider/model before any budget reservation or saved user message. The OAuth callback only clears a pause and cannot change billing selection.
 
 Microsoft Agent Framework consumes a small `IChatClient` implementation so both API-key and subscription inference use the same agent API while the application retains precise control over the Responses wire contract. The subscription path sends streamed, stateless requests and reads through terminal completion. Failed/incomplete/disconnected streams commit no partial research.
 
@@ -62,7 +72,7 @@ Research topic hierarchy and graph database revisions are separate concepts. In 
 
 ## Importing a research handoff
 
-An immutable `MarkdownImport` belongs to a selected topic and stores the exact original text, SHA-256 content hash, provider/model, attempt, progress, draft plan, and accepted topic IDs. The import worker organizes material without changing the accepted research tree. Analysis uses the same execution gate and request budget as research and chat, but supplies no web-search tools. Each request reserves its allowance before contacting the model. Cancellation, retry, and completion use status and attempt guards under the write gate so an old attempt cannot publish a late result.
+An immutable `MarkdownImport` belongs to a selected topic and stores the exact original text, SHA-256 content hash, provider/model, attempt, progress, draft plan, and accepted topic IDs. User-supplied import instructions are separate trusted preferences, with their own normalized hash, version, and retry history. Deduplication uses target, original content hash, and instruction hash; original source text is never modified by revised instructions. The import worker organizes material without changing the accepted research tree. Analysis uses the same execution gate and request budget as research and chat, but supplies no web-search tools. Each request reserves its allowance before contacting the model. Cancellation, retry, and completion use status and attempt guards under the write gate so an old attempt cannot publish a late result.
 
 Live analysis processes every source chunk with line labels and proposes a concept taxonomy. Experiments, benchmarks, papers, decisions, and other artifacts remain attached notes. Later chunks see known topic paths; reconciliation can merge or regroup proposed concepts while deterministic application code retains their evidence. Existing-scope notes are supplied as a bounded sample with explicit truncation information. Explicit source follow-ups and inferred research gaps carry distinct origins, rationales, and original line references. The planner validates source ranges, URLs against their actual cited lines, existing-topic scope, and output limits. Demo organization uses local headings and conservative explicit markers instead of model calls.
 
@@ -82,7 +92,7 @@ Review selects which changes to apply. A stale structure version rejects applica
 
 ## Backup compatibility and startup upgrades
 
-Format-2 export captures one workspace, including archived research, messages/citations, original Markdown/plans, request reservations, associations, structural history, and organization previews. Credentials remain excluded. Validation accepts format 1 and format 2 and checks IDs, ownership, hierarchy/archive consistency, references, hashes, provenance ranges, execution states, active-association duplication, and configured limits before any writes.
+Format-3 export captures one workspace, including archived research, messages/citations, original Markdown/plans and instruction versions, goals/shared-goal links, exact run results and activity deliveries, request reservations, associations, structural history, and organization previews. Credentials remain excluded. Validation accepts formats 1, 2, and 3 and checks IDs, ownership, hierarchy/archive consistency, references, hashes, provenance ranges, execution states, active-association duplication, and configured limits before any writes.
 
 Restore always creates a new workspace. IDs and structured references are remapped consistently. Existing workspaces stay intact. Unfinished jobs/imports become failed; organization drafts require regeneration. Historical audit records remain available for inspection but cannot undo across the restore boundary. Format 1 cannot reconstruct request reservations or history its exporter never included.
 

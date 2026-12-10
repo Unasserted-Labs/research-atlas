@@ -1,4 +1,4 @@
-import type { AppState, ChatMessage, DecisionResponse, ResearchJob, ResearchNode, Scope, Workspace } from './types';
+import type { AppState, ChatMessage, DecisionResponse, ResearchActivity, ResearchJob, ResearchNode, Scope, Workspace } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = 'ApiError'; }
@@ -25,9 +25,11 @@ export const api = {
   createNode: (body: { parentId: string; title: string; question: string; runResearch: boolean; category?: string }) => post<ResearchNode>('/nodes', body),
   editNode: (id: string, body: {title: string; question: string; category?: string; expectedVersion?: number}) => request<ResearchNode>(`/nodes/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   messages: (id: string, signal?: AbortSignal) => request<ChatMessage[]>(`/nodes/${id}/messages`, { signal }),
-  send: (id: string, content: string, includeRelated = false) => post<{ user: ChatMessage; assistant: ChatMessage }>(`/nodes/${id}/messages`, { content, includeRelated }),
+  send: (id: string, content: string, includeRelated = false, requestId = crypto.randomUUID()) => post<{ user: ChatMessage; assistant: ChatMessage }>(`/nodes/${id}/messages`, { content, includeRelated, requestId }),
   scope: (id: string, signal?: AbortSignal, includeRelated = false) => request<Scope>(`/nodes/${id}/scope?includeRelated=${includeRelated}`, { signal }),
-  research: (id: string) => post<ResearchJob>(`/nodes/${id}/research`),
+  research: (id: string, originConversationNodeId = id, originMessageId?: string) => post<ResearchJob>(`/nodes/${id}/research`, { originConversationNodeId, originMessageId, requestId: crypto.randomUUID() }),
+  assess: (id: string, objective?: string, requestId = crypto.randomUUID()) => post<ResearchJob>(`/nodes/${id}/assess`, { objective, requestId }),
+  activity: (id: string, signal?: AbortSignal) => request<ResearchActivity[]>(`/nodes/${id}/activity`, { signal }),
   decide: (id: string, decision: 'approve' | 'reject' | 'defer' | 'pending') => post<DecisionResponse>(`/proposals/${id}/decision`, { decision }),
   cancel: (id: string) => post<ResearchJob>(`/jobs/${id}/cancel`),
 };

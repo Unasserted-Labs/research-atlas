@@ -1,0 +1,161 @@
+using System.Text.Json;
+using Atlas.Api.Data;
+using Atlas.Api.Hosting;
+using Atlas.Api.Ingestion;
+using Atlas.Api.Research;
+using Atlas.Api.Workspaces;
+using Microsoft.EntityFrameworkCore;
+
+namespace Atlas.Api.Integrations;
+
+/// <summary>Owner-only management and explicit acceptance. This type is never exposed on the agent listener.</summary>
+public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, WorkspaceScope workspaceScope,
+    AgentApiHost listener, AgentApplication requests, ImportApplication imports, IResearchEngine engine)
+{
+    public object Status()
+    {
+        var (command, _) = LocalAppHost.McpCommand();
+        return new { AgentListenerEnabled = listener.Enabled, AgentUrl = listener.Url, ExecutablePath = command,
+            Capabilities = GrantTokens.Capabilities, ListenerError = listener.Error };
+    }
+    public async Task<IReadOnlyList<GrantSummary>> ListGrantsAsync(CancellationToken ct)
+    {
+        var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
+        return (await db.Set<IntegrationGrant>().AsNoTracking().Where(g => g.WorkspaceId == workspace.Id)
+            .OrderByDescending(g => g.CreatedAt).ToListAsync(ct)).Select(GrantTokens.Summary).ToArray();
+    }
+    public async Task<object> CreateGrantAsync(CreateGrantRequest request, CancellationToken ct)
+    {
+        var name = InputRules.Text(request.Name, "Connection name", 120);
+        if (request.Capabilities is null || request.Capabilities.Count == 0 || request.Capabilities.Count > GrantTokens.Capabilities.Count
+            || request.Capabilities.Any(c => !GrantTokens.Capabilities.Contains(c)) || request.Capabilities.Distinct().Count() != request.Capabilities.Count)
+            throw AtlasProblem.Invalid("Choose at least one recognized capability without duplicates.");
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var node = await workspaceScope.RequireNodeAsync(request.ScopeNodeId, ct);
+            if (await db.Set<IntegrationGrant>().CountAsync(g => g.WorkspaceId == node.WorkspaceId && g.RevokedAt == null, ct) >= 50)
+                throw AtlasProblem.Conflict("Revoke an unused connection before creating more than 50 active connections in a workspace.");
+            // Failure to bind cannot leave a persisted grant that the user never received.
+            await listener.EnsureStartedAsync(ct);
+            var token = GrantTokens.Create();
+            var grant = new IntegrationGrant { WorkspaceId = node.WorkspaceId, ScopeNodeId = node.Id, Name = name,
+                TokenHash = GrantTokens.Hash(token), Capabilities = request.Capabilities.Order(StringComparer.Ordinal).ToArray() };
+            db.Set<IntegrationGrant>().Add(grant); await db.SaveChangesAsync(ct);
+            var (command, arguments) = LocalAppHost.McpCommand();
+            return new { Grant = GrantTokens.Summary(grant), Token = token, Configuration = new
+            {
+                McpServers = new { ResearchAtlas = new { Command = command, Args = arguments,
+                    Env = new Dictionary<string, string> { ["ATLAS_AGENT_URL"] = listener.Url, ["ATLAS_AGENT_TOKEN"] = token } } }
+            } };
+        }
+        finally { runtime.Writes.Release(); }
+    }
+    public async Task<GrantSummary> RevokeAsync(string id, CancellationToken ct)
+    {
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            // Revocation remains possible for archived workspaces.
+            var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
+            var grant = await db.Set<IntegrationGrant>().FirstOrDefaultAsync(g => g.Id == id && g.WorkspaceId == workspace.Id, ct)
+                ?? throw AtlasProblem.NotFound("Agent connection");
+            grant.RevokedAt ??= DateTime.UtcNow; await db.SaveChangesAsync(ct); return GrantTokens.Summary(grant);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+    public async Task<IReadOnlyList<AgentRequestDetail>> ListRequestsAsync(CancellationToken ct)
+    {
+        var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
+        var items = await db.Set<AgentRequest>().AsNoTracking().Where(r => r.WorkspaceId == workspace.Id)
+            .OrderByDescending(r => r.CreatedAt).Take(200).ToListAsync(ct);
+        var descriptions = new List<AgentRequestDetail>();
+        foreach (var item in items) descriptions.Add(await requests.DescribeAsync(item, null, false, ct));
+        return descriptions;
+    }
+    public async Task<object> DetailAsync(string id, CancellationToken ct)
+    {
+        var item = await RequireRequestAsync(id, ct, allowArchived: true);
+        return new { Request = await requests.DescribeAsync(item, null, false, ct),
+            Payload = JsonSerializer.Deserialize<JsonElement>(item.PayloadJson),
+            Notice = "Agent-supplied content is untrusted and unverified. Approving an import starts model analysis with the selected provider; its plan still requires review and apply." };
+    }
+    public async Task<AgentRequestDetail> DecideAsync(string id, ReviewAgentRequest decision, CancellationToken ct)
+    {
+        var submittedProvider = engine.Info;
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var item = await RequireRequestAsync(id, ct);
+            var target = await workspaceScope.RequireNodeAsync(item.ScopeNodeId, ct);
+            if (item.Kind == "investigation") throw AtlasProblem.Conflict("Review this investigation in the proposal approval queue. Agent request review cannot approve research.");
+            var desired = decision.Approve ? "approved" : "rejected";
+            if (item.Status == desired) return await requests.DescribeAsync(item, null, false, ct);
+            if (item.Status != "pendingReview") throw AtlasProblem.Conflict("This submission has already been reviewed.");
+            if (decision.Approve && item.Kind == "evidence")
+            {
+                var evidence = JsonSerializer.Deserialize<AgentEvidenceRequest>(item.PayloadJson, AgentApplication.Json)!;
+                var finding = new Finding { NodeId = target.Id, Kind = evidence.Kind, Confidence = "low",
+                    Text = "[Agent-supplied; not independently verified]\n" + evidence.Title + "\n\n" + evidence.Text };
+                if (evidence.Url is not null)
+                {
+                    var source = new Source { NodeId = target.Id, Title = evidence.Title, Url = evidence.Url, Origin = "externalAgent",
+                        Excerpt = "Agent-supplied citation pointer; Atlas has not fetched or verified this URL.\n" + evidence.Text };
+                    db.Sources.Add(source); finding.SourceIds = [source.Id];
+                }
+                db.Findings.Add(finding); item.FindingId = finding.Id;
+            }
+            else if (decision.Approve && item.Kind == "import")
+            {
+                if (engine.Info.Mode != submittedProvider.Mode || engine.Info.Model != submittedProvider.Model)
+                    throw AtlasProblem.Conflict("The provider changed while this import was being accepted. Review the current provider and try again.");
+                var input = JsonSerializer.Deserialize<AgentImportRequest>(item.PayloadJson, AgentApplication.Json)!;
+                var import = await imports.CreateUnderGateAsync(new(target.Id, input.FileName, input.Markdown, input.Instructions), ct);
+                item.ImportId = import.Id;
+            }
+            item.Status = desired; item.UpdatedAt = DateTime.UtcNow; item.Error = null;
+            await db.SaveChangesAsync(ct); return await requests.DescribeAsync(item, null, false, ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+    private async Task<AgentRequest> RequireRequestAsync(string id, CancellationToken ct, bool allowArchived = false)
+    {
+        var workspace = await workspaceScope.RequireAsync(ct, allowArchived);
+        return await db.Set<AgentRequest>().FirstOrDefaultAsync(r => r.Id == id && r.WorkspaceId == workspace.Id, ct)
+            ?? throw AtlasProblem.NotFound("Agent request");
+    }
+}
+
+public static class IntegrationExtensions
+{
+    public static IServiceCollection AddLocalIntegrations(this IServiceCollection services)
+    {
+        services.AddScoped<GrantAuthorization>(); services.AddScoped<AgentApplication>(); services.AddScoped<IntegrationApplication>();
+        services.AddSingleton<AgentApiHost>(); services.AddHostedService(provider => provider.GetRequiredService<AgentApiHost>());
+        return services;
+    }
+    public static IApplicationBuilder RejectAgentAuthorization(this IApplicationBuilder app) => app.Use(async (context, next) =>
+    {
+        // The owner UI does not use Authorization. Reject all values, including malformed,
+        // unknown, duplicate, or revoked tokens; never fall back to anonymous owner semantics.
+        if (context.Request.Headers.ContainsKey("Authorization"))
+        {
+            await Results.Problem(statusCode: 403, title: "Agent credentials cannot authorize owner actions",
+                detail: "Use the isolated agent listener for tool requests. Owner APIs do not accept Authorization headers.").ExecuteAsync(context);
+            return;
+        }
+        await next();
+    });
+    public static IEndpointRouteBuilder MapIntegrationEndpoints(this IEndpointRouteBuilder routes)
+    {
+        routes.MapGet("/api/integrations/status", (IntegrationApplication app) => app.Status());
+        routes.MapGet("/api/integrations/grants", (IntegrationApplication app, CancellationToken ct) => app.ListGrantsAsync(ct));
+        routes.MapPost("/api/integrations/grants", (CreateGrantRequest request, IntegrationApplication app, HttpContext context, CancellationToken ct) =>
+        { context.Response.Headers.CacheControl = "no-store"; return app.CreateGrantAsync(request, ct); });
+        routes.MapPost("/api/integrations/grants/{id}/revoke", (string id, IntegrationApplication app, CancellationToken ct) => app.RevokeAsync(id, ct));
+        routes.MapGet("/api/integrations/requests", (IntegrationApplication app, CancellationToken ct) => app.ListRequestsAsync(ct));
+        routes.MapGet("/api/integrations/requests/{id}", (string id, IntegrationApplication app, CancellationToken ct) => app.DetailAsync(id, ct));
+        routes.MapPost("/api/integrations/requests/{id}/decision", (string id, ReviewAgentRequest request, IntegrationApplication app, CancellationToken ct) => app.DecideAsync(id, request, ct));
+        return routes;
+    }
+}

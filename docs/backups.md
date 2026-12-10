@@ -2,9 +2,9 @@
 
 ## Export one complete workspace
 
-Select a workspace and choose **Export workspace**. `GET /api/export` returns a consistent format-2 JSON snapshot of that workspace, including archived research.
+Select a workspace and choose **Export workspace**. `GET /api/export` returns a consistent format-3 JSON snapshot of that workspace, including archived research.
 
-The file contains workspace instructions, nodes/categories, findings, sources, proposals/jobs, per-node messages/citations, original Markdown and plans, request reservations, semantic relations, evidence associations, structural history, and organization previews. Provider tokens, API keys, sign-in registration secrets, and Data Protection keys are excluded. A research backup does not back up the separate model connection.
+The file contains workspace instructions, nodes/categories, findings, sources, proposals/jobs, per-node messages/citations, original Markdown and plans, separate import instructions and revision history, research goals and goal/proposal associations, activity deliveries, exact new/reused run results, request reservations, semantic relations, evidence associations, structural history, and organization previews. Provider tokens, API keys, sign-in registration secrets, Data Protection keys, integration grants/token hashes, and pending external-agent request payloads are excluded. An opaque external request ID may remain as historical provenance; it cannot grant access. A research backup does not back up the separate model connection.
 
 External source records contain their stored URLs and excerpts/paraphrases, not complete web pages. Original imported Markdown is included verbatim with its hash.
 
@@ -15,7 +15,7 @@ External source records contain their stored URLs and excerpts/paraphrases, not 
 3. Select **Validate backup** and review counts and warnings. This changes no workspace.
 4. Select **Restore new workspace**. Validation runs again, followed by one atomic relational save.
 
-Restore creates a separate workspace. It does not overwrite, merge into, or delete an existing project. Every internal record gets a new ID. Structured references are remapped together: parents, citations, original-import routes, conversation scopes, associations, budget groups, and history/preview references. Existing data remains intact.
+Restore creates a separate workspace. It does not overwrite, merge into, or delete an existing project. Every internal record gets a new ID. Structured references are remapped together: parents, citations, original-import routes, conversation scopes, replied-to messages, goals, proposal/run origins, exact result arrays, shared-goal associations, activity groups/deliveries, budget groups, and history/preview references. Existing data remains intact.
 
 The file limit is **16 MiB of UTF-8 JSON**. Configured workspace node/depth limits also apply, including archived topics. Deliberately adjust a limit or restore a smaller complete export when necessary; restoration does not silently truncate a tree.
 
@@ -25,24 +25,27 @@ The file limit is **16 MiB of UTF-8 JSON**. Configured workspace node/depth limi
 | --- | --- |
 | Format 1 | Accepts earlier exports. Missing V0.2 ownership/category/budget fields are reconstructed from the existing tree. Original documents and provenance are preserved when present. Request reservations and structural history omitted by the old exporter cannot be reconstructed. |
 | Format 2 | Also preserves categories, archives, original budget attribution, request reservations, associations, and structural/organization history. |
+| Format 3 | Current exports. Also preserves research goals, shared proposal/goal links, origin messages, activity deliveries, exact new/reused result IDs, and import instruction versions/history. Older Atlas versions reject this format instead of silently discarding these records. |
 
 Unsupported versions fail validation. Existing source/claim labels are preserved as supplied; restore does not retrieve URLs, verify findings, or promote imported notes to verified evidence.
 
-Validation checks record IDs, ownership, one rooted acyclic hierarchy, depth/archive consistency, evidence/citation/import references, document hashes and line counts, source ranges, execution states, active-association duplication, and configured limits. Invalid input is rejected before writes. Legitimate historical blank summaries, questions, optional rationales, and source descriptions remain compatible.
+Historical records without detailed workflow provenance remain unknown. Restore does not infer originating conversations or label old evidence as newly created by a run. Completed result IDs and shared-goal continuation are preserved when supplied.
+
+Validation checks record IDs, ownership, one rooted acyclic hierarchy, depth/archive consistency, evidence/citation/import references, document hashes and line counts, source ranges, execution states, active-association duplication, every causal goal/message/proposal/run reference, exact new/reused result consistency, activity groups, instruction history/hashes, and configured limits. Invalid input is rejected before writes. Legitimate historical blank summaries, questions, optional rationales, and source descriptions remain compatible.
 
 ## Work never restarts merely because it was restored
 
-Queued/running research and queued/analyzing imports become failed reference records with an explanation. Start a new run or explicitly retry the preserved import when ready. Ordinary application startup may resume previously approved queued work in its existing database; backup restoration never does.
+Queued/running research or assessments, pending conversation replies, and queued/analyzing imports become failed reference records with an explanation. Start a new run or explicitly retry the preserved import when ready. Ordinary application startup may resume previously approved queued work in its existing database; backup restoration never does.
 
 Organization previews that were queued, analyzing, or ready become failed. Generate a new preview against the restored tree. Completed/applied research stays available. Earlier audit records are retained for inspection but cannot undo across the restore boundary; later edits have their own current history.
 
-Format-2 reservations and immutable budget membership are remapped into the new workspace. Moving restored topics cannot reset that membership. Format 1 cannot recover usage records that were never exported.
+Format-2/3 reservations and immutable budget membership are remapped into the new workspace. Moving restored topics cannot reset that membership. Format 1 cannot recover usage records that were never exported.
 
 ## API and updates
 
 | Endpoint | Body/result |
 | --- | --- |
-| `GET /api/export` | Selected-workspace format-2 document; use `X-Atlas-Workspace` for ambiguous or archived selection |
+| `GET /api/export` | Selected-workspace format-3 document; use `X-Atlas-Workspace` for ambiguous or archived selection |
 | `POST /api/workspaces/restore/validate` | `{backup:<export object>,name?:"New name"}` → `{valid,formatVersion,workspaceName,counts,warnings}` |
 | `POST /api/workspaces/restore` | Same request → `{workspace,counts,warnings,remappedIds}` |
 

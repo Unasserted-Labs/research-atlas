@@ -1,0 +1,69 @@
+name: Standalone executable
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/standalone.yml'
+      - 'src/Atlas.Api/**'
+      - 'src/Atlas.ServiceDefaults/**'
+      - 'src/Atlas.Web/**'
+      - 'scripts/publish-standalone.*'
+      - 'scripts/smoke-standalone.py'
+      - 'global.json'
+      - 'Directory.Build.props'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/standalone.yml'
+      - 'src/Atlas.Api/**'
+      - 'src/Atlas.ServiceDefaults/**'
+      - 'src/Atlas.Web/**'
+      - 'scripts/publish-standalone.*'
+      - 'scripts/smoke-standalone.py'
+      - 'global.json'
+      - 'Directory.Build.props'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish and smoke ${{ matrix.runtime }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            runtime: linux-x64
+            executable: ResearchAtlas
+          - os: windows-latest
+            runtime: win-x64
+            executable: ResearchAtlas.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: src/Atlas.Web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Publish standalone executable
+        shell: pwsh
+        run: ./scripts/publish-standalone.ps1 -Runtime '${{ matrix.runtime }}'
+      - name: Run without publish directory, SDK, or Node
+        shell: pwsh
+        run: python scripts/smoke-standalone.py 'artifacts/standalone/${{ matrix.runtime }}/${{ matrix.executable }}'
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ResearchAtlas-${{ matrix.runtime }}
+          path: artifacts/standalone/${{ matrix.runtime }}/${{ matrix.executable }}
+          if-no-files-found: error
+          retention-days: 14

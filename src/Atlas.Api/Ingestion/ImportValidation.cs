@@ -134,6 +134,7 @@ public static class ImportRules
     public static ImportSummary Summary(MarkdownImport item) => new(item.Id, item.TargetNodeId, item.FileName, item.Status, item.Provider, item.Model,
         item.CompletedSteps, item.TotalSteps, item.CharacterCount, item.LineCount, item.CreatedAt, item.UpdatedAt, item.Error);
     public static ImportDetail Detail(MarkdownImport item) => new(item.Id, item.TargetNodeId, item.FileName, item.Status, item.Provider, item.Model,
-        item.CompletedSteps, item.TotalSteps, item.CharacterCount, item.LineCount, item.CreatedAt, item.UpdatedAt, item.Error, Plan(item), item.AppliedNodeIds);
+        item.CompletedSteps, item.TotalSteps, item.CharacterCount, item.LineCount, item.CreatedAt, item.UpdatedAt, item.Error, Plan(item), item.AppliedNodeIds, item.Instructions, item.InstructionsVersion,
+        JsonSerializer.Deserialize<ImportInstructionRevision[]>(item.InstructionsHistoryJson, Json) ?? []);
     public static string SourceUrl(string id, int start, int end) => $"/api/imports/{id}/source?startLine={start}&endLine={end}";
 }

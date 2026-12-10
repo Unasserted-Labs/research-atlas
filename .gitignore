@@ -19,6 +19,8 @@
 .DS_Store
 
 .verification/
+/artifacts/
+**/__pycache__/
 *.tsbuildinfo
 
 # Local credentials, exports, and private research inputs

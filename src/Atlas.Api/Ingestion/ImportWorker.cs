@@ -96,7 +96,7 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, WorkRuntime runtim
                 selected.Select(n => new ImportExistingNode(n.Id, n.ParentId, n.Title, n.Question, n.Summary, n.Category,
                     n.Findings.OrderBy(f => f.Kind is "decision" or "rejectedApproach" or "openQuestion" or "nextStep" or "contradiction" ? 0 : 1)
                         .ThenByDescending(f => f.CreatedAt).Take(8).Select(f => new ImportExistingEvidence(f.Id, f.Kind, ImportText.Excerpt(f.Text, 320), f.CreatedAt)).ToArray(),
-                    n.Findings.Count > 8 || n.Findings.Any(f => f.Text.Length > 320))).ToArray());
+                    n.Findings.Count > 8 || n.Findings.Any(f => f.Text.Length > 320))).ToArray(), item.Instructions);
             var lastStep = 0; var expectedTotal = 0;
             async Task BeforeStep(int step, int total, CancellationToken ct)
             {
