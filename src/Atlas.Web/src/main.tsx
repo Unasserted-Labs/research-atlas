@@ -8,6 +8,7 @@ import './workflow.css';
 import './conversations.css';
 import './campaigns.css';
 import './knowledge-inspection.css';
+import './adaptive-context.css';
 import { applyTheme, readTheme } from './theme';
 applyTheme(readTheme());
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (readTheme() === 'system') applyTheme('system'); });

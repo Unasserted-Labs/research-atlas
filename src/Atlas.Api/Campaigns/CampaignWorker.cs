@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using Atlas.Api.Data;
+using Atlas.Api.Context;
+using Atlas.Api.Knowledge;
 using Atlas.Api.Research;
 using Microsoft.EntityFrameworkCore;
 
@@ -167,13 +169,27 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
                 throw AtlasProblem.Conflict("The campaign's provider changed before its call began. Reconnect the original provider and resume explicitly.");
             var workspace = await db.Workspaces.AsNoTracking().SingleAsync(w => w.Id == campaign.WorkspaceId, cancellation.Token);
+            var policy = scope.ServiceProvider.GetRequiredService<ContextPolicy>();
+            var profile = policy.RequireProfile(campaign.ContextProfile);
+            var knowledgeSessions = scope.ServiceProvider.GetRequiredService<KnowledgeSessionFactory>();
+            int EvidenceBudget(string question, string instructions)
+            {
+                var fixedTokens = ContextPolicy.EstimateTokens(System.Text.Json.JsonSerializer.Serialize(new { Question = question, Instructions = instructions }))
+                    + ContextPolicy.SystemReserveTokens + ContextPolicy.ToolReserveTokens + 2048;
+                if (fixedTokens > profile.InputTokenBudget) throw AtlasProblem.Invalid("This complete campaign objective no longer fits its context profile. Review the configured model window or redirect with a larger profile; no text was removed.");
+                return Math.Clamp((profile.InputTokenBudget - fixedTokens) * 3 / 2, 320, limits.ContextCharacters);
+            }
             if (claim.TaskId is null)
             {
-                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForQuestionAsync(campaign.ScopeNodeId, campaign.Objective, cancellation.Token);
+                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForScopesAsync([campaign.ScopeNodeId], campaign.Objective, cancellation.Token,
+                    characterBudget: EvidenceBudget(campaign.Objective, workspace.Instructions));
                 var areas = await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
-                var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks), cancellation.Token);
+                var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, null, context, cancellation.Token);
+                var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks)
+                { Knowledge = knowledge, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
+                context = context with { AllowedSourceIds = context.AllowedSourceIds.Concat(knowledge.AllowedSourceIds).Distinct().ToArray(), Truncated = context.Truncated || knowledge.Notices.Count > 0 };
                 await CompleteReviewAsync(claim, review, context, cancellation.Token);
             }
             else
@@ -181,13 +197,16 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 var task = await db.Set<CampaignTask>().AsNoTracking().SingleAsync(t => t.Id == claim.TaskId, cancellation.Token);
                 if (task.Status != "running") return;
                 var area = await db.Set<CampaignScope>().AsNoTracking().SingleAsync(s => s.Id == task.ScopeId, cancellation.Token);
-                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForQuestionAsync(task.NodeId, task.Question, cancellation.Token);
                 var instructions = workspace.Instructions + "\n\nThis task belongs to an approved research area. Stay within its boundaries. Do not explore new areas or start work. " +
                     "Research the one assigned question; use saved evidence first and distinguish observations, hypotheses, conflicting claims, and experiment results. " +
                     "Return no automatic follow-up proposals: the campaign lead will decide what uncertainty remains. " +
                     "A useful result narrows a decision or specifies a test; accumulating unrelated theory is not success.";
                 var question = $"Campaign objective: {campaign.Objective}\nApproved area: {area.Title}\nPurpose: {area.Description}\nBoundaries: {area.Boundaries}\nExpected outcome: {area.ExpectedOutcome}\nAssigned uncertainty: {task.Question}";
-                var output = await engine.ResearchAsync(new(task.Title, question, instructions, context.Text), cancellation.Token);
+                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForScopesAsync([task.NodeId], task.Question, cancellation.Token,
+                    characterBudget: EvidenceBudget(question, instructions));
+                var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, task, context, cancellation.Token);
+                var output = await engine.ResearchAsync(new(task.Title, question, instructions, context.Text)
+                { Knowledge = knowledge, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 await CompleteTaskAsync(claim, output, context, cancellation.Token);
             }

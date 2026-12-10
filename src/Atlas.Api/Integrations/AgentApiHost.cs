@@ -56,6 +56,7 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
                     var grant = await authorization.AuthenticateAsync(GrantTokens.Bearer(context), context.RequestAborted);
                     context.Items[typeof(IntegrationGrant)] = grant;
                     context.Items[typeof(AgentApplication)] = requestScope.ServiceProvider.GetRequiredService<AgentApplication>();
+                    context.Items[typeof(Atlas.Api.Knowledge.KnowledgeReader)] = requestScope.ServiceProvider.GetRequiredService<Atlas.Api.Knowledge.KnowledgeReader>();
                     if (context.Request.Method is not ("GET" or "HEAD") &&
                         !string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
                         throw new AtlasProblem(415, "JSON required", "Agent mutations require an application/json body.");
@@ -91,6 +92,9 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
             next.MapGet("/agent/v1/campaigns/{id}/result", (string id, HttpContext context, CancellationToken token) => Application(context).GetCampaignResultAsync(Grant(context), id, token));
             next.MapPost("/agent/v1/campaigns", (AgentCampaignRequest body, HttpContext context, CancellationToken token) => Application(context).RequestCampaignAsync(Grant(context), body, token));
             next.MapPost("/agent/v1/experiments", (AgentExperimentRequest body, HttpContext context, CancellationToken token) => Application(context).SubmitExperimentAsync(Grant(context), body, token));
+            next.MapPost("/agent/v1/knowledge/read", (AgentKnowledgeRequest body, HttpContext context, CancellationToken token) =>
+                Application(context).ReadKnowledgeAsync(Grant(context), body,
+                    (Atlas.Api.Knowledge.KnowledgeReader)context.Items[typeof(Atlas.Api.Knowledge.KnowledgeReader)]!, token));
             try { await next.StartAsync(ct); }
             catch (Exception) when (!ct.IsCancellationRequested)
             {

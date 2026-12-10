@@ -6,6 +6,7 @@
 .agent-campaign-budget>div{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:12px 15px;min-width:0}
 .agent-campaign-budget dt{font-size:14px;line-height:1.6;color:var(--secondary-text)}
 .agent-campaign-budget dd{font-size:23px;line-height:1.5;margin:3px 0 0;font-weight:550}
+.agent-campaign-budget>.agent-campaign-context{grid-column:1/-1}.agent-campaign-context dd{font-size:16px}
 .agent-experiment-outcome{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 15px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .agent-experiment-outcome span{font-size:14px;color:var(--secondary-text)}
 .agent-experiment-outcome strong{font-size:17px;font-weight:600}

@@ -12,6 +12,8 @@ using Atlas.Api.Integrations;
 using Atlas.Api.Mcp;
 using Atlas.Api.Conversations;
 using Atlas.Api.Campaigns;
+using Atlas.Api.Context;
+using Atlas.Api.KnowledgeSummaries;
 using Microsoft.EntityFrameworkCore;
 
 if (args.Contains("--mcp", StringComparer.Ordinal))
@@ -24,7 +26,7 @@ if (launch.ShowHelp) { Console.WriteLine(LocalAppHost.Help); return; }
 var builder = WebApplication.CreateBuilder(launch.FrameworkArguments);
 builder.ConfigureLocalHost(launch);
 builder.AddServiceDefaults();
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 32 * 1024 * 1024);
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 96 * 1024 * 1024);
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<ResearchLimits>();
 builder.Services.AddSingleton<WorkRuntime>();
@@ -40,6 +42,9 @@ builder.Services.AddBackups();
 builder.Services.AddConversations();
 builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
+builder.Services.AddKnowledgeSummaries(builder.Configuration);
+builder.Services.AddScoped<KnowledgeReader>();
+builder.Services.AddScoped<KnowledgeSessionFactory>();
 builder.Services.AddCampaigns(builder.Configuration);
 builder.Services.AddKnowledgeGraph(builder.Configuration);
 builder.Services.AddDbContext<AtlasDb>(options =>
@@ -99,6 +104,7 @@ app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
 app.MapKnowledgeGraphEndpoints();
 app.MapKnowledgeEndpoints();
+app.MapKnowledgeSummaryEndpoints();
 app.MapImportEndpoints();
 app.MapWorkspaceEndpoints();
 app.MapOrganizationEndpoints();
@@ -128,7 +134,9 @@ await using (var scope = app.Services.CreateAsyncScope())
     var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
     await db.Database.EnsureCreatedAsync();
     await ImportSchemaUpgrade.ApplyAsync(db);
+    await ContextSchemaUpgrade.ApplyColumnsAsync(db);
     await WorkspaceSchemaUpgrade.ApplyAsync(db);
+    await KnowledgeSummarySchema.ApplyAsync(db);
     // A saved user message is not a promise to replay a paid call after a process crash.
     // Run this before accepting HTTP requests, while there can be no active conversations.
     await db.Messages.Where(m => m.ResponseStatus == "pending")

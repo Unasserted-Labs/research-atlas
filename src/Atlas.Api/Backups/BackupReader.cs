@@ -6,23 +6,24 @@ using Atlas.Api.Organization;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
 using Atlas.Api.Campaigns;
+using Atlas.Api.Context;
 
 namespace Atlas.Api.Backups;
 
 internal static class BackupReader
 {
-    public const int MaxBytes = 16 * 1024 * 1024;
+    public const int MaxBytes = 64 * 1024 * 1024;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { MaxDepth = 64 };
 
     public static BackupSnapshot Read(JsonElement value, string? name, ResearchLimits limits)
     {
         if (value.ValueKind != JsonValueKind.Object) throw AtlasProblem.Invalid("Choose an Atlas workspace JSON export.");
         if (Encoding.UTF8.GetByteCount(value.GetRawText()) > MaxBytes)
-            throw new AtlasProblem(413, "Backup too large", "Restore a workspace JSON file of at most 16 MiB.");
+            throw new AtlasProblem(413, "Backup too large", "Restore a workspace JSON file of at most 64 MiB.");
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is not (1 or 2 or 3 or 4 or 5)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 5.");
+            if (version is not (1 or 2 or 3 or 4 or 5 or 6)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 6.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
@@ -48,6 +49,7 @@ internal static class BackupReader
             }
             var nodeValues = Required(state, "nodes").EnumerateArray().ToArray();
             if (version >= 5) RequireFields(value, "campaigns", "campaignScopes", "campaignTasks", "campaignEvents", "campaignConversations");
+            if (version >= 6) RequireFields(value, "chatAttachments", "conversationMemories");
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -60,6 +62,8 @@ internal static class BackupReader
                 Proposals = Records<Proposal>(Array(state, "proposals")), Jobs = Records<ResearchJob>(Array(state, "jobs")),
                 Messages = Records<ChatMessage>(Array(value, "messages")),
                 Conversations = Records<Conversation>(Array(value, "conversations")),
+                ChatAttachments = Records<ChatAttachment>(Array(value, "chatAttachments")),
+                ConversationMemories = Records<ConversationMemory>(Array(value, "conversationMemories")),
                 Campaigns = Records<ResearchCampaign>(Array(value, "campaigns")), CampaignScopes = Records<CampaignScope>(Array(value, "campaignScopes")),
                 CampaignTasks = Records<CampaignTask>(Array(value, "campaignTasks")), CampaignEvents = Records<CampaignEvent>(Array(value, "campaignEvents")),
                 CampaignConversations = Records<CampaignConversationLink>(Array(value, "campaignConversations")),
@@ -146,7 +150,7 @@ internal static class BackupReader
             .Concat(data.Imports.Select(i => i.Id)).Concat(data.Calls.Select(c => c.Id)).Concat(data.Relations.Select(r => r.Id))
             .Concat(data.EvidenceLinks.Select(l => l.Id)).Concat(data.TreeChanges.Select(h => h.Id)).Concat(data.OrganizationPreviews.Select(p => p.Id))
             .Concat(data.Goals.Select(g => g.Id)).Concat(data.Activities.Select(a => a.Id)).Concat(data.GoalLinks.Select(l => l.Id)).Concat(data.Conversations.Select(c => c.Id))
-            .Concat(CampaignBackupValidation.Ids(data))) Unique(id);
+            .Concat(CampaignBackupValidation.Ids(data)).Concat(ContextBackupValidation.Ids(data))) Unique(id);
         var nodes = data.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(data.Workspace.RootNodeId) || !nodes.TryGetValue(data.Workspace.RootNodeId, out var root) || root.ParentId is not null || root.Kind != "workspace"
             || data.Nodes.Count(n => n.ParentId is null || n.Kind == "workspace") != 1)
@@ -218,7 +222,7 @@ internal static class BackupReader
         foreach (var item in data.Messages)
         {
             NodeId(item.NodeId);
-            InputRules.Text(item.Content, "Conversation message", 64000);
+            InputRules.Text(item.Content, "Conversation message", item.Role == "user" ? ContextPolicy.MaxMessageCharacters : 128000);
             if (item.Role is not ("user" or "assistant") || item.Citations is null || item.ScopeNodeIds is null
                 || item.Citations.Any(id => !sources.ContainsKey(id))) throw AtlasProblem.Invalid("A conversation contains an invalid role or missing citation.");
             foreach (var id in item.ScopeNodeIds) NodeId(id);
@@ -277,6 +281,7 @@ internal static class BackupReader
         }
         WorkflowBackupValidation.Validate(data);
         ConversationBackupValidation.Validate(data);
+        ContextBackupValidation.Validate(data);
         CampaignBackupValidation.Validate(data);
     }
 

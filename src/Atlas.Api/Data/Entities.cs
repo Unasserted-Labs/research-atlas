@@ -121,6 +121,8 @@ public sealed class ResearchJob
 public sealed class ChatMessage
 {
     public string? ConversationId { get; set; }
+    public Context.ContextReport? ContextReport { get; set; }
+    public IReadOnlyList<Context.ChatAttachmentInfo> Attachments { get; set; } = [];
     public string[] ProposalIds { get; set; } = [];
     public string[] CampaignScopeIds { get; set; } = [];
     public string Id { get; set; } = Guid.NewGuid().ToString();

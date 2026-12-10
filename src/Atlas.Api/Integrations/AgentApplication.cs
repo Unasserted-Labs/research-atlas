@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Atlas.Api.Data;
+using Atlas.Api.Context;
 using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
@@ -9,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Integrations;
 
-public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration)
+public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration, ContextPolicy contextPolicy)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -93,6 +94,12 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
             {
                 if (existing.PayloadHash != hash || existing.ScopeNodeId != node.Id) throw AtlasProblem.Conflict("That idempotency key already identifies a different request. Use a new key for changed content.");
                 return await DescribeAsync(existing, grant, false, ct);
+            }
+            if (kind == "campaign")
+            {
+                var request = (AgentCampaignRequest)payload;
+                var instructions = await db.Workspaces.Where(w => w.Id == node.WorkspaceId).Select(w => w.Instructions).SingleAsync(ct);
+                contextPolicy.RequireObjectiveFits(request.Objective, instructions, request.ContextProfile);
             }
             var pending = await db.Set<AgentRequest>().CountAsync(r => r.GrantId == grant.Id && r.Status == "pendingReview" &&
                 (r.ProposalId == null || db.Proposals.Any(p => p.Id == r.ProposalId && p.Status == "pending")), ct);

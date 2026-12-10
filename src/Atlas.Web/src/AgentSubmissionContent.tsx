@@ -19,6 +19,7 @@ export function SubmissionAge({ submission }: { submission: AgentSubmission }) {
 export function AgentSubmissionContent({ detail }: { detail: AgentSubmissionDetail }) {
   if (detail.request.kind === 'campaign') {
     const payload = detail.payload as AgentCampaignPayload;
+    const context = { economy: 'Economy · up to 16,384 input tokens', balanced: 'Balanced · up to 32,768 input tokens', extended: 'Extended · up to 65,536 input tokens', maximum: 'Maximum · configured provider limit' }[payload.contextProfile || 'balanced'];
     return <div className="agent-campaign-submission">
       <TextSection title="Research objective">{payload.objective}</TextSection>
       <section className="agent-submission-section"><h5>Requested research allowance</h5><dl className="agent-campaign-budget" aria-label="Requested research allowance">
@@ -26,6 +27,7 @@ export function AgentSubmissionContent({ detail }: { detail: AgentSubmissionDeta
         <div><dt>Research calls</dt><dd>{payload.budget.maxResearchCalls}</dd></div>
         <div><dt>Routine tasks</dt><dd>{payload.budget.maxTasks}</dd></div>
         <div><dt>Active time</dt><dd>{payload.budget.maxDurationMinutes} min</dd></div>
+        <div className="agent-campaign-context"><dt>Context per model request</dt><dd>{context}</dd></div>
       </dl></section>
       <p className="field-hint">Accepting creates a research conversation and authorizes initial planning with your selected model. Atlas reviews saved knowledge, then asks you to approve new research areas. Routine work stays within those areas and this allowance.</p>
       <p className="field-hint">Call limits are not token or currency estimates. A research call can contain several searches.</p>

@@ -4,13 +4,34 @@ public record EvidenceSource(string Title, string Url, string Excerpt);
 public record EvidenceFinding(string Text, int[] SourceIndexes, string Confidence);
 public record SuggestedTopic(string Title, string Question, string Rationale, string TopicExplanation = "",
     string ParentRelevance = "", string ExpectedOutcome = "", string EvidenceGap = "", int Priority = 3, string? ParentNodeId = null);
-public record ResearchInput(string Title, string Question, string Instructions, string Context);
+public record ResearchInput(string Title, string Question, string Instructions, string Context)
+{
+    public ReadOnlyKnowledgeSession? Knowledge { get; init; }
+    public int InputTokenBudget { get; init; } = 65_536;
+    public int? ModelContextTokens { get; init; }
+    public int OutputReserveTokens { get; init; } = 8192;
+}
 public record ResearchUsage(long? InputTokens = null, long? OutputTokens = null, int? SearchCalls = null);
 public record ResearchOutput(string Summary, IReadOnlyList<EvidenceSource> Sources, IReadOnlyList<EvidenceFinding> Findings, IReadOnlyList<SuggestedTopic> Proposals, ResearchUsage? Usage = null);
-public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History, string Mode = "research");
+public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History, string Mode = "research")
+{
+    public int InputTokenBudget { get; init; } = 32_768;
+    public int? ModelContextTokens { get; init; }
+    public int OutputReserveTokens { get; init; } = 8192;
+    public string? ConversationId { get; init; }
+    public string[] AllowedNodeIds { get; init; } = [];
+    public Context.ContextReport? Report { get; init; }
+    public ReadOnlyKnowledgeSession? Knowledge { get; init; }
+}
 public record ChatTurn(string Role, string Content);
 public record ChatOutput(string Content, IReadOnlyList<string> CitedSourceIds, IReadOnlyList<SuggestedTopic>? Proposals = null,
-    IReadOnlyList<string>? ProposalIds = null, IReadOnlyList<string>? CampaignScopeIds = null);
+    IReadOnlyList<string>? ProposalIds = null, IReadOnlyList<string>? CampaignScopeIds = null)
+{
+    public ResearchUsage? Usage { get; init; }
+    public int RetrievalCount { get; init; }
+    public int ModelRequests { get; init; } = 1;
+    public string[] RetrievalNotices { get; init; } = [];
+}
 public record EngineInfo(string Mode, string Label, bool Configured, string Detail, string Model);
 public interface IResearchEngine
 {

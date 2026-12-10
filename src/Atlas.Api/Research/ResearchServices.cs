@@ -50,12 +50,38 @@ public record ScopeContext(string[] NodeIds, string[] AncestorIds, int FindingCo
     public string[] AllowedCampaignScopeIds { get; init; } = [];
 }
 
-public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits)
+public sealed class ContextBuilder(AtlasDb db, ResearchLimits limits, Atlas.Api.KnowledgeSummaries.KnowledgeSummaryService? summaries = null)
 {
     public Task<ScopeContext> BuildForQuestionAsync(string nodeId, string question, CancellationToken ct, bool includeRelated = false) =>
-        Knowledge.KnowledgeRetrieval.BuildAsync(db, limits, nodeId, question, ct, includeRelated);
+        BuildWithSummariesAsync([nodeId], question, ct, includeRelated, null);
     public Task<ScopeContext> BuildForScopesAsync(IReadOnlyList<string> nodeIds, string question, CancellationToken ct, bool includeRelated = false, int? characterBudget = null) =>
-        Knowledge.KnowledgeRetrieval.BuildManyAsync(db, limits, nodeIds, question, ct, includeRelated, characterBudget);
+        BuildWithSummariesAsync(nodeIds, question, ct, includeRelated, characterBudget);
+
+    private async Task<ScopeContext> BuildWithSummariesAsync(IReadOnlyList<string> roots, string question, CancellationToken ct,
+        bool includeRelated, int? characterBudget)
+    {
+        var maximum = Math.Clamp(characterBudget ?? limits.ContextCharacters, 320, limits.ContextCharacters);
+        var brief = new StringBuilder();
+        if (summaries is not null && maximum >= 2000)
+        {
+            foreach (var root in roots.Distinct())
+            {
+                var node = await db.Nodes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == root, ct) ?? throw AtlasProblem.NotFound("Research topic");
+                var summary = await summaries.GetAsync(node.WorkspaceId, root, ct);
+                if (!summary.IsFresh || summary.Content is null) continue;
+                var entry = $"MAINTAINED SUMMARY [{root}] revision {summary.Revision}; generated {summary.GeneratedAt:O}. " +
+                    "AI-derived orientation, not independent evidence. Original findings and sources remain authoritative.\n" +
+                    System.Text.Json.JsonSerializer.Serialize(summary.Content, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)) +
+                    $"\nCoverage: {summary.Coverage.Notice}\n";
+                // Keep each brief whole. An oversized summary is retrieved explicitly instead.
+                if (brief.Length + entry.Length > Math.Min(10000, maximum / 2)) continue;
+                brief.AppendLine(entry);
+            }
+        }
+        var evidenceBudget = brief.Length == 0 ? maximum : Math.Min(10000, Math.Max(320, maximum - brief.Length - 128));
+        var evidence = await Knowledge.KnowledgeRetrieval.BuildManyAsync(db, limits, roots, question, ct, includeRelated, evidenceBudget);
+        return brief.Length == 0 ? evidence : evidence with { Text = brief + "\nSELECTED SUPPORTING EVIDENCE\n" + evidence.Text };
+    }
 
     public async Task<ScopeContext> BuildAsync(string nodeId, CancellationToken ct, bool includeRelated = false)
     {

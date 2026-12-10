@@ -2,6 +2,7 @@ using System.Text.Json;
 using Atlas.Api.Data;
 using Atlas.Api.Organization;
 using Atlas.Api.Campaigns;
+using Atlas.Api.Context;
 
 namespace Atlas.Api.Backups;
 
@@ -23,6 +24,8 @@ internal sealed class BackupSnapshot
     public List<ResearchJob> Jobs { get; init; } = [];
     public List<ChatMessage> Messages { get; init; } = [];
     public List<Conversation> Conversations { get; init; } = [];
+    public List<ChatAttachment> ChatAttachments { get; init; } = [];
+    public List<ConversationMemory> ConversationMemories { get; init; } = [];
     public List<ResearchCampaign> Campaigns { get; init; } = [];
     public List<CampaignScope> CampaignScopes { get; init; } = [];
     public List<CampaignTask> CampaignTasks { get; init; } = [];

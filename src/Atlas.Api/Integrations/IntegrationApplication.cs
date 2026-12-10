@@ -119,7 +119,8 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
                 if (engine.Info.Mode != submittedProvider.Mode || engine.Info.Model != submittedProvider.Model)
                     throw AtlasProblem.Conflict("The provider changed while this research request was being accepted. Review the current provider and try again.");
                 var input = JsonSerializer.Deserialize<AgentCampaignRequest>(item.PayloadJson, AgentApplication.Json)!;
-                var conversation = new Conversation { WorkspaceId = target.WorkspaceId, Title = input.Title, Mode = "research", ScopeNodeIds = [target.Id] };
+                var conversation = new Conversation { WorkspaceId = target.WorkspaceId, Title = input.Title, Mode = "research", ScopeNodeIds = [target.Id],
+                    ContextProfile = Atlas.Api.Context.ContextPolicy.ProfileId(input.ContextProfile) };
                 db.Conversations.Add(conversation);
                 var campaign = await campaigns.StageCreateUnderGateAsync(new(conversation.Id, target.Id, input.Objective, input.Budget, "agent-request:" + item.Id), ct);
                 item.CampaignId = campaign.Id;

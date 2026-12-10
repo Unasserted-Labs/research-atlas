@@ -1,5 +1,6 @@
 import { request, serverDate } from './api';
 import type { Conversation } from './conversationsApi';
+import type { ContextProfile } from './contextApi';
 export type CampaignStatus = 'queued' | 'running' | 'awaitingApproval' | 'paused' | 'concluded' | 'needsExperiment' | 'budgetExhausted' | 'noProgress' | 'failed' | 'cancelled';
 export interface CampaignBudget { maxModelCalls: number; maxResearchCalls: number; maxTasks: number; maxDurationMinutes: number }
 export interface ResearchCampaign extends CampaignBudget {
@@ -8,6 +9,7 @@ export interface ResearchCampaign extends CampaignBudget {
   modelCallsUsed: number; researchCallsUsed: number; tasksCompleted: number; activeSeconds: number; activeSince: string | null;
   inputTokens: number | null; outputTokens: number | null; observedSearchCalls: number | null; usageComplete: boolean;
   provider: string; model: string; contextTruncated: boolean; createdAt: string; updatedAt: string; startedAt: string | null; completedAt: string | null; error: string | null;
+  contextProfile?: ContextProfile;
 }
 export interface CampaignScope {
   id: string; campaignId: string; objectiveVersion: number; nodeId: string; createTopic: boolean; title: string; description: string; question: string;
@@ -28,9 +30,9 @@ export const campaignsApi = {
   detail: (id: string, signal?: AbortSignal) => request<CampaignDetail>(`/campaigns/${id}`,{signal}),
   scope: (id: string, signal?: AbortSignal) => request<CampaignDetail>(`/campaigns/scopes/${id}`,{signal}),
   create: (conversationId: string, scopeNodeId: string, objective: string, budget: CampaignBudget, requestId: string) => request<CampaignDetail>('/campaigns',{method:'POST',body:JSON.stringify({conversationId,scopeNodeId,objective,budget,requestId})}),
-  control: (campaign: ResearchCampaign, action: 'pause'|'resume'|'cancel'|'redirect', objective?: string) => request<CampaignDetail>(`/campaigns/${campaign.id}/control`,{method:'POST',body:JSON.stringify({action,expectedVersion:campaign.version,objective})}),
+  control: (campaign: ResearchCampaign, action: 'pause'|'resume'|'cancel'|'redirect', objective?: string, contextProfile?: ContextProfile) => request<CampaignDetail>(`/campaigns/${campaign.id}/control`,{method:'POST',body:JSON.stringify({action,expectedVersion:campaign.version,objective,contextProfile})}),
   decide: (campaignId: string, scopeId: string, decision: 'approve'|'reject'|'defer', maxTasks?: number) => request<CampaignDetail>(`/campaigns/${campaignId}/scopes/${scopeId}/decision`,{method:'POST',body:JSON.stringify({decision,maxTasks})}),
-  budget: (campaign: ResearchCampaign, budget: CampaignBudget) => request<CampaignDetail>(`/campaigns/${campaign.id}/budget`,{method:'POST',body:JSON.stringify({expectedVersion:campaign.version,...budget})}),
+  budget: (campaign: ResearchCampaign, budget: CampaignBudget, contextProfile?: ContextProfile) => request<CampaignDetail>(`/campaigns/${campaign.id}/budget`,{method:'POST',body:JSON.stringify({expectedVersion:campaign.version,...budget,contextProfile})}),
   discuss: (campaignId: string, scopeId: string) => request<Conversation>(`/campaigns/${campaignId}/scopes/${scopeId}/discussion`,{method:'POST',body:'{}'}),
   link: (campaignId: string, conversationId: string) => request<CampaignDetail>(`/campaigns/${campaignId}/conversations`,{method:'POST',body:JSON.stringify({conversationId})}),
 };

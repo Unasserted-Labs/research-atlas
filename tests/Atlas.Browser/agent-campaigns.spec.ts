@@ -38,6 +38,7 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Research calls' }).locator('dd')).toHaveText('3');
   await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Routine tasks' }).locator('dd')).toHaveText('4');
   await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Active time' }).locator('dd')).toHaveText('10 min');
+  await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Context per model request' }).locator('dd')).toContainText('Balanced');
   await expect(review).toContainText('authorizes initial planning');
   expect(await campaigns()).toHaveLength(0);
   if (process.env.ATLAS_SCREENSHOT_DIR) { mkdirSync(process.env.ATLAS_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'v04-agent-research-review.png'), animations: 'disabled', timeout: 30000 }); }
@@ -46,6 +47,7 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   await expect(page.getByRole('heading', { name: 'Directed research', exact: true })).toBeVisible();
   await expect.poll(async () => (await campaigns())[0]?.status, { timeout: 20000 }).toBe('awaitingApproval');
   const campaign = (await campaigns())[0];
+  expect(campaign.contextProfile).toBe('balanced');
   expect(await campaigns()).toHaveLength(1);
   const conversation = await (await request.get('/api/conversations/' + campaign.conversationId, { headers })).json();
   expect(conversation.title).toBe('Restart-safe local job queue'); expect(conversation.mode).toBe('research');

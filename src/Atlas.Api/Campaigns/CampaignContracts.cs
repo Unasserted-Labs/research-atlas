@@ -10,6 +10,7 @@ public sealed class ResearchCampaign
     public string ConversationId { get; set; } = "";
     public string ScopeNodeId { get; set; } = "";
     public string Objective { get; set; } = "";
+    public string ContextProfile { get; set; } = "balanced";
     public int Version { get; set; } = 1;
     public string Status { get; set; } = "queued";
     public string Phase { get; set; } = "planning";
@@ -116,8 +117,8 @@ public sealed class CampaignConversationLink
 
 public record CampaignBudgetRequest(int MaxModelCalls = 12, int MaxResearchCalls = 6, int MaxTasks = 8, int MaxDurationMinutes = 30);
 public record CreateCampaignRequest(string ConversationId, string ScopeNodeId, string Objective, CampaignBudgetRequest? Budget = null, string? RequestId = null);
-public record CampaignControlRequest(string Action, int ExpectedVersion, string? Objective = null);
-public record CampaignBudgetChange(int ExpectedVersion, int MaxModelCalls, int MaxResearchCalls, int MaxTasks, int MaxDurationMinutes);
+public record CampaignControlRequest(string Action, int ExpectedVersion, string? Objective = null, string? ContextProfile = null);
+public record CampaignBudgetChange(int ExpectedVersion, int MaxModelCalls, int MaxResearchCalls, int MaxTasks, int MaxDurationMinutes, string? ContextProfile = null);
 public record CampaignScopeDecision(string Decision, int? MaxTasks = null);
 public record LinkCampaignConversation(string ConversationId);
 public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks, IReadOnlyList<CampaignEvent> Events, IReadOnlyList<CampaignConversationLink>? Conversations = null);
@@ -126,7 +127,13 @@ public record ProposedCampaignScope(string NodeId, bool CreateTopic, string Titl
     string ExpectedOutcome, string Boundaries, IReadOnlyList<string> TaskQuestions);
 public record ProposedCampaignTask(string ScopeId, string Question);
 public record CampaignReviewInput(ResearchCampaign Campaign, string Instructions, ScopeContext Context,
-    IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks);
+    IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks)
+{
+    public ReadOnlyKnowledgeSession? Knowledge { get; init; }
+    public int InputTokenBudget { get; init; } = 32_768;
+    public int? ModelContextTokens { get; init; }
+    public int OutputReserveTokens { get; init; } = 8192;
+}
 public record CampaignReview(string Status, string Summary, string Conclusion, string PrototypeBrief,
     IReadOnlyList<string> CitedSourceIds, IReadOnlyList<string> OpenQuestions,
     IReadOnlyList<ProposedCampaignScope> Scopes, IReadOnlyList<ProposedCampaignTask> Tasks,

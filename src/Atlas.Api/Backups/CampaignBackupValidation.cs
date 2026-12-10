@@ -35,7 +35,8 @@ internal static class CampaignBackupValidation
         {
             if (campaign.WorkspaceId != data.Workspace.Id || campaign.Version is < 1 or > 1000000) throw AtlasProblem.Invalid("A campaign has invalid workspace ownership or objective revision.");
             Conversation(campaign.ConversationId); Node(campaign.ScopeNodeId);
-            InputRules.Text(campaign.Objective, "Campaign objective", 16000); InputRules.Text(campaign.Summary, "Campaign summary", 16000, false);
+            Context.ContextPolicy.Message(campaign.Objective); InputRules.Text(campaign.Summary, "Campaign summary", 16000, false);
+            Context.ContextPolicy.ProfileId(campaign.ContextProfile);
             InputRules.Text(campaign.Conclusion, "Campaign conclusion", 16000, false); InputRules.Text(campaign.PrototypeBrief, "Prototype brief", 16000, false);
             if (campaign.Status is not ("queued" or "running" or "awaitingApproval" or "paused" or "concluded" or "needsExperiment" or "budgetExhausted" or "noProgress" or "failed" or "cancelled")
                 || campaign.Phase is not ("planning" or "researching" or "synthesizing")) throw AtlasProblem.Invalid("A campaign has an invalid execution state.");

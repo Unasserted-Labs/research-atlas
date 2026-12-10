@@ -27,7 +27,9 @@ test('inspect ranked saved evidence and original provenance before opening a sep
   await page.getByRole('button',{name:'Chat',exact:true}).click();
   await page.getByRole('button',{name:'Search saved knowledge',exact:true}).click();
   await page.getByLabel('Search knowledge scope',{exact:true}).selectOption(topic.id);
+  const initialSearch = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/knowledge/search') && new URL(response.url()).searchParams.get('query') === 'citation identity');
   await page.getByRole('textbox',{name:'Search saved knowledge',exact:true}).fill('citation identity');
+  expect((await initialSearch).ok()).toBe(true);
   await expect(page.locator('.knowledge-search-result')).not.toHaveCount(0);
   await expect(page.locator('.knowledge-search-results')).not.toContainText('OUTSIDE_SCOPE_RECORD');
   await expect(page.getByRole('dialog')).toContainText('no research or model call starts here');
