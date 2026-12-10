@@ -11,13 +11,14 @@ public record SetupRequest(string Name, string Instructions, bool SeedExample);
 public record WorkspaceRequest(string Name, string Instructions);
 public record CreateNodeRequest(string ParentId, string Title, string Question, bool RunResearch, string Category = "topic");
 public record UpdateNodeRequest(string? Title = null, string? Question = null, string? Category = null, long? ExpectedVersion = null);
-public record MessageRequest(string Content, bool IncludeRelated = false, string? RequestId = null, string? ContextProfile = null, IReadOnlyList<ChatAttachmentInput>? Attachments = null);
+public record MessageRequest(string Content, bool IncludeRelated = false, string? RequestId = null, string? ContextProfile = null, IReadOnlyList<ChatAttachmentInput>? Attachments = null, bool Unified = false);
 public record DecisionRequest(string Decision);
 
 public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchEngine engine,
     ContextBuilder contexts, BudgetService budgets, ResearchLimits limits, ProposalService proposals,
     WorkspaceScope selection, WorkspaceApplication workspaces, TreeEditor tree, WorkflowService workflow, ConversationApplication conversations, AdaptiveContextBuilder adaptiveContexts,
-    Atlas.Api.Knowledge.KnowledgeSessionFactory knowledgeSessions)
+    Atlas.Api.Knowledge.KnowledgeSessionFactory knowledgeSessions, ChatResearchApplication chatResearch,
+    ConversationMemoryService conversationMemory, ContextPolicy contextPolicy)
 {
     public async Task<object> StateAsync(CancellationToken ct)
     {
@@ -131,6 +132,15 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
 
     public async Task<object> ChatConversationAsync(string conversationId, MessageRequest request, CancellationToken ct)
     {
+        if (request.Unified)
+        {
+            request = request with { ContextProfile = request.ContextProfile ?? contextPolicy.DefaultProfileId() };
+            var command = await chatResearch.TryCommandAsync(conversationId, request, ct);
+            if (command is not null) return command;
+        }
+        string? memoryNotice = null;
+        if (request.Unified && (request.RequestId is null || !await db.Messages.AnyAsync(m => m.ConversationId == conversationId && m.ClientRequestId == request.RequestId, ct)))
+            memoryNotice = (await conversationMemory.TryAutomaticAsync(conversationId, ct)).Notice;
         var conversation = await conversations.RequireAsync(conversationId, ct);
         var submittedMode = conversation.Mode;
         var submittedRoots = conversation.ScopeNodeIds.ToArray();
@@ -159,6 +169,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                 Workspace workspace;
                 PreparedChatContext prepared;
                 string effectiveMode;
+                string? researchActionContext = null;
                 await runtime.Writes.WaitAsync(ct);
                 try
                 {
@@ -192,7 +203,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     prepared = await adaptiveContexts.PrepareAsync(conversation, workspace, request with { Content = content }, submittedAttachments, ct);
                     if (!prepared.Report.Fits) throw AtlasProblem.Invalid(prepared.Report.Notices.Last());
                     scope = prepared.Scope;
-                    effectiveMode = await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct) ? "ask" : conversation.Mode;
+                    effectiveMode = request.Unified || await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct) ? "ask" : conversation.Mode;
+                    if (request.Unified) researchActionContext = await chatResearch.ActionContextAsync(conversation, ct);
                     conversation.ContextProfile = prepared.Report.Profile;
                     await budgets.ReserveCallAsync(node, "chat", ct);
                     user = new() { NodeId = id, ConversationId = conversationId, Content = content, ScopeNodeIds = scope.NodeIds,
@@ -217,7 +229,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     {
                         InputTokenBudget = prepared.Report.InputTokenBudget, ModelContextTokens = prepared.ModelContextTokens,
                         OutputReserveTokens = prepared.Report.OutputReserveTokens, ConversationId = conversationId,
-                        AllowedNodeIds = scope.NodeIds, Report = prepared.Report, Knowledge = knowledge
+                        AllowedNodeIds = scope.NodeIds, Report = prepared.Report, Knowledge = knowledge, Unified = request.Unified
                     }, timeout.Token);
                     timeout.Token.ThrowIfCancellationRequested();
                 }
@@ -238,7 +250,8 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     NodeId = id, ConversationId = conversationId, Role = "assistant", Content = reply, ScopeNodeIds = scope.NodeIds,
                     ReplyToMessageId = user.Id, IncludeRelated = request.IncludeRelated,
                     ContextReport = prepared.Report with { ActualInputTokens = response.Usage?.InputTokens, ActualOutputTokens = response.Usage?.OutputTokens,
-                        RetrievalCount = response.RetrievalCount, ModelRequests = response.ModelRequests, Notices = prepared.Report.Notices.Concat(response.RetrievalNotices).Distinct().ToArray() },
+                        RetrievalCount = response.RetrievalCount, ModelRequests = response.ModelRequests, Notices = prepared.Report.Notices.Concat(response.RetrievalNotices)
+                            .Concat(string.IsNullOrWhiteSpace(memoryNotice) ? [] : new[] { memoryNotice }).Distinct().ToArray() },
                     Citations = (response.CitedSourceIds ?? []).Where(allowed.Contains).Distinct().ToArray()
                 };
                 await runtime.Writes.WaitAsync(ct);
@@ -251,9 +264,14 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                     assistant.ProposalIds = await db.Proposals.Where(p => requestedReferences.Contains(p.Id) && scope.NodeIds.Contains(p.ParentNodeId))
                         .Select(p => p.Id).ToArrayAsync(ct);
                     assistant.CampaignScopeIds = await ConversationCampaignContext.ValidateReferencesAsync(db, conversation, scope, response.CampaignScopeIds, ct);
+                    if (request.Unified)
+                    {
+                        await db.Entry(conversation).ReloadAsync(ct);
+                        assistant.ResearchAction = await chatResearch.SuggestAsync(conversation, user, response.ResearchAction, researchActionContext, ct);
+                    }
                     // The link may have been created while the provider was answering.
                     // Recheck under the write gate before creating any legacy work.
-                    if (effectiveMode == "research" && !await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct)
+                    if (!request.Unified && effectiveMode == "research" && !await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct)
                         && response.Proposals is { Count: > 0 })
                     {
                         var goal = await workflow.StageRequestedAsync(selectedNode, content, "chat", ct, user.Id, requestId,

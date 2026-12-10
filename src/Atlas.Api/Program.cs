@@ -14,6 +14,7 @@ using Atlas.Api.Conversations;
 using Atlas.Api.Campaigns;
 using Atlas.Api.Context;
 using Atlas.Api.KnowledgeSummaries;
+using Atlas.Api.Settings;
 using Microsoft.EntityFrameworkCore;
 
 if (args.Contains("--mcp", StringComparer.Ordinal))
@@ -31,6 +32,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<ResearchLimits>();
 builder.Services.AddSingleton<WorkRuntime>();
 builder.Services.AddScoped<AtlasApplication>();
+builder.Services.AddScoped<ChatResearchApplication>();
 builder.Services.AddScoped<ContextBuilder>();
 builder.Services.AddScoped<BudgetService>();
 builder.Services.AddScoped<ProposalService>();
@@ -42,6 +44,8 @@ builder.Services.AddBackups();
 builder.Services.AddConversations();
 builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
+builder.Services.AddGlobalSettings();
+builder.Services.AddOperatorSettingsActions();
 builder.Services.AddKnowledgeSummaries(builder.Configuration);
 builder.Services.AddScoped<KnowledgeReader>();
 builder.Services.AddScoped<KnowledgeSessionFactory>();
@@ -102,6 +106,7 @@ app.Use(async (context, next) =>
 
 app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
+app.MapGlobalSettingsEndpoints();
 app.MapKnowledgeGraphEndpoints();
 app.MapKnowledgeEndpoints();
 app.MapKnowledgeSummaryEndpoints();
@@ -110,6 +115,7 @@ app.MapWorkspaceEndpoints();
 app.MapOrganizationEndpoints();
 app.MapBackupEndpoints();
 app.MapConversationEndpoints();
+app.MapPost("/api/conversations/{conversationId}/messages/{messageId}/research-action", (string conversationId, string messageId, ChatActionRequest request, ChatResearchApplication application, CancellationToken ct) => application.ExecuteAsync(conversationId, messageId, request, ct));
 app.MapIntegrationEndpoints();
 app.MapCampaignEndpoints();
 app.MapEmbeddedUi(launch);

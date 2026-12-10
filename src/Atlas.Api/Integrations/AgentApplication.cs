@@ -5,12 +5,13 @@ using Atlas.Api.Data;
 using Atlas.Api.Context;
 using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
+using Atlas.Api.Settings;
 using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Integrations;
 
-public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration, ContextPolicy contextPolicy)
+public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration, ContextPolicy contextPolicy, GlobalSettingsStore globalSettings)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -78,22 +79,31 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
     }
 
     private async Task<AgentRequestDetail> SubmitAsync(IntegrationGrant grant, string idempotencyKey, string? nodeId,
-        string capability, string kind, object payload, CancellationToken ct)
+        string capability, string kind, object payload, CancellationToken ct, object? retryIdentity = null,
+        string? operatorWorkspaceId = null)
     {
         idempotencyKey = InputRules.Text(idempotencyKey, "Idempotency key", 128);
         var serialized = JsonSerializer.Serialize(payload, Json);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + serialized)));
+        var identity = retryIdentity is null ? serialized : JsonSerializer.Serialize(retryIdentity, Json);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + identity)));
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            var node = await authorization.RequireNodeAsync(grant, nodeId, capability, ct);
+            ResearchNode node;
+            if (operatorWorkspaceId is null) node = await authorization.RequireNodeAsync(grant, nodeId, capability, ct);
+            else
+            {
+                var selected = await authorization.OperatorScopeAsync(grant, operatorWorkspaceId, ct);
+                node = selected.Nodes.FirstOrDefault(n => n.Id == (nodeId ?? selected.Workspace.RootNodeId))
+                    ?? throw AtlasProblem.NotFound("Research topic in the selected workspace");
+            }
             if (kind == "experiment" && ((AgentExperimentRequest)payload).CampaignId is { } experimentCampaignId)
-                await RequireAgentCampaignAsync(grant, experimentCampaignId, node.Id, ct);
+                await RequireAgentCampaignAsync(grant, experimentCampaignId, node.Id, ct, operatorWorkspaceId);
             var existing = await db.Set<AgentRequest>().FirstOrDefaultAsync(r => r.GrantId == grant.Id && r.IdempotencyKey == idempotencyKey, ct);
             if (existing is not null)
             {
                 if (existing.PayloadHash != hash || existing.ScopeNodeId != node.Id) throw AtlasProblem.Conflict("That idempotency key already identifies a different request. Use a new key for changed content.");
-                return await DescribeAsync(existing, grant, false, ct);
+                return await DescribeAsync(existing, operatorWorkspaceId is null ? grant : null, false, ct);
             }
             if (kind == "campaign")
             {
@@ -104,14 +114,14 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
             var pending = await db.Set<AgentRequest>().CountAsync(r => r.GrantId == grant.Id && r.Status == "pendingReview" &&
                 (r.ProposalId == null || db.Proposals.Any(p => p.Id == r.ProposalId && p.Status == "pending")), ct);
             if (pending >= 50) throw AtlasProblem.Conflict("This connection has 50 pending requests. Review them in Atlas before submitting more.");
-            var item = new AgentRequest { GrantId = grant.Id, WorkspaceId = grant.WorkspaceId, ScopeNodeId = node.Id,
+            var item = new AgentRequest { GrantId = grant.Id, WorkspaceId = node.WorkspaceId, ScopeNodeId = node.Id,
                 IdempotencyKey = idempotencyKey, PayloadHash = hash, Kind = kind, PayloadJson = serialized };
             if (kind == "investigation")
             {
                 var request = (AgentInvestigationRequest)payload;
                 var goal = await workflow.StageRequestedAsync(node, request.Question, "research", ct, requestId: item.Id);
                 var proposal = new Proposal { ParentNodeId = node.Id, Title = request.Title, Question = request.Question,
-                    Rationale = "Requested by external agent connection '" + grant.Name + "'. Human approval is required.\n" + request.Rationale,
+                    Rationale = "Requested by external agent connection '" + grant.Name + "'. Approval by the owner or an explicitly delegated Atlas operator is required.\n" + request.Rationale,
                     Origin = "externalAgent", OriginRequestId = item.Id, TopicExplanation = request.Rationale,
                     GoalId = goal.Id, OriginConversationNodeId = node.Id,
                     ParentRelevance = "Agent selected this granted research scope.", ExpectedOutcome = "A source-backed investigation after approval.", Status = "pending" };
@@ -120,7 +130,10 @@ public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, Gr
             }
             db.Set<AgentRequest>().Add(item);
             var tracked = await db.Set<IntegrationGrant>().FirstAsync(g => g.Id == grant.Id, ct); tracked.LastUsedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(ct); return await DescribeAsync(item, grant, false, ct);
+            await db.SaveChangesAsync(ct);
+            // Operator scope was checked under this gate. Do not reapply the
+            // legacy anchor filter to an explicitly delegated cross-workspace result.
+            return await DescribeAsync(item, operatorWorkspaceId is null ? grant : null, false, ct);
         }
         finally { runtime.Writes.Release(); }
     }

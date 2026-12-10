@@ -1,11 +1,15 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { browseTopic } from './navigation';
 
 test.use({ timezoneId: 'America/Phoenix' });
 
-test('preserve an oversized paste as a scoped chat attachment, disclose context, and retain unsent drafts', async ({ page, request }) => {
+test('preserve oversized research documents, disclose reply context, and retain unsent drafts', async ({ page, request }) => {
   test.setTimeout(90000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  const originalSettings = await (await request.get('/api/settings')).json();
+  expect((await request.patch('/api/settings', {data:{expectedVersion:originalSettings.version,context:{...originalSettings.context,inputTokenLimit:16384,modelContextTokens:null,modelContextModel:null}}})).ok()).toBe(true);
+  try {
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Long research handoffs', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
@@ -13,33 +17,31 @@ test('preserve an oversized paste as a scoped chat attachment, disclose context,
   const input = page.locator('#chat-input');
   await expect(input).toBeEnabled();
   expect(await input.getAttribute('maxlength')).toBeNull();
+  await expect(page.getByLabel('Chat context budget', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Inspect context', exact: true })).toHaveCount(0);
   const original = '# Research handoff\r\n\r\n' + 'A hypothesis is not an established result. Preserve source provenance and competing interpretations.\n'.repeat(1200) + '\nCOMPLETE_PASTE_END: café and uncertainty remain intact.';
-  expect(original.length).toBeGreaterThan(100000);
   await input.fill(original);
-  // A textarea normalizes CRLF to LF; assert every character received by the composer.
   const pasted = original.replace(/\r\n/g, '\n');
   await expect(input).toHaveValue(pasted);
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
   await expect(page.getByRole('alert')).toContainText('Your complete paste is preserved');
   await page.getByRole('button', { name: 'Keep full text as an attachment', exact: true }).click();
   await expect(input).toHaveValue('');
-  await expect(page.getByLabel('Attachments for this message')).toContainText('pasted-research-1.md');
   await input.fill('Explain the uncertainty in the attached handoff.');
-  await page.getByLabel('Chat context budget', { exact: true }).selectOption('economy');
-  await page.getByRole('button', { name: 'Inspect context', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Attached document coverage');
-  await expect(page.getByRole('dialog')).toContainText('pasted-research-1.md');
-  await expect(page.getByRole('dialog')).toContainText('Selected passages only');
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  const sent = page.waitForRequest(request => request.url().endsWith('/messages') && request.method() === 'POST');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ unified: true, contextProfile: 'auto' });
   await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
-  await expect(page.locator('.saved-chat-attachments')).toContainText('pasted-research-1.md');
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /pasted-research-1\.md.*complete original/ }).click();
   expect(readFileSync((await (await downloadPromise).path())!, 'utf8')).toBe(pasted);
-  await page.getByRole('button', { name: /^Context used/ }).click();
+  await page.locator('.chat-message.assistant').getByLabel('Message actions', { exact: true }).click();
+  await page.getByRole('button', { name: 'Context used', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Context used for this reply', exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog')).toContainText('16,384');
+  await expect(page.getByRole('dialog')).toContainText('Attached document coverage');
+  await expect(page.getByRole('dialog')).toContainText('pasted-research-1.md');
+  await expect(page.getByRole('dialog')).toContainText('Selected passages only');
+  await expect(page.getByRole('button', { name: 'Compact older messages', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   const draft = 'UNSENT_DRAFT_BEGIN\n' + 'Check the failed experiment before planning more work.\n'.repeat(300) + 'UNSENT_DRAFT_END';
   await input.fill(draft);
@@ -47,89 +49,64 @@ test('preserve an oversized paste as a scoped chat attachment, disclose context,
   await expect(input).toHaveValue('');
   await page.getByRole('button', { name: 'Open chat: Explain the uncertainty in the attached handoff.', exact: true }).click();
   await expect(input).toHaveValue(draft);
-  const conversation = (await (await request.get('/api/conversations', { headers })).json())[0];
-  for (const question of ['Explain provenance.', 'Which saved claims are hypotheses?', 'What remains uncertain?']) {
-    const reply = await request.post(`/api/conversations/${conversation.id}/messages`, { headers, data: { content: question } });
-    expect(reply.ok()).toBe(true);
-  }
-  const beforeCompaction = await (await request.get(`/api/conversations/${conversation.id}/messages`, { headers })).json();
-  await page.getByRole('button', { name: 'Inspect context', exact: true }).click();
-  const compacted = page.waitForResponse(response => response.url().endsWith(`/conversations/${conversation.id}/compact`) && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Compact older messages', exact: true }).click();
-  expect((await compacted).ok()).toBe(true);
-  await expect(page.getByRole('dialog')).toContainText('Conversation memory updated');
-  const memory = await (await request.get(`/api/conversations/${conversation.id}/memory`, { headers })).json();
-  expect(memory.status).toBe('fresh'); expect(memory.coveredMessages).toBeGreaterThan(0);
-  expect(await (await request.get(`/api/conversations/${conversation.id}/messages`, { headers })).json()).toHaveLength(beforeCompaction.length);
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(input).toHaveValue(draft);
   const state = await (await request.get('/api/state', { headers })).json();
   expect(state.jobs).toHaveLength(0); expect(state.nodes).toHaveLength(1);
   expect(await (await request.get('/api/campaigns', { headers })).json()).toHaveLength(0);
   expect(errors).toEqual([]);
+  } finally {
+    const current=await(await request.get('/api/settings')).json();
+    expect((await request.patch('/api/settings',{data:{expectedVersion:current.version,context:originalSettings.context}})).ok()).toBe(true);
+  }
 });
 
-test('accept a long research objective verbatim and reject oversize without truncating its draft', async ({ page, request }) => {
+test('start a long objective from chat verbatim without truncating oversized drafts', async ({ page, request }) => {
   test.setTimeout(90000);
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Objective preservation', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Research', exact: true }).click();
   const objective = 'Identify the simplest useful evidence review process.\n' + 'Compare alternatives without treating untested assumptions as demonstrated results.\n'.repeat(220) + 'OBJECTIVE_END';
-  await page.locator('#chat-input').fill(objective);
-  await page.getByRole('button', { name: 'Set research objective', exact: true }).click();
-  const editor = page.getByLabel('Research objective', { exact: true });
-  await expect(editor).toHaveValue(objective);
-  expect(await editor.getAttribute('maxlength')).toBeNull();
-  const oversized = objective + 'Retain this additional research note and its unresolved competing interpretations. '.repeat(1300);
-  expect(oversized.length).toBeGreaterThan(100000);
-  await editor.fill(oversized);
-  await expect(editor).toHaveValue(oversized);
-  await expect(page.getByRole('button', { name: 'Start research', exact: true })).toBeDisabled();
-  await expect(page.getByRole('dialog')).toContainText('full text preserved');
-  await editor.fill(objective);
-  await page.getByRole('button', { name: 'Start research', exact: true }).click();
+  const oversized = '/research ' + objective + 'Retain this additional research note and its unresolved competing interpretations. '.repeat(1300);
+  await page.locator('#chat-input').fill(oversized);
+  await expect(page.locator('#chat-input')).toHaveValue(oversized);
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
+  await page.locator('#chat-input').fill('/research ' + objective);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect.poll(async () => (await (await request.get('/api/campaigns', { headers })).json()).length).toBe(1);
-  const campaigns = await (await request.get('/api/campaigns', { headers })).json();
-  expect(campaigns[0].objective).toBe(objective);
+  expect((await (await request.get('/api/campaigns', { headers })).json())[0].objective).toBe(objective);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.chat-message.user')).toContainText('OBJECTIVE_END');
 });
 
-test('show summary freshness, preserve evidence access, and keep upkeep opt in with a visible allowance', async ({ page, request }) => {
-  test.setTimeout(90000);
+test('maintain summary freshness from global memory settings and keep original evidence readable', async ({ page, request }) => {
+  test.setTimeout(120000);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  const settings = await (await request.get('/api/settings')).json();
+  expect((await request.patch('/api/settings', { data: { expectedVersion:settings.version, memory:{...settings.memory,automaticSummaries:false} } })).ok()).toBe(true);
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Summary-backed learning', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const topic = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Source provenance', question: 'What evidence distinguishes an imported claim from a verified finding?', runResearch: false } })).json();
   await request.post(`/api/nodes/${topic.id}/notes`, { headers, data: { kind: 'hypothesis', text: 'Stable source identifiers may reduce accidental citation attribution errors.' } });
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: topic.title, exact: true }).click();
-  await page.getByRole('tab', { name: /^Evidence/ }).click();
+  await browseTopic(page, topic.title);
+  await page.getByRole('tab', { name: 'Summary & evidence', exact:true }).click();
   const summary = page.getByLabel('AI research summary');
   await expect(summary).toContainText('Not summarized yet');
-  await summary.getByRole('button', { name: 'Summary upkeep', exact: true }).click();
-  const automatic = summary.getByRole('checkbox', { name: 'Keep research summaries updated automatically', exact: true });
-  await expect(automatic).not.toBeChecked();
-  await expect(summary.getByLabel('Maximum summary calls per day')).toHaveValue('6');
-  const before = await (await request.get('/api/summary-settings', { headers })).json();
-  expect(before.callsUsedToday).toBe(0);
-  await summary.getByRole('button', { name: 'Update summary', exact: true }).click();
-  await expect.poll(async () => (await (await request.get(`/api/summaries/${topic.id}`, { headers })).json()).isFresh, { timeout: 20000 }).toBe(true);
-  await expect(summary).toContainText('Current');
-  await expect(summary).toContainText(/Demo|Illustrative|illustrative|demo/);
-  await expect(summary.getByRole('button', { name: 'Update summary', exact: true })).toBeDisabled();
+  await expect(summary.getByRole('button', { name: 'Update summary', exact: true })).toHaveCount(0);
+  await expect(summary.getByRole('button', { name: 'Summary upkeep', exact: true })).toHaveCount(0);
+  await expect(page.locator('.findings-list')).toContainText('Stable source identifiers');
+  await page.getByRole('button', {name:'Settings',exact:true}).click();
+  await page.getByRole('button', {name:'Memory & knowledge',exact:true}).click();
+  await page.getByRole('checkbox', {name:/Maintain research summaries automatically/}).check();
+  await page.getByRole('button', {name:'Save settings',exact:true}).click();
+  await expect(page.getByRole('status')).toContainText('Global settings saved');
+  await page.getByRole('button', {name:'Done',exact:true}).click();
+  await expect.poll(async () => (await (await request.get(`/api/summaries/${topic.id}`, { headers })).json()).isFresh, { timeout: 60000 }).toBe(true);
+  await expect(summary).toContainText('Current',{timeout:15000});
   await request.post(`/api/nodes/${topic.id}/notes`, { headers, data: { kind: 'decision', text: 'Inspect the original source before relying on a claim.' } });
-  await expect(summary).toContainText('Needs refresh', { timeout: 20000 });
-  await expect(summary).toContainText('The old summary is withheld from chats');
-  await expect(automatic).not.toBeChecked();
-  await summary.getByLabel('Maximum summary calls per day').fill('2');
-  const savedPolicy = page.waitForResponse(response => response.url().endsWith('/api/summary-settings') && response.request().method() === 'PATCH');
-  await summary.getByRole('button', { name: 'Save summary upkeep', exact: true }).click();
-  expect((await savedPolicy).ok()).toBe(true);
-  const settings = await (await request.get('/api/summary-settings', { headers })).json();
-  expect(settings.autoRefresh).toBe(false); expect(settings.dailyCallLimit).toBe(2);
+  await expect.poll(async () => {const next=await (await request.get(`/api/summaries/${topic.id}`, {headers})).json();return next.isFresh&&next.coverage.totalFindings===2;}, {timeout:60000}).toBe(true);
+  await expect(page.locator('.findings-list')).toContainText('Inspect the original source');
   expect((await (await request.get('/api/state', { headers })).json()).jobs).toHaveLength(0);
   expect(errors).toEqual([]);
 });

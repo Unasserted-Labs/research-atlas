@@ -17,6 +17,8 @@ public sealed class Conversation
     public string[] ScopeNodeIds { get; set; } = [];
     public string? ProposalId { get; set; }
     public string? LegacyNodeId { get; set; }
+    public string? ParentConversationId { get; set; }
+    public string? OriginMessageId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ArchivedAt { get; set; }
@@ -28,6 +30,7 @@ public sealed class ConversationConfiguration : IEntityTypeConfiguration<Convers
     {
         builder.ToTable("Conversations");
         builder.HasIndex(x => new { x.WorkspaceId, x.UpdatedAt });
+        builder.HasIndex(x => new { x.WorkspaceId, x.ParentConversationId });
         builder.HasIndex(x => x.LegacyNodeId).IsUnique().HasFilter("\"LegacyNodeId\" IS NOT NULL");
         builder.Property(x => x.ScopeNodeIds).HasConversion(
             value => JsonSerializer.Serialize(value, (JsonSerializerOptions?)null),

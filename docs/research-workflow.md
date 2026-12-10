@@ -1,6 +1,12 @@
 # Research requests, approvals, and results
 
-Atlas keeps a research request connected to the independent conversation that started it. Use Ask mode for ordinary study and discussion, or Research mode to propose further work. Multiple chats can use the same knowledge scope without sharing their conversation history. See [conversations](conversations.md). A topic, its conversation, a proposed investigation, and a model run are separate records. This lets the interface show what was requested, what was approved, what is running, and what actually finished without treating a status message as a scientific finding.
+Atlas keeps a research request connected to the conversation that started it. The main composer supports both ordinary study and explicit research instructions; there is no required Ask/Research toggle. Send `/research <objective>` to start, then approve meaningful areas and follow progress in the same chat. Routine work inside approved areas uses global defaults. See [the practical workflow](getting-useful-research.md) and [research campaigns](research-campaigns.md).
+
+Multiple chats can use the same knowledge scope without sharing private histories. A topic, conversation, approval, and model run remain separate records so Atlas can show what was requested, authorized, and actually found. Side discussions and shared answers do not start work. See [conversations](conversations.md).
+
+## Compatibility: earlier one-shot research and assessments
+
+The remainder of this guide documents the earlier proposal/job workflow and its retained APIs. Existing imports, jobs, causal receipts, and clients continue to use these records. The normal UI now directs new objectives through chat and campaigns; it does not require these older assessment or research-mode controls.
 
 ## From a question to inspectable results
 
@@ -37,9 +43,9 @@ The provider is instructed to establish relevant concepts, domains, problems, or
 
 Model suggestions may nominate an existing `parentNodeId`. The application accepts it only when it is an active node inside the selected scope and workspace. An omitted parent uses the selected node. Out-of-scope IDs are discarded, and approval still enforces depth, capacity, provider, and budget limits. Root assessments can therefore propose work beneath an existing method or problem without flattening every follow-up into another root topic.
 
-## Resume research is an explicit assessment
+## Legacy assessment API
 
-**Resume research** reviews the selected scope's saved knowledge for an objective. It can run at the workspace root. With a live provider it makes one bounded, explicitly requested model call with no web-search tools. It summarizes what is known, decisions already made, unresolved uncertainty, and useful next topics. It saves a job of kind `assessment` and optional pending proposals.
+The retained assessment API reviews the selected scope's saved knowledge for an objective. It can run at the workspace root. With a live provider it makes one bounded, explicitly requested model call with no web-search tools. It summarizes what is known, decisions already made, unresolved uncertainty, and useful next topics. It saves a job of kind `assessment` and optional pending proposals. The current chat's **Resume** instead continues its saved campaign and does not call this legacy endpoint.
 
 An assessment does not create findings or sources, overwrite a topic's research summary, change its tree, or start another research job. Approval remains a separate step. Existing pending proposals can be linked to the new objective instead of duplicated. The same call/run limits, provider binding, cancellation, and restart rules apply.
 
@@ -78,4 +84,4 @@ All these requests use the selected workspace through `X-Atlas-Workspace`. The s
 
 Completed jobs expose `summary`, `contextTruncated`, `newFindingIds`, `newSourceIds`, `newNodeIds`, `proposalIds`, and corresponding `reusedFindingIds`, `reusedSourceIds`, `reusedNodeIds`, and `reusedProposalIds`. These arrays contain IDs of actual persisted records. Proposal IDs identify reviewable work, not permission to execute it.
 
-Format-4 [backups](backups.md) preserve goals, goal/proposal links, activity deliveries, exact run results, and versioned [import instructions](importing-research.md). Structured references are validated and remapped on restore; credentials and integration grant secrets are excluded.
+Current format-7 [backups](backups.md) retain these earlier goals, links, activity deliveries, exact run results, and versioned [import instructions](importing-research.md), alongside later chat/campaign records. Structured references are validated and remapped on restore; credentials and integration grant secrets are excluded.

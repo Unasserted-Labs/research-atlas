@@ -15,6 +15,7 @@ public record ResearchUsage(long? InputTokens = null, long? OutputTokens = null,
 public record ResearchOutput(string Summary, IReadOnlyList<EvidenceSource> Sources, IReadOnlyList<EvidenceFinding> Findings, IReadOnlyList<SuggestedTopic> Proposals, ResearchUsage? Usage = null);
 public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History, string Mode = "research")
 {
+    public bool Unified { get; init; }
     public int InputTokenBudget { get; init; } = 32_768;
     public int? ModelContextTokens { get; init; }
     public int OutputReserveTokens { get; init; } = 8192;
@@ -27,11 +28,15 @@ public record ChatTurn(string Role, string Content);
 public record ChatOutput(string Content, IReadOnlyList<string> CitedSourceIds, IReadOnlyList<SuggestedTopic>? Proposals = null,
     IReadOnlyList<string>? ProposalIds = null, IReadOnlyList<string>? CampaignScopeIds = null)
 {
+    public SuggestedResearchAction? ResearchAction { get; init; }
     public ResearchUsage? Usage { get; init; }
     public int RetrievalCount { get; init; }
     public int ModelRequests { get; init; } = 1;
     public string[] RetrievalNotices { get; init; } = [];
 }
+public record SuggestedResearchAction(string Kind);
+public record MessageResearchAction(string Kind, string ScopeNodeId, string? Objective = null,
+    string? CampaignId = null, int? ExpectedVersion = null, string Status = "pending", string? ResultCampaignId = null);
 public record EngineInfo(string Mode, string Label, bool Configured, string Detail, string Model);
 public interface IResearchEngine
 {

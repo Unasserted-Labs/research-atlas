@@ -1,6 +1,6 @@
 import { request } from './api';
 import type { ContextProfile } from './contextApi';
-export type AgentCapability = 'read' | 'requestResearch' | 'submitEvidence' | 'submitImport';
+export type AgentCapability = 'read' | 'requestResearch' | 'submitEvidence' | 'submitImport' | 'controlAtlas';
 export interface AgentStatus { agentListenerEnabled: boolean; agentUrl: string; executablePath: string; capabilities: AgentCapability[]; listenerError?: string | null }
 export interface AgentGrant { id: string; workspaceId: string; scopeNodeId: string; name: string; capabilities: AgentCapability[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }
 export interface CreatedAgentGrant { grant: AgentGrant; token: string; configuration: { mcpServers: Record<string, { command: string; args: string[]; env: Record<string,string> }> } }
@@ -19,6 +19,7 @@ export const integrationsApi = {
   status: (signal?: AbortSignal) => request<AgentStatus>('/integrations/status', { signal }),
   grants: (signal?: AbortSignal) => request<AgentGrant[]>('/integrations/grants', { signal }),
   create: (name: string, scopeNodeId: string, capabilities: AgentCapability[]) => post<CreatedAgentGrant>('/integrations/grants', { name, scopeNodeId, capabilities }),
+  update: (id: string, capabilities: AgentCapability[]) => request<AgentGrant>(`/integrations/grants/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ capabilities }) }),
   revoke: (id: string) => post<AgentGrant>(`/integrations/grants/${encodeURIComponent(id)}/revoke`),
   submissions: (signal?: AbortSignal) => request<AgentSubmission[]>('/integrations/requests', { signal }),
   submission: (id: string, signal?: AbortSignal) => request<AgentSubmissionDetail>(`/integrations/requests/${encodeURIComponent(id)}`, { signal }),

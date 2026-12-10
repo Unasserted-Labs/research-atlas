@@ -31,7 +31,7 @@ public sealed class CampaignHost : WebApplicationFactory<Program>
         builder.ConfigureServices(services =>
         {
             foreach (var descriptor in services.Where(s => s.ServiceType == typeof(IHostedService)
-                && s.ImplementationType != null && new[] { typeof(ResearchWorker), typeof(CampaignWorker), typeof(Atlas.Api.Ingestion.ImportWorker), typeof(Atlas.Api.Organization.OrganizationWorker) }.Contains(s.ImplementationType)).ToArray()) services.Remove(descriptor);
+                && s.ImplementationType != null && new[] { typeof(Atlas.Api.KnowledgeSummaries.KnowledgeSummaryWorker), typeof(ResearchWorker), typeof(CampaignWorker), typeof(Atlas.Api.Ingestion.ImportWorker), typeof(Atlas.Api.Organization.OrganizationWorker) }.Contains(s.ImplementationType)).ToArray()) services.Remove(descriptor);
             services.RemoveAll<IResearchEngine>(); services.AddSingleton<IResearchEngine>(Engine);
             services.RemoveAll<ICampaignReasoner>(); services.AddSingleton<ICampaignReasoner>(Lead);
         });
@@ -353,7 +353,7 @@ public sealed class CampaignTests
         var unfinished = await Start(client, setup.Conversation, setup.Root, request: "restore-queued");
         Assert.All(finished.Tasks, task => { Assert.NotEmpty(task.ReuseKey); Assert.NotEmpty(task.ResultKey); });
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(6, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
+        Assert.Equal(7, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
         await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup }));
         var restored = await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup, name = "Restored objective research" }));
         var restoredWorkspace = restored.GetProperty("workspace").GetProperty("id").GetString()!;

@@ -7,7 +7,7 @@ namespace Atlas.Api.Context;
 
 /// <summary>Storage limits are independent from the estimated context allowance. No tokenizer
 /// or undocumented provider context window is assumed by this local policy.</summary>
-public sealed class ContextPolicy(IConfiguration configuration, IResearchEngine engine)
+public sealed class ContextPolicy(IConfiguration configuration, IResearchEngine engine, Atlas.Api.Settings.GlobalSettingsStore? global = null)
 {
     public const int MaxMessageCharacters = 100_000;
     public const int MaxAttachmentBytes = 1024 * 1024;
@@ -18,12 +18,14 @@ public sealed class ContextPolicy(IConfiguration configuration, IResearchEngine 
     // Used only for JSON model input, never embedded into an HTML document. Avoid turning
     // Unicode and code punctuation into repeated escape sequences before the model sees it.
     internal static readonly JsonSerializerOptions PromptJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    public int OutputReserveTokens => Math.Clamp(configuration.GetValue("Context:OutputReserveTokens", 8192), 1024, 32768);
+    public int OutputReserveTokens => global?.Current.Context.OutputReserveTokens ?? Math.Clamp(configuration.GetValue("Context:OutputReserveTokens", 8192), 1024, 32768);
     public int? ModelContextTokens
     {
         get
         {
             var model = engine.Info.Model;
+            var preference = global?.Current.Context;
+            if (preference?.ModelContextTokens is { } declared && string.Equals(preference.ModelContextModel, model, StringComparison.Ordinal)) return declared;
             var entry = configuration.GetSection("Context:ModelContextTokens").GetChildren()
                 .FirstOrDefault(x => string.Equals(x.Key, model, StringComparison.Ordinal));
             var configured = entry?.Get<int?>() ?? configuration.GetValue<int?>("Context:DefaultModelContextTokens");
@@ -35,10 +37,15 @@ public sealed class ContextPolicy(IConfiguration configuration, IResearchEngine 
     {
         var max = ModelContextTokens;
         var limit = max.HasValue ? max.Value - OutputReserveTokens : int.MaxValue;
+        var preferences = global?.Current.Context;
+        var automatic = Math.Min(262_144, max.HasValue && (preferences?.Adaptive ?? true) ? limit : Math.Min(limit, preferences?.InputTokenLimit ?? 65_536));
         ContextProfile Profile(string id, string label, int value) => new(id, label, Math.Min(value, limit), limit >= 12_288,
             max.HasValue ? $"At most {Math.Min(value, limit):N0} estimated input tokens, within the configured {max:N0}-token model window."
                 : $"At most {value:N0} estimated input tokens. The selected model's context window has not been configured; this is an application allowance, not a provider capability guarantee.");
-        return new([Profile("economy", "Economy", 16_384), Profile("balanced", "Balanced", 32_768), Profile("extended", "Extended", 65_536),
+        return new([new("auto", "Automatic", automatic, automatic >= 12_288,
+                    max.HasValue ? "Uses global context settings and the configured capacity for this selected model, reserving output space."
+                        : "Uses the global input allowance because this model's capacity is not configured. Counts remain estimates; no unsupported capacity is assumed."),
+                Profile("economy", "Economy", 16_384), Profile("balanced", "Balanced", 32_768), Profile("extended", "Extended", 65_536),
                 new("maximum", "Maximum", max.HasValue ? Math.Min(262_144, limit) : 0, max.HasValue && limit >= 12_288,
                     max.HasValue ? "Uses the configured model window, reserving output capacity. Application input ceiling: 262,144 estimated tokens."
                         : "Unavailable until the selected model's context window is configured on the server.")],
@@ -52,19 +59,20 @@ public sealed class ContextPolicy(IConfiguration configuration, IResearchEngine 
         if (!profile.Available) throw AtlasProblem.Invalid(profile.Detail);
         return profile;
     }
+    public string DefaultProfileId() => global is null ? "balanced" : "auto";
     public void RequireObjectiveFits(string objective, string instructions, string? profileId)
     {
         var profile = RequireProfile(profileId);
         var fixedTokens = EstimateTokens(JsonSerializer.Serialize(new { Objective = objective, Instructions = instructions }, PromptJson))
             + SystemReserveTokens + ToolReserveTokens + 2048;
         if (fixedTokens > profile.InputTokenBudget)
-            throw AtlasProblem.Invalid("The complete objective and required instructions do not fit the selected context profile. Choose a larger available profile before requesting, starting, or redirecting research. No part of the objective was removed and no model call was started.");
+            throw AtlasProblem.Invalid("The complete objective and required instructions do not fit the current context allowance. Review the model capacity and input allowance in global Settings, or attach/import supporting documents. No part of the objective was removed and no model call was started.");
     }
     public static string ProfileId(string? value)
     {
         var id = value?.Trim().ToLowerInvariant() ?? "balanced";
-        if (id is not ("economy" or "balanced" or "extended" or "maximum"))
-            throw AtlasProblem.Invalid("Choose Economy, Balanced, Extended, or a configured Maximum context profile.");
+        if (id is not ("auto" or "economy" or "balanced" or "extended" or "maximum"))
+            throw AtlasProblem.Invalid("Choose automatic context from global Settings or a supported legacy context profile.");
         return id;
     }
     public static int EstimateTokens(string? text) => string.IsNullOrEmpty(text) ? 0 : checked((Encoding.UTF8.GetByteCount(text) + 2) / 3);

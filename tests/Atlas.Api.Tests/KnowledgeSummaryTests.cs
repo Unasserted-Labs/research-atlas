@@ -269,12 +269,14 @@ internal sealed class SummaryFixture : IAsyncDisposable
     public string WorkspaceId { get; } = Guid.NewGuid().ToString();
     public string RootId { get; } = Guid.NewGuid().ToString();
     public KnowledgeSummaryWorker Worker { get; private set; } = null!;
-    public static async Task<SummaryFixture> CreateAsync()
+    public static async Task<SummaryFixture> CreateAsync(bool globalSettings = false)
     {
         var fixture = new SummaryFixture();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        { ["Summaries:DisableWorker"] = "true", ["Summaries:DebounceSeconds"] = "0" }).Build();
+        { ["Summaries:DisableWorker"] = "true", ["Summaries:DebounceSeconds"] = "0", ["Research:DataPath"] = fixture.path + "-settings" }).Build();
         var services = new ServiceCollection(); services.AddSingleton<IConfiguration>(configuration);
+        if (globalSettings)
+        { services.AddSingleton<Atlas.Api.Providers.ProviderSettings>(); services.AddSingleton<Atlas.Api.Settings.GlobalSettingsStore>(); }
         services.AddSingleton<ResearchLimits>(); services.AddSingleton<WorkRuntime>(); services.AddScoped<BudgetService>();
         services.AddSingleton<IResearchEngine>(fixture.Engine); services.AddDbContext<AtlasDb>(options => options.UseSqlite("Data Source=" + fixture.path));
         services.AddKnowledgeSummaries(configuration); services.AddSingleton<IKnowledgeSummaryReasoner>(fixture.Reasoner);
@@ -290,7 +292,8 @@ internal sealed class SummaryFixture : IAsyncDisposable
     }
     public KnowledgeSummaryWorker NewWorker() => new(Services.GetRequiredService<IServiceScopeFactory>(),
         Services.GetRequiredService<WorkRuntime>(), Services.GetRequiredService<KnowledgeSummaryRuntime>(),
-        Services.GetRequiredService<KnowledgeSummaryLimits>(), Services.GetRequiredService<ResearchLimits>(), NullLogger<KnowledgeSummaryWorker>.Instance);
+        Services.GetRequiredService<KnowledgeSummaryLimits>(), Services.GetRequiredService<ResearchLimits>(), NullLogger<KnowledgeSummaryWorker>.Instance,
+        Services.GetService<Atlas.Api.Settings.GlobalSettingsStore>());
     public async Task DbAsync(Func<AtlasDb, Task> action)
     { using var scope = Services.CreateScope(); await action(scope.ServiceProvider.GetRequiredService<AtlasDb>()); }
     public async Task<string> TopicAsync(string parent, string title)
@@ -316,5 +319,6 @@ internal sealed class SummaryFixture : IAsyncDisposable
     {
         await Services.DisposeAsync();
         foreach (var file in new[] { path, path + "-wal", path + "-shm" }) try { File.Delete(file); } catch (IOException) { }
+        if (Directory.Exists(path + "-settings")) Directory.Delete(path + "-settings", true);
     }
 }

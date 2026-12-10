@@ -20,8 +20,11 @@ public static class ContextSchemaUpgrade
             foreach (var (table, column, definition) in new[]
             {
                 ("Conversations", "ContextProfile", "TEXT NOT NULL DEFAULT 'balanced'"),
+                ("Conversations", "ParentConversationId", "TEXT NULL"),
+                ("Conversations", "OriginMessageId", "TEXT NULL"),
                 ("ResearchCampaigns", "ContextProfile", "TEXT NOT NULL DEFAULT 'balanced'"),
-                ("Messages", "ContextReport", "TEXT NULL")
+                ("Messages", "ContextReport", "TEXT NULL"),
+                ("Messages", "ResearchAction", "TEXT NULL")
             })
             {
                 await using var inspect = connection.CreateCommand(); inspect.Transaction = transaction.GetDbTransaction();

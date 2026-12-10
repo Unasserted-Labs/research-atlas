@@ -19,7 +19,7 @@ export function SubmissionAge({ submission }: { submission: AgentSubmission }) {
 export function AgentSubmissionContent({ detail }: { detail: AgentSubmissionDetail }) {
   if (detail.request.kind === 'campaign') {
     const payload = detail.payload as AgentCampaignPayload;
-    const context = { economy: 'Economy · up to 16,384 input tokens', balanced: 'Balanced · up to 32,768 input tokens', extended: 'Extended · up to 65,536 input tokens', maximum: 'Maximum · configured provider limit' }[payload.contextProfile || 'balanced'];
+    const context = { auto: 'Automatic', economy: 'Economy · up to 16,384 input tokens', balanced: 'Balanced · up to 32,768 input tokens', extended: 'Extended · up to 65,536 input tokens', maximum: 'Maximum · configured provider limit' }[payload.contextProfile || 'balanced'];
     return <div className="agent-campaign-submission">
       <TextSection title="Research objective">{payload.objective}</TextSection>
       <section className="agent-submission-section"><h5>Requested research allowance</h5><dl className="agent-campaign-budget" aria-label="Requested research allowance">

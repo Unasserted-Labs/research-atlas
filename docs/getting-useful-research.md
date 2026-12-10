@@ -1,71 +1,75 @@
 # Start, discuss, and resume useful research
 
-Atlas separates three things: the knowledge you have saved, the conversations you use to understand it, and the research campaigns working toward an objective. A new chat does not mean a new research run. A map branch does not require its own chat.
+Use **Chat** to ask questions, direct research, and understand its results. Use **Map** to browse what Atlas has organized. You can start as many independent conversations as you need; a topic does not require its own chat, and a new chat does not launch research.
 
 ## Resume a project from accumulated notes
 
-1. Select the project's workspace. Use **Import research** to add your Markdown handoff if it is not already there. Optional import instructions can explain how to organize it and distinguish observations, experiments, rejected ideas, and unresolved questions. Review the proposed structure and apply it. Importing does not authorize new investigations.
-2. Choose **New chat** and keep its knowledge scope on **All research** for a project-wide review. Narrow the scope when the question concerns only one branch. Browsing the map does not silently change this chat's scope.
-3. Choose **Research** and paste the objective: the problem you want to solve, constraints, what a useful answer looks like, and any experimental methodology. Objectives accept up to 100,000 characters without silently cutting a paste. You can ask Atlas to compare alternatives and avoid treating previous decisions as final.
-4. Review the scope and limits in **Start research campaign**. The first step reviews saved knowledge. There is no need to pay for a separate Ask message merely to trigger that review.
-5. Read the campaign's explanation of where the objective stands. Approve an area when its question, expected outcome, boundaries, and task allowance look useful. Use **Discuss this area in Ask mode** when you want an explanation before deciding.
-6. Follow the campaign card in the originating chat or open **Research progress**. It shows approved areas, current work, new and reused evidence, what changed, and the next decision. One approval can cover several routine investigations in that area.
+1. Select the project's workspace. Use **Import research** in the chat menu or **Settings → Data** if your Markdown handoff is not already there. Optional import instructions can distinguish observations, experiments, rejected ideas, and open questions. Review and apply the proposed organization. Importing does not authorize new investigations.
+2. Choose **New chat** and keep **All research** for a project-wide review. Narrow its knowledge scope when your question concerns one branch. Browsing the map does not change the chat's scope.
+3. Tell Atlas what you want to investigate. An explicit start can use `/research` followed by the objective, constraints, and useful outcome. For example: `/research a simple source-provenance architecture. Review accumulated experiments, compare competing approaches objectively, and propose small prototypes that resolve the remaining uncertainty.` You can paste the full methodology after that instruction; objectives accept up to 100,000 characters.
+4. Atlas starts from the saved research and reports what is established, unresolved, or worth investigating. It uses your global settings without asking for a separate campaign destination or budget. When a less explicit message produces a suggested research action, inspect its objective and choose **Run** or **Dismiss**.
+5. Approve a meaningful research area when its explanation, boundaries, and expected outcome make sense. Open a side discussion when you want to ask why before deciding. Routine work inside an approved area can proceed without a new approval for every lookup.
+6. Follow progress in the same chat. Research updates link to new and reused evidence, map changes, decisions, and the eventual conclusion or prototype brief. **Needs review** collects pending decisions and how long they have been waiting.
 
-A useful campaign may finish without adding a branch. It can answer from existing evidence, conclude that an approach is insufficient, or identify a small experiment that would settle the remaining uncertainty. A long list of sources is not the goal.
+If the chat already has an unfinished objective, a new research request can change its direction. Atlas offers that redirect as a reviewable action instead of silently replacing it. `/redirect <revised objective>` is an explicit instruction to change direction. Existing evidence remains saved; areas for the revised objective require approval again.
 
-## Study without starting more work
+A useful investigation may finish without adding a branch. It can answer from existing evidence, reject an unsuitable approach, or identify the experiment that would settle uncertainty. The objective is a useful conclusion, not a longer source list.
 
-Start another chat in **Ask** mode. Ask for an explanation, compare saved alternatives, inspect a claim, or study a topic. Ask mode cannot create proposals or research jobs. Source references and approval references open their saved records.
+## Study and follow your curiosity
 
-A conversation can use a whole workspace, one branch and its descendants, or several explicit scopes. Use **Chat about this topic** to start a scoped discussion from the map. The conversation settings let you name the chat and choose its scope. Copy an individual message or export the whole chat as Markdown or JSON.
+Ask ordinary questions in the same chat: “What have we established?”, “Why did that fail?”, or “Explain this technique.” These answers use saved research without launching a web investigation. If the answer suggests starting research, its action card requires a decision.
 
-Use **Use existing research** to connect a new conversation to an existing campaign. This keeps its objective, approval history, results, and spent allowance. Linking a campaign or asking about it does not restart it. Messages in a campaign-linked chat explain the saved campaign; explicit campaign controls change its execution.
+Use **New chat** for another independent discussion, or open a message's menu and choose **Discuss in a side chat**. **Discuss** on a map topic also opens a scoped conversation. Side chats have their own histories and a **Back to parent chat** link. They do not inherit the entire parent transcript or run a campaign merely because a quoted message mentions research.
 
-Switching from Research to Ask changes how that conversation behaves. It does not stop an already running campaign. Use **Pause campaign** or **Cancel campaign** to stop its work.
+When a side discussion yields an explanation worth keeping in the parent conversation, choose **Send answer to parent** on that answer. Atlas saves a labelled copy with references and sharing provenance. Sharing does not verify the answer, add it as a finding, approve a direction, or restart research. Both chats must still allow the evidence the answer used.
+
+Conversation details let you rename the chat and choose its knowledge scope. Copy an individual message, copy the whole conversation, or export Markdown or JSON from its menu. **Follow existing research** links another compatible conversation to the same objective and saved results without starting a duplicate.
 
 ## Bring a long document into a discussion
 
-Use the paperclip in an Ask chat to attach Markdown, text, or JSON: up to four files per message, each up to 1 MiB of UTF-8 text. Ask what you want to understand or do with them. The complete originals stay with the saved message, and Atlas can retrieve selected passages as needed. They do not become research branches or verified evidence automatically.
+Use the paperclip to attach Markdown, text, or JSON: up to four files per message, each up to 1 MiB of UTF-8 text. The complete originals stay with the saved message, and Atlas can retrieve selected passages as needed. They do not automatically become workspace evidence or map branches.
 
-If a paste exceeds the 100,000-character message limit, it remains intact in the composer. Choose **Keep full text as an attachment** and write a shorter question. Use **Import research** when the document should become part of the project's durable knowledge and be available to new research campaigns.
+If a paste exceeds 100,000 characters, it remains intact in the composer. Choose **Keep full text as an attachment**, then write a shorter question. Import a document when it should become part of the durable research that other chats and investigations can reuse.
 
-**Inspect context** shows the draft's estimated usage, selected history, document coverage, and omitted material. Start with Balanced; choose Extended when the complete question or objective needs more room. Increasing the allowance does not force Atlas to fill it. Unsent drafts survive switching views in the current browser session, but not a page reload; sent originals are persisted.
+Context is allocated automatically. **Context used** in an answer's message menu explains selected evidence, history, attachments, memory, and omitted material. Global context settings are under **Settings → Usage & limits**. Unsent drafts survive switching views in the current browser session; sent originals are persisted. A page reload can discard an unsent draft.
 
-## Keep an overview without rereading the whole archive
+## Keep an overview as research grows
 
-Open a topic or workspace in **Knowledge** and choose **Update summary**. Read its conclusions, alternatives, rejected approaches, open questions, and linked evidence. The coverage display tells you when the synthesis is partial. A current summary guides chats; the agent can retrieve supporting originals when needed.
+Open a topic in **Map → Summary & evidence** to read its current conclusions, alternatives, rejected approaches, open questions, and supporting evidence. Atlas maintains these briefs automatically as evidence changes. Chats can use a fresh brief for orientation and retrieve originals when they need more detail. A summary's coverage display explains when its synthesis is partial.
 
-**Summary upkeep** can maintain these briefs automatically after research changes. It is off until enabled for that workspace. Its default limit is six calls per UTC day, adjustable to 1–50; manual refreshes and failed attempts share the allowance. A large imported tree can take several allowances to populate, so update a selected topic explicitly or increase the initial allowance deliberately. Upkeep does not start or resume research.
+Conversation memory is maintained automatically when older history puts pressure on context. Atlas can summarize one older batch before answering, while retaining recent exchanges and the complete original transcript. An answer can still retrieve relevant original turns.
 
-For a long conversation, open **Inspect context → Compact older messages**. This is a separate, explicit model call that summarizes older exchanges while keeping the newest three exchanges verbatim. The original transcript remains intact and can still be retrieved or exported. Subsequent compaction extends the previous memory rather than starting over. See [adaptive context and summaries](adaptive-context.md) for the complete workflow and limits.
+Both behaviors are enabled by default for every workspace, including restored ones. Control them in **Settings → Memory & knowledge**. Global summary allowance, context fallback, and advanced ceilings are under **Usage & limits**. A large imported tree may take several maintenance cycles to summarize. A failed automatic attempt is not repeatedly replayed against unchanged input; missing summaries do not prevent ordinary chat from using the original evidence. See [adaptive context and summaries](adaptive-context.md).
 
 ## Decide what to approve
 
-Approve the area and its bounded task allowance, not every search. The proposed area should explain which uncertainty it would reduce and how the result helps the objective. A paper, benchmark, or individual finding belongs under its relevant concept; it should not automatically become a new top-level field.
+Approve new areas and meaningful changes of direction. The proposal should explain the concept, the uncertainty it reduces, and how the result serves your objective. A paper, benchmark, or individual finding usually belongs under a concept instead of becoming a separate field.
 
-- **Approve area:** authorize routine investigation inside the stated boundaries and remaining limits.
-- **Save for later:** preserve the idea without starting work.
-- **Reject area:** record that you do not want to pursue that direction.
-- **Discuss:** open an Ask conversation about the proposal without authorizing it.
+- **Approve:** authorize routine work within the stated area and remaining global research allowance.
+- **Save for later:** preserve the direction without starting it.
+- **Reject:** record that you do not want to pursue that direction.
+- **Discuss:** ask for an explanation without authorizing work.
 
-A new field, changed direction, or larger allowance requires a new owner decision. Waiting ages reflect saved review timestamps, not when you happened to open the screen.
+Approvals establish scope. Emergency ceilings limit how long an approved run can continue if it gets stuck or unusually expensive. They are configured once in Settings, not negotiated for every task. A campaign also stops when the question is answered, an experiment is needed, or repeated work adds no useful progress.
 
-## When Atlas says an experiment is needed
+## Pause, experiment, and continue
 
-Read the prototype brief and its success/failure criteria. A brief is a proposal to test, not evidence that the approach works. Implement the smallest experiment in your coding environment, collect actual observations and measurements, and save the outcome in Atlas.
+Send `/pause` or choose **Pause** to stop further research calls while retaining completed evidence. Ordinary questions, opening another chat, and browsing the map do not pause background work.
 
-A supported local MCP coding client can search saved knowledge, request a campaign, read its result, and submit an experiment report. The report includes the setup, procedure, expected and observed outcomes, limitations, artifact pointers, and code revision. Owner acceptance saves it as agent-supplied, unverified evidence. It does not run code, fetch artifacts, certify the result, or automatically resume a campaign.
+When Atlas produces a prototype brief, run the smallest useful experiment in your coding environment and record actual observations and measurements. The brief's success/failure criteria are a proposal to test, not proof that an approach works.
 
-After accepting the evidence, use **Resume campaign**. Atlas reassesses the same objective with the new evidence and remaining allowance, preserving previous results and completed tasks. Use **Redirect research** only when the objective itself changes; prior evidence and spending remain recorded, while old area approvals are superseded.
+A supported local MCP coding client can search saved knowledge, request an objective, read its result, and submit an experiment report. Acceptance saves that report as agent-supplied, unverified evidence. Atlas does not run code, fetch artifacts, certify the result, or implicitly continue research when the report arrives.
 
-See [local coding-agent connections](local-agent-tools.md) for generated configuration and the complete tool contract.
+To let a trusted coding agent manage the whole cycle, open **Settings → Connections → Edit permissions** and enable **Full Atlas control**. The existing token continues working. The agent can then approve research areas, accept its own measurements, and explicitly resume the same campaign through the action catalog. It can repeat research and prototypes toward the objective without requiring you to accept each step. This permission applies across every workspace and private chat; scoped connections continue to require your decisions.
 
-## What the limits mean
+After saving the results, send `/resume` or choose **Resume**. Atlas reassesses the same objective with the new evidence and current global settings. Completed work and spent counters are preserved. If the emergency ceiling has been reached, increase it in Settings and explicitly resume; saving settings alone does not restart work. See [local coding-agent connections](local-agent-tools.md) for setup and the complete tool contract.
 
-Campaign limits bound model attempts, research-enabled attempts, task count, and active time. A research-enabled attempt can contain multiple upstream web searches. Reported token/search usage is shown when available; unknown usage is not treated as zero. Atlas reserves a final synthesis call instead of spending every available call on more searching.
+## What usage and coverage mean
 
-Knowledge context is bounded and query-ranked. Balanced allows 32,768 estimated input tokens; Economy uses 16,384 and Extended uses 65,536. Maximum requires an explicitly configured model window. Estimates use UTF-8 bytes divided by three, not the provider's tokenizer, and the complete provider request is checked again before sending. A large draft can require a different profile or document processing even when it fits the storage limit.
+The defaults allow 96 model attempts, 64 research-enabled attempts, 48 tasks, and 180 active minutes per new objective. Summary maintenance has a separate shared limit of 100 calls per UTC day. A research-enabled attempt can contain multiple provider web searches. Reported token/search usage is shown when available; unknown usage is not treated as zero. Atlas preserves a final synthesis opportunity instead of spending every available call on searching.
 
-Coverage notices mean some saved material may have been omitted. The agent can search for relevant concepts and inspect original findings or source ranges within the current scope. These reads do not start research; interpreting retrieved results can use up to two additional model requests within the remaining allowances. Do not assume a record was never researched just because it did not fit the initial prompt.
+Context estimates use UTF-8 bytes divided by three, not a provider tokenizer. When a model's capacity is configured, automatic context uses it with output space reserved; otherwise the input fallback is 65,536 estimated tokens. That fallback is an application allowance, not proof of a provider's capacity. The full request is checked before sending, and a question that does not fit is rejected with an explanation instead of being shortened silently.
 
-Demo mode exercises the workflow with illustrative data and makes no live model or web requests. Live research requires a configured provider. The app does not switch between subscription usage and API billing automatically.
+Coverage notices mean some saved material was omitted. Atlas can inspect relevant concepts and original sources inside the selected scope; interpreting retrieved records can use additional bounded model calls. Omission from the initial context is not evidence that a topic has never been researched.
+
+Demo makes no live model or web requests and uses labelled illustrative data. Live research and automatic maintenance use the selected provider. Atlas never switches between subscription usage and API billing automatically.

@@ -36,7 +36,7 @@ public class ImportTestHost : WebApplicationFactory<Program>
             // Minimal hosting evaluates Program's conditional registrations before this
             // factory's configuration callbacks. Only tests may start these workers.
             foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
-                         && (service.ImplementationType == typeof(ImportWorker) || service.ImplementationType == typeof(ResearchWorker) || service.ImplementationType == typeof(OrganizationWorker))).ToArray())
+                         && (service.ImplementationType == typeof(Atlas.Api.KnowledgeSummaries.KnowledgeSummaryWorker) || service.ImplementationType == typeof(ImportWorker) || service.ImplementationType == typeof(ResearchWorker) || service.ImplementationType == typeof(OrganizationWorker))).ToArray())
                 services.Remove(worker);
             services.RemoveAll<IResearchEngine>(); services.AddSingleton<IResearchEngine>(Engine);
             services.RemoveAll<IImportPlanner>(); services.AddSingleton<IImportPlanner>(Planner);

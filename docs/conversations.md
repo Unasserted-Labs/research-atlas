@@ -1,61 +1,87 @@
 # Conversations and research knowledge
 
-A workspace can contain multiple independent conversations. A conversation chooses one to eight knowledge scopes; those scopes include their active descendants. Creating or reopening a conversation never creates a topic, runs a model, or restarts research.
+A workspace can contain multiple independent conversations. Each chooses one to eight knowledge scopes, including their active descendants. Creating or reopening a conversation does not create a topic, run a model, or restart research. The main interface uses one chat composer for questions and research instructions.
 
-## Ask and Research
+## Ask questions and direct research in the same chat
 
-**Ask** is for explanations, studying evidence, comparing saved findings, and discussing a proposed direction. The provider receives no web-search tools. The server discards every proposed research task from an Ask response, even if a model returns one. Questions about pending approvals can reference existing saved proposals, and opening such a reference does not change its decision.
+Ordinary answers explain saved research, compare alternatives, and discuss proposed directions without web-search tools. A model's answer cannot approve an area or execute research by itself.
 
-**Research** permits the assistant to propose new work when requested. In the conversation foundation release, those proposals still require an explicit decision before a research job starts. Objective-driven campaigns are a separate extension to this conversation model; opening another chat does not create a campaign.
+Explicit commands direct work:
 
-Scope and mode are visible conversation settings. A scope change excludes earlier turns whose recorded evidence scope is broader than the new one from future model input. Their original text remains in the transcript and export. Threads do not share private conversation turns simply because they use the same knowledge topic. A new thread can reuse saved findings without inheriting another thread's chat history.
+| Message | Effect |
+| --- | --- |
+| `/research <objective>` | Start a saved-knowledge planning pass using global research settings. |
+| `/pause` or “pause research” | Pause the chat's associated research while retaining completed evidence. |
+| `/resume` or “resume research” | Continue saved research with current global defaults and retained spending counters. |
+| `/redirect <revised objective>` | Change the objective, retain evidence/history, and supersede old area permissions. |
 
-Proposal discussions are named Ask conversations anchored to a persisted proposal. Reopening **Discuss** resumes the existing active discussion. It cannot switch to Research mode; use a separate research conversation for a new objective. Approval, deferral, and rejection remain explicit owner actions.
+Clear natural-language requests such as “Research whether…” are also recognized. Ambiguous intent can produce a pending action card. The card records the objective and target; **Run** applies it and **Dismiss** declines it. A new objective in a chat already following unfinished research is offered for review before changing direction. A multi-scope chat also asks for review before choosing its research target.
 
-## Progress and navigation
+Direct command handling is disabled for side discussions, proposal discussions, and messages with private attachments. This prevents a quoted instruction or attached document from silently starting work. A useful action may still be offered for an explicit decision. Imported knowledge and ordinary saved text never execute chat commands.
 
-Requests, approvals, jobs, and result receipts keep their independent `originConversationId`. The older `originConversationNodeId` remains the original knowledge scope for backward compatibility. `ResearchActivity.conversationId` is the delivery destination. Multiple objectives can reuse an investigation and receive its results in each originating thread without sending them to every unrelated conversation in that scope.
+Research progress, findings, pending approvals, and conclusions return to the originating conversation. Approve a meaningful new area and Atlas can investigate routine questions within its boundaries. New fields or changed directions require new approval. Global ceilings, provider pauses, and no-progress checks still bound execution.
 
-Messages contain validated `proposalIds` as navigation references. Only IDs from the supplied local context and the current workspace/scope are accepted; generated IDs are discarded. Proposal age uses `reviewRequestedAt`, which is reset when a saved or rejected proposal returns to review. `statusChangedAt` records decisions. Historical proposals with unknown transition times retain null timestamps and can display their original creation date with that limitation.
+## Independent scopes and side discussions
 
-## Preserving existing research
+Conversation details let you rename a chat or choose its knowledge scope. Browsing the map does not change that scope. Earlier turns recorded with a broader scope are excluded from future input after narrowing, but remain in the transcript and export. Other conversations' private turns are never gathered merely because their knowledge scopes overlap.
 
-The additive upgrade groups historical messages exactly as before: one preserved conversation for each topic that has messages or workflow history. It retains every message ID, timestamp, citation, goal, and receipt. Empty knowledge nodes do not require a new chat. Legacy node-message endpoints continue addressing their preserved thread and never merge independent conversations together.
+Use **Discuss in a side chat** from a message menu to open a child conversation. Atlas preserves a parent link and, when branching from a message, a bounded labelled excerpt with its citations. The full original stays in the parent. The child does not inherit the entire parent transcript, private attachments, or permission to start new research. It has its own history and a **Back to parent chat** link.
 
-New chats default to Ask. Preserved topic chats retain Research mode so an upgrade does not silently change their existing proposal behavior. Historical jobs and imported notes are never converted into active campaigns.
+Use **Send answer to parent** on a completed child answer to share it explicitly. Atlas checks both chats' current scopes and citations, then saves a labelled copy and a durable sharing receipt. Repeating the share reuses the existing copy. This adds a discussion answer, not an independently verified finding or an approved investigation. An answer that relied on broader knowledge cannot be shared into a narrower chat.
 
-Workspace export is **format 4**, with a `conversations` collection and typed conversation links. Restore accepts formats 1, 2, 3, and 4, validates every reference before writing, remaps conversation/message/proposal/source IDs together, and restores pending messages as failed. Older formats reconstruct only the exact historical node grouping. Restore does not run research. Credentials remain outside workspace and chat exports.
+Proposal and area discussions are anchored to their saved proposal. Reopening **Discuss** resumes the existing active discussion without another model call. Approval, deferral, and rejection remain separate owner decisions.
 
-## Chat export
+## Context and memory
 
-Each chat can be exported as Markdown or JSON. The export includes all saved messages, their citations and proposal references, the full saved conversation activity, and the referenced local source/proposal records. It identifies proposal statuses at the export time. Chat export is a readable handoff, while workspace export is the restorable backup.
+Normal chats use the global automatic context policy and automatic conversation memory. Fresh research summaries orient the answer; scoped tools retrieve supporting evidence, attachment ranges, and original turns as needed. Full originals remain stored even when only selected context is sent to a model.
 
-## Campaign conversations
+**Context used** in an answer's message menu shows the saved selection and reported usage. Memory maintenance, context fallback, and emergency ceilings live in global Settings. See [adaptive context](adaptive-context.md).
 
-A campaign's originating conversation, explicitly linked conversations, and research-area discussions explain saved campaign state. Their ordinary chat turns use Ask behavior on the server even when the conversation's saved mode remains Research. Starting a campaign, deciding its scope, pausing, resuming, or redirecting it requires the corresponding explicit control. Model-generated legacy proposals are discarded for these chats, including when a campaign is linked while an answer is in flight.
+## Progress and typed references
 
-The model receives bounded campaign metadata: the objective, current status, progress and saved synthesis, prototype brief, open questions, and relevant research-area records with their actual status and creation timestamp. A discussion scoped to one area excludes a broader campaign's synthesis. Area references are `ChatMessage.campaignScopeIds`, an array of actual persisted `CampaignScope.id` values. They are accepted only when supplied in context and still valid for the conversation's workspace, campaign association and knowledge scope. Markdown and JSON chat exports preserve these IDs and the referenced areas; JSON adds a `campaignScopes` collection.
+Requests, approvals, jobs, and result receipts retain their `originConversationId`. The legacy `originConversationNodeId` records the original knowledge scope. `ResearchActivity.conversationId` is the delivery destination. Multiple objectives can reuse saved evidence and receive results in their originating threads without broadcasting private conversation turns.
 
-While an associated campaign is queued or running, changing its chat's knowledge scope or archiving that chat returns a conflict until research is paused. Switching chat mode to Ask remains available and does not pause a campaign. Changing a paused chat's knowledge scope changes retrieval only: the campaign's fixed scope and human-approved grants remain intact. An area discussion must continue to include its anchored topic.
+Messages carry validated `proposalIds` and `campaignScopeIds` as navigation references. Only IDs supplied in local context and still allowed by the workspace, chat association, and knowledge scope are accepted. Proposal waiting age uses `reviewRequestedAt`; decision changes use `statusChangedAt`. Unknown historical timestamps remain unknown rather than being fabricated.
+
+Research actions are stored in `ChatMessage.researchAction` with kind, target, optional objective, status, and campaign/version references. Applying an already-applied action returns its saved result. A stale action cannot redirect a different or revised campaign, and an action outside the chat's current scope is rejected. A model suggestion is always pending until an owner action accepts it.
+
+## Following the same research
+
+**Follow existing research** links another compatible conversation to a saved campaign without duplicating or restarting it. A linked chat can discuss the objective, progress, prototype brief, open questions, and pending decisions. Its selected knowledge scope must include the campaign scope; a narrow area discussion cannot inherit broader synthesis automatically.
+
+Changing an associated chat's knowledge scope or archiving it is blocked while its campaign is queued/running. Pause first. A later change affects retrieval, not the campaign's existing approved boundaries. Asking an ordinary question, starting a side chat, or sharing an answer does not pause or resume background work.
+
+## Preservation and exports
+
+Historical node chats migrate into named conversations with their message IDs, timestamps, citations, goals, and receipts intact. Empty topics do not require chats. Legacy node-message endpoints keep addressing their preserved thread instead of merging independent histories.
+
+Chat JSON exports use **format 3**. Markdown and JSON exports include saved messages, citations, proposals/area references, activity, complete attachments, conversation memory, parent links, shared-answer provenance, and research-action state. A chat export is a handoff; use a workspace export for a restorable backup.
+
+Workspace backups use **format 7**, accepting formats 1–7. Restore remaps parent/child, message, share, evidence, proposal, and campaign references together. Pending actions are dismissed, pending replies become failed historical records, and active investigations are paused or failed. Restore does not execute them. Derived memories require regeneration against restored IDs, and the installation's global automatic maintenance policy applies to the restored workspace. Credentials and global preferences remain outside these exports.
 
 ## API
 
-All routes require the selected workspace through the existing `X-Atlas-Workspace` rules.
+Conversation routes use the existing `X-Atlas-Workspace` selection rules.
 
 | Route | Behavior |
 | --- | --- |
-| `GET /api/conversations?includeArchived=false` | List conversations, newest activity first |
-| `POST /api/conversations` | `{title?,mode:"ask"\|"research",scopeNodeIds?,proposalId?}`; defaults to Ask at workspace root |
-| `GET /api/conversations/{id}` | Read metadata |
-| `PATCH /api/conversations/{id}` | Update `{title?,mode?,scopeNodeIds?,archived?}` |
-| `GET /api/conversations/{id}/messages` | Read this conversation's transcript |
-| `POST /api/conversations/{id}/messages` | `{content,includeRelated?,requestId?}` → `{user,assistant}` |
-| `GET /api/conversations/{id}/scope?includeRelated=false` | Current evidence scope and bounded-context disclosure |
-| `GET /api/conversations/{id}/activity` | Latest 200 deliveries in chronological order |
-| `GET /api/conversations/{id}/export?format=md` | Download complete Markdown handoff; `format=json` gives structured records |
+| `GET /api/conversations?includeArchived=false` | List conversations, newest activity first. |
+| `POST /api/conversations` | `{title?,scopeNodeIds?,proposalId?}`; defaults to the workspace root. |
+| `GET /api/conversations/{id}` | Read metadata, including optional parent references. |
+| `PATCH /api/conversations/{id}` | Update title, selected scopes, or archive state. |
+| `GET /api/conversations/{id}/messages` | Read the transcript. |
+| `POST /api/conversations/{id}/messages` | `{content,includeRelated?,requestId?,attachments?}` → `{user,assistant}`; explicit commands and ordinary chat share this route. |
+| `POST /api/conversations/{id}/messages/{messageId}/research-action` | `{dismiss?:false}`; apply or dismiss the saved action. |
+| `POST /api/conversations/{id}/branches` | `{title?,scopeNodeIds?,messageId?,openingQuestion?}`; create a side discussion without a model call. |
+| `POST /api/conversations/{id}/share-to-parent` | `{messageId,requestId?}`; share a completed answer with scope checks and provenance. |
+| `GET /api/conversations/{id}/scope?includeRelated=false` | Read scope and coverage. |
+| `GET /api/conversations/{id}/activity` | Latest 200 deliveries in chronological order. |
+| `GET /api/conversations/{id}/export?format=md` | Complete Markdown handoff; `format=json` returns format-3 records. |
 
-Request IDs are idempotent within each conversation. Reusing one with different content is a conflict; different conversations may use the same client-generated request ID without colliding. The title `New chat` is replaced with a bounded first message title without an extra model call. Up to 10,000 conversations per workspace are supported by the initial storage limit.
+Request IDs are idempotent within a conversation. Reusing one with different content is a conflict; different conversations may use the same client-generated ID. A completed retry returns its original answer without another automatic compaction or model call. A pending/failed request requires a new intentional request ID to retry. The title `New chat` is replaced by a bounded first-message title without an extra model call.
 
-## Checks
+### Compatibility fields
 
-Conversation tests exercise independent history and retry keys, a deliberately misbehaving Ask provider, multi-scope retrieval and narrowing, cross-workspace denial, proposal discussion reuse, validated proposal links, return-to-review timing, origin-thread result delivery, legacy migration, Markdown/JSON export, and format-4/format-3 restore behavior. These use controlled providers and synthetic notes; they do not measure the teaching or planning quality of a live model.
+Persisted `mode` (`ask` or `research`) and `contextProfile` remain readable for old clients and exports. They are not required UI controls. Older node-based chat/proposal and explicit campaign APIs remain supported; the normal composer uses explicit research intent and global settings. A legacy mode value does not let a model bypass area approval or a pending action's owner decision.
+
+Controlled tests cover history isolation, branching/sharing scope and provenance, duplicate delivery, command/action authorization, exports/restoration, and global memory behavior. They exercise application behavior without measuring a live model's research quality.

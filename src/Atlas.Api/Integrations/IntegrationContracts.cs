@@ -58,6 +58,7 @@ public sealed class AgentRequestConfiguration : IEntityTypeConfiguration<AgentRe
     }
 }
 public record CreateGrantRequest(string Name, string ScopeNodeId, IReadOnlyList<string> Capabilities);
+public record UpdateGrantRequest(IReadOnlyList<string> Capabilities);
 public record GrantSummary(string Id, string WorkspaceId, string ScopeNodeId, string Name, string[] Capabilities,
     DateTime CreatedAt, DateTime? LastUsedAt, DateTime? RevokedAt);
 public record AgentInvestigationRequest(string IdempotencyKey, string? NodeId, string Title, string Question, string Rationale);

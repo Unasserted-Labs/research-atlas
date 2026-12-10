@@ -117,7 +117,7 @@ public sealed class CampaignConversationLink
 
 public record CampaignBudgetRequest(int MaxModelCalls = 12, int MaxResearchCalls = 6, int MaxTasks = 8, int MaxDurationMinutes = 30);
 public record CreateCampaignRequest(string ConversationId, string ScopeNodeId, string Objective, CampaignBudgetRequest? Budget = null, string? RequestId = null);
-public record CampaignControlRequest(string Action, int ExpectedVersion, string? Objective = null, string? ContextProfile = null);
+public record CampaignControlRequest(string Action, int ExpectedVersion, string? Objective = null, string? ContextProfile = null, bool UseGlobalSettings = false);
 public record CampaignBudgetChange(int ExpectedVersion, int MaxModelCalls, int MaxResearchCalls, int MaxTasks, int MaxDurationMinutes, string? ContextProfile = null);
 public record CampaignScopeDecision(string Decision, int? MaxTasks = null);
 public record LinkCampaignConversation(string ConversationId);
@@ -143,11 +143,11 @@ public interface ICampaignReasoner
     Task<CampaignReview> ReviewCampaignAsync(CampaignReviewInput input, CancellationToken ct);
 }
 
-public sealed class CampaignLimits(IConfiguration configuration)
+public sealed class CampaignLimits(IConfiguration configuration, Atlas.Api.Settings.GlobalSettingsStore? global = null)
 {
-    public int MaxModelCalls { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxModelCalls", 100), 3, 500);
-    public int MaxResearchCalls { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxResearchCalls", 50), 1, 250);
-    public int MaxTasks { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxTasks", 50), 1, 250);
-    public int MaxDurationMinutes { get; } = Math.Clamp(configuration.GetValue("Campaigns:MaxDurationMinutes", 180), 1, 1440);
-    public int TasksPerScope { get; } = Math.Clamp(configuration.GetValue("Campaigns:TasksPerScope", 3), 1, 10);
+    public int MaxModelCalls => Math.Max(global?.Current.Research.MaxModelCalls ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxModelCalls", 100), 3, 1000));
+    public int MaxResearchCalls => Math.Max(global?.Current.Research.MaxResearchCalls ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxResearchCalls", 64), 1, 998));
+    public int MaxTasks => Math.Max(global?.Current.Research.MaxTasks ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxTasks", 50), 1, 1000));
+    public int MaxDurationMinutes => Math.Max(global?.Current.Research.MaxDurationMinutes ?? 0, Math.Clamp(configuration.GetValue("Campaigns:MaxDurationMinutes", 180), 1, 1440));
+    public int TasksPerScope => global?.Current.Research.MaxTasks ?? Math.Clamp(configuration.GetValue("Campaigns:TasksPerScope", 3), 1, 10);
 }

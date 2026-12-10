@@ -27,7 +27,7 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Agent connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('tab', { name: /^Submissions/ }).click();
   const row = page.locator('.agent-submission-row').filter({ hasText: 'Restart-safe local job queue' });
   await expect(row).toContainText('Research objective'); await expect(row.locator('time')).toContainText(/Awaiting review · \d+s ago/);
@@ -38,24 +38,23 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Research calls' }).locator('dd')).toHaveText('3');
   await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Routine tasks' }).locator('dd')).toHaveText('4');
   await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Active time' }).locator('dd')).toHaveText('10 min');
-  await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Context per model request' }).locator('dd')).toContainText('Balanced');
+  await expect(review.locator('.agent-campaign-budget > div').filter({ hasText: 'Context per model request' }).locator('dd')).toContainText('Automatic');
   await expect(review).toContainText('authorizes initial planning');
   expect(await campaigns()).toHaveLength(0);
   if (process.env.ATLAS_SCREENSHOT_DIR) { mkdirSync(process.env.ATLAS_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'v04-agent-research-review.png'), animations: 'disabled', timeout: 30000 }); }
   await review.getByRole('button', { name: 'Accept and plan research', exact: true }).click();
   await review.getByRole('button', { name: 'Open research campaign', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Directed research', exact: true })).toBeVisible();
+  await expect(page.locator('.chat-pane')).toBeVisible();
   await expect.poll(async () => (await campaigns())[0]?.status, { timeout: 20000 }).toBe('awaitingApproval');
   const campaign = (await campaigns())[0];
-  expect(campaign.contextProfile).toBe('balanced');
+  expect(campaign.contextProfile).toBe('auto');
   expect(await campaigns()).toHaveLength(1);
   const conversation = await (await request.get('/api/conversations/' + campaign.conversationId, { headers })).json();
   expect(conversation.title).toBe('Restart-safe local job queue'); expect(conversation.mode).toBe('research');
-  const card = page.locator('.campaign-progress-view .campaign-card');
+  const card = page.locator('.chat-pane .campaign-card');
   await expect(card).toHaveAttribute('data-campaign-id', campaign.id);
-  await card.getByRole('button', { name: /Review area/ }).click();
+  await card.getByRole('button', { name: 'Why this area?' }).click();
   const areaReview = page.getByRole('dialog');
-  await areaReview.getByLabel('Approved area task allowance', { exact: true }).selectOption('2');
   await areaReview.getByRole('button', { name: 'Approve area', exact: true }).click();
   await areaReview.getByRole('button', { name: 'Close', exact: true }).click();
   await expect.poll(async () => (await campaigns())[0]?.status, { timeout: 25000 }).toBe('needsExperiment');
@@ -71,7 +70,7 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   const report = await request.post(`${agentUrl}/agent/v1/experiments`, { headers: agentHeaders, data: experiment }); expect(report.ok()).toBeTruthy();
   const reportRequest = await report.json(); expect(reportRequest.status).toBe('pendingReview');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Agent connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('tab', { name: /^Submissions/ }).click();
   await page.locator('.agent-submission-row').filter({ hasText: experiment.title }).click();
   await expect(review.locator('.agent-experiment-outcome')).toContainText('Failed'); await expect(review.locator('.agent-experiment-outcome')).toContainText('Unverified report');
@@ -93,7 +92,7 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   const declined = await request.post(`${agentUrl}/agent/v1/experiments`, { headers: agentHeaders, data: { ...experiment, idempotencyKey: 'declined-report-' + workspace.id, title: 'Unnecessary duplicate prototype report' } }); expect(declined.ok()).toBeTruthy();
   const declinedRequest = await declined.json();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Agent connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('tab', { name: /^Submissions/ }).click();
   await page.locator('.agent-submission-row').filter({ hasText: 'Unnecessary duplicate prototype report' }).click();
   await review.getByRole('button', { name: 'Reject submission', exact: true }).click();

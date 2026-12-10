@@ -1,9 +1,6 @@
 using Atlas.Api.Research;
-using Atlas.Api.Data;
 using Atlas.Api.Ingestion;
-using Atlas.Api.Campaigns;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Providers;
 
@@ -24,6 +21,7 @@ public static class ProviderExtensions
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddSingleton<ChatGptAuthService>();
         services.AddSingleton<IResearchEngine, ResearchEngine>();
+        services.AddScoped<ProviderControl>();
         services.AddSingleton<IImportPlanner, ImportPlanner>();
         return services;
     }
@@ -65,53 +63,15 @@ public static class ProviderExtensions
             }
             finally { context.Response.Cookies.Delete(stateCookie, new CookieOptions { Path = "/" }); }
         });
-        routes.MapPost("/api/provider/auth/logout", async (ChatGptAuthService auth, CancellationToken ct) =>
+        routes.MapPost("/api/provider/auth/logout", (ProviderControl control, CancellationToken ct) => control.DisconnectAsync(ct));
+        routes.MapGet("/api/provider/models", async (ProviderControl control, CancellationToken ct) =>
         {
-            var detail = await auth.SignOutAsync(ct);
-            return Results.Ok(new { Connected = false, Detail = detail });
-        });
-        routes.MapGet("/api/provider/models", async (ChatGptAuthService auth, CancellationToken ct) =>
-        {
-            try { return Results.Ok(new { Models = await auth.ListModelsAsync(ct) }); }
+            try { return Results.Ok(await control.ModelsAsync(ct)); }
             catch (ProviderException error) { return Problem(error); }
         });
-        routes.MapPost("/api/provider/config", async (ProviderConfigurationRequest request, ProviderSettings settings, IResearchEngine engine,
-            ChatGptAuthService auth, WorkRuntime runtime, ResearchLimits limits, AtlasDb db, CancellationToken ct) =>
+        routes.MapPost("/api/provider/config", async (ProviderConfigurationRequest request, ProviderControl control, CancellationToken ct) =>
         {
-            try
-            {
-                var mode = request.Mode?.Trim().ToLowerInvariant() ?? "";
-                if (mode == "chatgpt" && auth.Status.PlanEnabled)
-                {
-                    var model = string.IsNullOrWhiteSpace(request.Model) ? settings.Current.Model : request.Model.Trim();
-                    var available = await auth.ListModelsAsync(ct);
-                    if (!available.Any(x => x.Id == model))
-                        throw new ProviderException("Choose a model from the connected ChatGPT account's current model list.", 400);
-                }
-                await runtime.Writes.WaitAsync(ct);
-                var slots = 0;
-                try
-                {
-                    if (await db.Set<ResearchCampaign>().AnyAsync(c => c.Status == "queued" || c.Status == "running", ct))
-                        throw new ProviderException("Pause or finish active research campaigns before changing provider settings.", 409);
-                    if (await db.Jobs.AnyAsync(x => x.Status == "queued" || x.Status == "running", ct))
-                        throw new ProviderException("Finish or cancel queued and running research before changing provider settings.", 409);
-                    if (await db.Imports.AnyAsync(x => x.Status == "queued" || x.Status == "analyzing", ct))
-                        throw new ProviderException("Finish or cancel queued and analyzing imports before changing provider settings.", 409);
-                    if (await db.OrganizationPreviews.AnyAsync(x => x.Status == "queued" || x.Status == "analyzing", ct))
-                        throw new ProviderException("Finish or cancel organization previews before changing provider settings.", 409);
-                    for (; slots < limits.Concurrency; slots++)
-                        if (!runtime.Executions.Wait(0))
-                            throw new ProviderException("Wait for the current chat or research response before changing provider settings.", 409);
-                    settings.Update(mode, request.Model);
-                    return Results.Ok(engine.Info);
-                }
-                finally
-                {
-                    if (slots > 0) runtime.Executions.Release(slots);
-                    runtime.Writes.Release();
-                }
-            }
+            try { return Results.Ok(await control.ConfigureAsync(request, ct)); }
             catch (ProviderException error) { return Problem(error); }
         });
         return routes;

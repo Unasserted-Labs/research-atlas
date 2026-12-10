@@ -8,8 +8,20 @@ namespace Atlas.Api.Workspaces;
 /// <summary>Request selection is explicit and never global mutable state. Workers use owning IDs.</summary>
 public sealed class WorkspaceScope(AtlasDb db, IHttpContextAccessor http)
 {
+    private string? delegatedWorkspaceId;
+    // Only the authenticated operator dispatcher may bind this request scope.
+    // Integration headers never become owner/workspace authority.
+    internal void BindForAgent(string workspaceId)
+    {
+        if (!Guid.TryParse(workspaceId, out var parsed)) throw AtlasProblem.Invalid("Choose a valid workspace ID.");
+        var value = parsed.ToString();
+        if (delegatedWorkspaceId is not null && delegatedWorkspaceId != value)
+            throw new InvalidOperationException("A delegated request cannot change its bound workspace.");
+        delegatedWorkspaceId = value;
+    }
     public async Task<Workspace?> OptionalAsync(CancellationToken ct, bool allowArchived = false)
     {
+        if (delegatedWorkspaceId is not null) return await RequireInWorkspaceAsync(delegatedWorkspaceId, ct, allowArchived);
         var values = http.HttpContext?.Request.Headers["X-Atlas-Workspace"];
         var id = values?.ToString().Trim();
         if (!string.IsNullOrEmpty(id))

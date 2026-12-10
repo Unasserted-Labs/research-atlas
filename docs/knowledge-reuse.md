@@ -2,6 +2,8 @@
 
 Atlas reviews the selected knowledge before it proposes research. The same retrieval path is used by conversations, campaign planning, individual investigations, and local-agent search. It is deterministic and does not make a model call of its own.
 
+Fresh research summaries provide orientation before retrieving supporting originals. Atlas maintains them automatically across active workspaces by default. Control maintenance and adaptive context in global **Settings → Memory & knowledge**; no topic requires its own opt-in. Reading a summary or searching saved knowledge never schedules model work by itself. See [automatic summaries and context](adaptive-context.md) for freshness, global allowances, and restore behavior.
+
 ## Query-aware context
 
 A question ranks topic titles, questions, summaries, typed findings, and source excerpts inside the selected scope. Rare matching terms carry more weight than common terms. Decisions, recorded experiments, rejected approaches, and contradictions break ties so consequential evidence is less likely to be hidden by newer generic notes. Relevance is never a confidence or truth score.
@@ -32,4 +34,4 @@ The execution fingerprints are disposable cache metadata. They are cleared when 
 - `GET /api/knowledge/search?query=...&nodeId=...&limit=12` searches saved knowledge within an owner-selected workspace. `nodeId` defaults to its root. Results include type, node, provenance references, relevance reason, and truncation.
 - `GET /api/knowledge/topics/{id}?question=...` returns the saved topic and bounded evidence context. The optional question ranks evidence for a particular investigation.
 
-The local-agent equivalents enforce the grant's current subtree and response-size allowance. Neither inspection endpoint starts research.
+The focused local-agent equivalents enforce the grant's current subtree and response-size allowance. Full-control delegates can inspect another workspace through the action catalog. Neither inspection endpoint starts research.

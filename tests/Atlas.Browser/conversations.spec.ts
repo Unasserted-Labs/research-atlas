@@ -1,3 +1,4 @@
+import { browseTopic, showMapChat } from './navigation';
 import { test, expect } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,11 +13,11 @@ test('keep independent Ask chats scoped, editable, copyable, and portable while 
   const topic = await (await request.post('/api/nodes',{headers,data:{parentId:workspace.rootNodeId,title:'Source evaluation',question:'How can an assistant assess source quality?',runResearch:false}})).json();
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
   await page.goto('/');
-  await expect(page.getByRole('button',{name:'Ask',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('group', { name: 'Conversation mode' })).toHaveCount(0);
   await expect(page.locator('.main-panel')).toBeHidden();
-  await expect(page.getByRole('heading',{name:'What would you like to understand?',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'What are you trying to figure out?',exact:true})).toBeVisible();
   await expect.poll(async () => (await (await request.get('/api/conversations',{headers})).json()).length).toBe(0);
-  const prompt = 'Research source evaluation, but explain the saved knowledge before suggesting any work.';
+  const prompt = 'Explain the saved knowledge about source evaluation before suggesting any work.';
   await page.getByRole('textbox',{name:`Ask about ${workspace.name}`,exact:true}).fill(prompt);
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
@@ -26,8 +27,9 @@ test('keep independent Ask chats scoped, editable, copyable, and portable while 
   expect(afterAsk.jobs).toHaveLength(0); expect(afterAsk.proposals).toHaveLength(0);
   const draft = 'Preserve this question while I explore the knowledge map.';
   await page.locator('#chat-input').fill(draft);
-  await page.getByRole('button',{name:'Knowledge',exact:true}).click();
-  await page.getByRole('navigation',{name:'Research tree',exact:true}).getByRole('button',{name:topic.title,exact:true}).click();
+  await page.getByRole('button',{name:'Map',exact:true}).click();
+  await browseTopic(page, topic.title);
+  await showMapChat(page);
   await expect(page.locator('.scope-selector')).toContainText('Entire workspace');
   await expect(page.locator('#chat-input')).toHaveValue(draft);
   await page.getByRole('button',{name:'Focus research chat',exact:true}).click();
@@ -35,7 +37,7 @@ test('keep independent Ask chats scoped, editable, copyable, and portable while 
   await page.keyboard.press('Escape');
   await expect(page.locator('#chat-input')).toHaveValue(draft);
   await page.getByRole('button',{name:'Chat',exact:true}).click();
-  const settings = page.getByRole('button',{name:'Conversation settings',exact:true});
+  const settings = page.getByRole('button',{name:'Chat details',exact:true});
   await settings.click();
   await page.getByLabel('Chat title', {exact:true}).fill('Learning about source quality');
   await page.getByRole('checkbox',{name:/Entire workspace/}).uncheck();
@@ -45,7 +47,7 @@ test('keep independent Ask chats scoped, editable, copyable, and portable while 
   await expect(page.locator('#chat-input')).toHaveValue(draft);
   await page.getByRole('button',{name:'New chat',exact:true}).click();
   await expect(page.locator('.chat-message')).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Ask',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('group', { name: 'Conversation mode' })).toHaveCount(0);
   expect((await (await request.get('/api/conversations',{headers})).json())).toHaveLength(1);
   await page.locator('#chat-input').fill('Explain uncertainty in research evidence.');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
@@ -84,7 +86,6 @@ test('inspect persisted approval references and discuss a proposal in Ask mode w
   const proposal = (await (await request.get('/api/state',{headers})).json()).proposals[0];
   await page.addInitScript(id => localStorage.setItem('atlas.workspace',id), workspace.id);
   await page.goto('/');
-  await page.getByRole('button',{name:'Ask',exact:true}).click();
   await page.locator('#chat-input').fill('What needs approval?');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.locator('.chat-message.assistant')).toHaveCount(1);

@@ -5,6 +5,7 @@ using Atlas.Api.Campaigns;
 using Atlas.Api.Data;
 using Atlas.Api.Integrations;
 using Atlas.Api.Research;
+using Atlas.Api.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -68,6 +69,37 @@ public sealed class AgentCampaignTests
         Assert.Equal(input.Objective, campaign.Objective); Assert.Equal(6, campaign.MaxModelCalls); Assert.Equal(3, campaign.MaxResearchCalls);
         var message = await database.Messages.SingleAsync(); Assert.Equal(conversation.Id, message.ConversationId); Assert.Equal(input.Objective, message.Content);
         Assert.Single(await database.Set<CampaignEvent>().ToListAsync()); Assert.Empty(await database.Calls.ToListAsync()); Assert.Empty(await database.Set<CampaignTask>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task Omitted_agent_allowances_use_global_defaults_and_retry_keeps_the_reviewed_snapshot()
+    {
+        using var host = new IntegrationTestHost(); using var owner = host.CreateClient(); var (_, root) = await host.SetupAsync(owner);
+        var grant = await host.GrantAsync(owner, root, "read", "requestResearch"); using var agent = IntegrationTestHost.Agent(grant.Url, grant.Token);
+        var settings = host.Services.GetRequiredService<GlobalSettingsStore>();
+        var original = settings.Current;
+        settings.Update(new(original.Version, Research: original.Research with { MaxModelCalls = 70, MaxResearchCalls = 40, MaxTasks = 35 }), "test");
+        var input = new AgentCampaignRequest("global-defaults", null, "Retain citation identity", "Research citation retention across restart.");
+        var pending = await Success<AgentRequestDetail>(await agent.PostAsJsonAsync("/agent/v1/campaigns", input));
+        settings.Update(new(settings.Current.Version, Research: settings.Current.Research with { MaxModelCalls = 80 }), "test");
+        var retry = await Success<AgentRequestDetail>(await agent.PostAsJsonAsync("/agent/v1/campaigns", input));
+        Assert.Equal(pending.Id, retry.Id);
+        await Success<AgentRequestDetail>(await owner.PostAsJsonAsync($"/api/integrations/requests/{pending.Id}/decision", new ReviewAgentRequest(true)));
+        using (var scope = host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AtlasDb>(); var campaign = await db.Set<ResearchCampaign>().SingleAsync();
+            Assert.Equal(70, campaign.MaxModelCalls); Assert.Equal(40, campaign.MaxResearchCalls); Assert.Equal(35, campaign.MaxTasks);
+            Assert.Equal("auto", campaign.ContextProfile); Assert.Empty(await db.Calls.ToListAsync());
+        }
+        var overridden = input with { IdempotencyKey = "partial-override", BudgetOverrides = new(MaxModelCalls: 6) };
+        var second = await Success<AgentRequestDetail>(await agent.PostAsJsonAsync("/agent/v1/campaigns", overridden));
+        using (var scope = host.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AtlasDb>(); var request = await db.Set<AgentRequest>().SingleAsync(r => r.Id == second.Id);
+            var payload = JsonSerializer.Deserialize<AgentCampaignRequest>(request.PayloadJson, AgentApplication.Json)!;
+            Assert.Equal(6, payload.Budget!.MaxModelCalls); Assert.Equal(4, payload.Budget.MaxResearchCalls); Assert.Equal(35, payload.Budget.MaxTasks);
+            Assert.Null(payload.BudgetOverrides);
+        }
     }
 
     [Fact]
