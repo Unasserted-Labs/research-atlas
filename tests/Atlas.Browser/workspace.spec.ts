@@ -71,6 +71,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await page.locator('.approval-view').getByRole('button', { name: 'Open research branch' }).first().click();
   await expect(page.getByRole('heading', { name: child.title, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const composer = page.getByRole('textbox', { name: `Ask about ${child.title}` });
   await composer.fill('What evidence belongs to this branch?');
   await page.getByRole('button', { name: 'Send message' }).click();
@@ -214,6 +215,7 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   await page.locator('.import-applied-banner').getByRole('button', { name: /Evidence retrieval/ }).click();
   await expect(page.getByRole('heading', { name: 'Evidence retrieval', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('textbox', { name: 'Ask about Evidence retrieval' }).fill('Where did we leave off, and which approach was rejected?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const scopedChat = (await (await scopedGet('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === relaxation.id);
@@ -285,6 +287,7 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await page.getByRole('button', { name: 'Save note', exact: true }).click();
   await expect(page.locator('.evidence-view')).toContainText('EXPERIMENT_IDENTITY');
   await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('textbox', { name: 'Ask about Retrieval latency', exact: true }).fill('What did this experiment establish?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByText('Illustrative demo — no AI call.', { exact: true })).toBeVisible();
@@ -505,6 +508,7 @@ test('focus chat preserves its scope, draft, history, reading position, and mobi
   await page.locator('.workspace-list-select').filter({ hasText: 'Focused reading' }).click();
   await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: 'Evidence quality', exact: true }).click();
   await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await expect(page.locator('.chat-message')).toHaveCount(8);
   const composer = page.getByRole('textbox', { name: 'Ask about Evidence quality', exact: true });
