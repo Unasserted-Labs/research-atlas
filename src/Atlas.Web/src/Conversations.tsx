@@ -76,7 +76,7 @@ export function ConversationList({ items, selectedId, error, onSelect, onRetry }
   return <section className="conversation-sidebar" aria-label="Saved chats"><div className="sidebar-section-label"><span>CHATS</span><span>{items.length}</span></div>{items.length > 5 && <label className="conversation-search"><Search size={14}/><input aria-label="Search chats" placeholder="Find a chat…" value={query} onChange={event => setQuery(event.target.value)}/></label>}<nav className="conversation-list" aria-label="Conversations">{items.filter(item => !item.parentConversationId || !byId.has(item.parentConversationId)).map(item => render(item))}{!items.length && !error && <p className="conversation-list-empty">Start a question. Your chats and side discussions will appear here.</p>}</nav>{error && <button className="text-button conversation-list-error" onClick={onRetry}>Couldn’t load chats · Retry</button>}</section>;
 }
 
-export function ConversationSettingsDialog({ conversation, title, scopes, nodes, onClose, onSave }: { conversation: Conversation | null; title: string; scopes: string[]; mode: ConversationMode; nodes: ResearchNode[]; onClose: () => void; onSave: (settings: ConversationSettings) => Promise<void> }) {
+export function ConversationSettingsDialog({ conversation, title, scopes, nodes, onClose, onSave }: { conversation: Conversation | null; title: string; scopes: string[]; nodes: ResearchNode[]; onClose: () => void; onSave: (settings: ConversationSettings) => Promise<void> }) {
   const root = nodes.find(node => node.kind === 'workspace')!;
   const [name, setName] = useState(title), [selected, setSelected] = useState(scopes.length ? scopes : [root.id]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');

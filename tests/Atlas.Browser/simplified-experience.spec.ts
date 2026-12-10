@@ -75,13 +75,14 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   await expect(page.locator('.assistant-thinking')).toHaveCount(0);
   const answers=await(await request.get(`/api/conversations/${child.id}/messages`,{headers})).json();
   const answer=answers.filter((message:any)=>message.role==='assistant').at(-1);
+  const answerText=await page.locator('.chat-message.assistant').last().locator('.message-body').innerText();
   expect((await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json())).toHaveLength(parentBefore.length);
   await page.locator('.chat-message.assistant').last().getByLabel('Message actions',{exact:true}).click();
   await page.getByRole('button',{name:'Send answer to parent',exact:true}).click();
   await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toHaveCount(0);
-  await expect(page.locator('.chat-message.assistant').last()).toContainText(answer.content);
+  await expect(page.locator('.chat-message.assistant').last()).toContainText(answerText);
   const shared=await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json();
-  expect(shared).toHaveLength(parentBefore.length+1);
+  expect(shared).toHaveLength(parentBefore.length+1);expect(shared.at(-1).content).toContain(answer.content);
   const repeated=await request.post(`/api/conversations/${child.id}/share-to-parent`,{headers,data:{messageId:answer.id,requestId:crypto.randomUUID()}});
   expect((await repeated.json()).reused).toBe(true);
   expect((await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json())).toHaveLength(shared.length);
@@ -127,7 +128,7 @@ test('persist one global research and memory configuration across isolated works
   await expect(page.getByRole('checkbox',{name:/Maintain conversation memory automatically/})).toBeChecked();
   await nav.getByRole('button',{name:'Data',exact:true}).click();
   await page.getByRole('button',{name:'Workspace instructions',exact:true}).click();
-  await expect(page.getByLabel('Research instructions',{exact:true})).toHaveValue('SECOND_PROJECT_INSTRUCTIONS');
+  await expect(page.getByRole('textbox',{name:/^Research instructions/})).toHaveValue('SECOND_PROJECT_INSTRUCTIONS');
   const global=await(await request.get('/api/settings')).json();expect(global.research.concurrentAgents).toBe(3);expect(global.memory.automaticCompaction).toBe(true);
   expect((await(await request.get('/api/state',{headers:{'X-Atlas-Workspace':first.id}})).json()).workspace.instructions).toBe('FIRST_PROJECT_INSTRUCTIONS');
 });
