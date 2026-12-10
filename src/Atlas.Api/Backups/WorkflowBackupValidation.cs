@@ -139,7 +139,7 @@ internal static class WorkflowBackupValidation
             if (message.GoalId is not null && goals[message.GoalId].OriginConversationNodeId != message.NodeId)
                 throw AtlasProblem.Invalid("A message refers to an objective from another conversation.");
         }
-        if (data.Messages.Where(m => m.Role == "user" && m.ClientRequestId is not null).GroupBy(m => (m.NodeId, m.ClientRequestId)).Any(g => g.Count() > 1)
+        if (data.Messages.Where(m => m.Role == "user" && m.ClientRequestId is not null).GroupBy(m => (m.ConversationId ?? m.NodeId, m.ClientRequestId)).Any(g => g.Count() > 1)
             || data.Messages.Where(m => m.ReplyToMessageId is not null).GroupBy(m => m.ReplyToMessageId).Any(g => g.Count() > 1))
             throw AtlasProblem.Invalid("The backup repeats a message request or its assistant reply.");
         foreach (var activity in data.Activities)
@@ -168,7 +168,7 @@ internal static class WorkflowBackupValidation
                 throw AtlasProblem.Invalid("Non-completion activity cannot present unfinished evidence as a result.");
         }
         if (data.Activities.GroupBy(a => a.EventKey).Any(g => g.Count() > 1)
-            || data.Activities.GroupBy(a => (a.EventGroupId, a.ConversationNodeId)).Any(g => g.Count() > 1))
+            || data.Activities.GroupBy(a => (a.EventGroupId, a.ConversationId ?? a.ConversationNodeId)).Any(g => g.Count() > 1))
             throw AtlasProblem.Invalid("The backup repeats an activity delivery.");
         foreach (var import in data.Imports)
         {

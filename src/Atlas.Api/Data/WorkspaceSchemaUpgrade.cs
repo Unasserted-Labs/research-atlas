@@ -1,4 +1,5 @@
 using System.Data;
+using Atlas.Api.Conversations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -68,6 +69,7 @@ public static class WorkspaceSchemaUpgrade
                 }
             }
             if (nodes.Any(n => n.WorkspaceId.Length == 0)) throw new InvalidOperationException("A stored research topic has no workspace root; repair its parent before upgrading.");
+            await ConversationStore.BackfillAsync(db, ct);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }

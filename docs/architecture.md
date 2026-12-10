@@ -6,7 +6,7 @@ Each workspace owns exactly one parentless `ResearchNode` of kind `workspace`. E
 
 Tree nodes organize concepts: domains, problems, method families, methods, and investigations. The generic `topic` category remains compatible with older and manually created nodes. Experiments, benchmarks, papers, decisions, rejected approaches, and findings are typed evidence attached to concepts rather than mandatory new branches.
 
-A `ChatMessage` references the selected node. A message records its context node IDs and accepted source citations. It is not a research node and does not change tree structure. Research proposals created during a conversation are separately persisted; execution requires an explicit decision.
+A `Conversation` belongs to one workspace and selects one to eight knowledge scopes independently of the tree. `ChatMessage.ConversationId` identifies its thread; the legacy `NodeId` retains the primary evidence scope at send time. Messages record context node IDs, accepted source citations, and validated proposal navigation references. Ask mode cannot persist proposals or start research, including when a model returns an unauthorized proposal. Research mode may propose work for explicit review. Historical node chats migrate into preserved threads without changing IDs or starting jobs. See [conversations](conversations.md).
 
 Scope resolution walks active descendants, adds only ancestor titles/questions, and includes that workspace's instructions. It never gathers other nodes' conversations. The model receives bounded source records and literal IDs. Citation IDs are filtered against evidence actually included in the bounded prompt.
 
@@ -92,7 +92,7 @@ Review selects which changes to apply. A stale structure version rejects applica
 
 ## Backup compatibility and startup upgrades
 
-Format-3 export captures one workspace, including archived research, messages/citations, original Markdown/plans and instruction versions, goals/shared-goal links, exact run results and activity deliveries, request reservations, associations, structural history, and organization previews. Credentials remain excluded. Validation accepts formats 1, 2, and 3 and checks IDs, ownership, hierarchy/archive consistency, references, hashes, provenance ranges, execution states, active-association duplication, and configured limits before any writes.
+Format-4 export captures one workspace, including archived research, messages/citations, original Markdown/plans and instruction versions, goals/shared-goal links, exact run results and activity deliveries, request reservations, associations, structural history, and organization previews. Credentials remain excluded. Validation accepts formats 1, 2, 3, and 4 and checks IDs, ownership, hierarchy/archive consistency, references, hashes, provenance ranges, execution states, active-association duplication, and configured limits before any writes.
 
 Restore always creates a new workspace. IDs and structured references are remapped consistently. Existing workspaces stay intact. Unfinished jobs/imports become failed; organization drafts require regeneration. Historical audit records remain available for inspection but cannot undo across the restore boundary. Format 1 cannot reconstruct request reservations or history its exporter never included.
 

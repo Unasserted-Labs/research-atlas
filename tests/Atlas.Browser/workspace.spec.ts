@@ -10,6 +10,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await page.getByLabel('Workspace name').fill('Agentic Research Lab');
   await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
   await page.getByRole('button', { name: 'Create workspace' }).click();
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your research, connected.' })).toBeVisible();
   await expect(page.getByText('DEMO · ILLUSTRATIVE CONTENT')).toBeVisible();
   await expect(page.getByRole('button', { name: 'All research', exact: false })).toBeVisible();
@@ -58,20 +59,23 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await page.getByRole('tab', { name: /^Approved/ }).click();
   await page.locator('.approval-view').getByRole('button', { name: 'Open research branch' }).first().click();
   await expect(page.getByRole('heading', { name: child.title, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
   const composer = page.getByRole('textbox', { name: `Ask about ${child.title}` });
   await composer.fill('What evidence belongs to this branch?');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(page.getByText('Illustrative demo — no AI call.')).toBeVisible();
-  const messages = await (await request.get(`/api/nodes/${child.id}/messages`)).json();
+  const childConversation = (await (await request.get('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === child.id);
+  const messages = await (await request.get(`/api/conversations/${childConversation.id}/messages`)).json();
   expect(messages).toHaveLength(2);
   expect(messages[1].scopeNodeIds).toContain(child.id);
   expect(messages[1].scopeNodeIds).not.toContain(topic.id);
   await page.reload();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'All research', exact: false }).click();
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
   const beforeChatProposal = await (await request.get('/api/state')).json();
+  await page.getByRole('button', { name: 'Research', exact: true }).click();
   await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(async () => {
@@ -134,6 +138,7 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   state = await (await request.get('/api/state')).json();
   const beforeNodes = state.nodes.length, beforeJobs = state.jobs.length;
   await page.goto('/');
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await page.getByRole('button', { name: 'Import research', exact: true }).first().click();
   await page.getByLabel('Choose research document').setInputFiles({ name: 'research-handoff.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
   await expect(page.getByText('research-handoff.md', { exact: true })).toBeVisible();
@@ -194,10 +199,12 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   expect(imports.some((item: any) => item.fileName === 'same-research-again.md')).toBeFalsy();
   await page.locator('.import-applied-banner').getByRole('button', { name: /Evidence retrieval/ }).click();
   await expect(page.getByRole('heading', { name: 'Evidence retrieval', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
   await page.getByRole('textbox', { name: 'Ask about Evidence retrieval' }).fill('Where did we leave off, and which approach was rejected?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  await expect.poll(async () => (await (await request.get(`/api/nodes/${relaxation.id}/messages`)).json()).length).toBe(2);
-  const messages = await (await request.get(`/api/nodes/${relaxation.id}/messages`)).json();
+  const scopedChat = (await (await request.get('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === relaxation.id);
+  await expect.poll(async () => (await (await request.get(`/api/conversations/${scopedChat.id}/messages`)).json()).length).toBe(2);
+  const messages = await (await request.get(`/api/conversations/${scopedChat.id}/messages`)).json();
   expect(messages[1].scopeNodeIds).toEqual([relaxation.id]);
   await page.getByRole('button', { name: 'All research', exact: false }).click();
   await page.getByRole('tab', { name: 'Imports', exact: true }).click();
@@ -264,6 +271,7 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await page.getByLabel('Note content', { exact: true }).fill('EXPERIMENT_IDENTITY: retrieval latency fell after four iterations.');
   await page.getByRole('button', { name: 'Save note', exact: true }).click();
   await expect(page.locator('.evidence-view')).toContainText('EXPERIMENT_IDENTITY');
+  await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
   await page.getByRole('textbox', { name: 'Ask about Retrieval latency', exact: true }).fill('What did this experiment establish?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(page.getByText('Illustrative demo — no AI call.', { exact: true })).toBeVisible();
@@ -274,7 +282,7 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await page.getByRole('button', { name: 'Move branch', exact: true }).click();
   await expect.poll(async () => (await state()).nodes.find((node: any) => node.id === latency.id).depth).toBe(3);
   expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(architecture.id);
-  await expect(page.getByText('What did this experiment establish?', { exact: true })).toBeVisible();
+  await expect(page.locator('.chat-message').getByText('What did this experiment establish?', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Manage research', exact: true }).click();
   await page.getByRole('button', { name: 'Change history', exact: true }).click();
   await page.getByRole('button', { name: 'Undo change', exact: true }).first().click();
@@ -311,11 +319,11 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: original.name }).click();
   await expect(navigation.getByRole('button', { name: 'Retrieval latency', exact: true })).toHaveCount(0);
-  await expect(page.getByText('What did this experiment establish?', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.chat-message').getByText('What did this experiment establish?', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ has: page.getByText('Research lab', { exact: true }) }).click();
   await expect(page.getByRole('heading', { name: 'Retrieval latency', exact: true })).toBeVisible();
-  await expect(page.getByText('What did this experiment establish?', { exact: true })).toBeVisible();
+  await expect(page.locator('.chat-message').getByText('What did this experiment establish?', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText('Research lab');
   await expect(page.getByRole('heading', { name: 'Retrieval latency', exact: true })).toBeVisible();
@@ -362,7 +370,7 @@ test('review organization, undo it, and restore an exported workspace through th
   expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(workspace.rootNodeId);
   expect((await state()).nodes.find((node: any) => node.id === architecture.id).parentId).toBe(workspace.rootNodeId);
   const exported = await (await request.get('/api/export', { headers })).json();
-  expect(exported.formatVersion).toBe(3);
+  expect(exported.formatVersion).toBe(4);
   await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
   await page.getByLabel('Choose workspace backup', { exact: true }).setInputFiles({ name: 'organization-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)) });
   await page.getByRole('button', { name: 'Validate backup', exact: true }).click();
@@ -483,6 +491,8 @@ test('focus chat preserves its scope, draft, history, reading position, and mobi
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: 'Focused reading' }).click();
   await page.getByRole('navigation', { name: 'Research tree', exact: true }).getByRole('button', { name: 'Evidence quality', exact: true }).click();
+  await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await expect(page.locator('.chat-message')).toHaveCount(8);
   const composer = page.getByRole('textbox', { name: 'Ask about Evidence quality', exact: true });
   const draft = 'Keep this unfinished question while I change the layout.';
@@ -540,6 +550,7 @@ test('trace a conversation proposal through approval, results, and a saved-knowl
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: workspace.name }).click();
   const chat = page.getByRole('complementary', { name: 'Scoped research chat', exact: true });
+  await chat.getByRole('button', { name: 'Research', exact: true }).click();
   await chat.getByRole('textbox', { name: `Ask about ${workspace.name}`, exact: true }).fill('Research source provenance for an agentic research assistant.');
   await chat.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(chat.locator('.chat-message.assistant')).toHaveCount(1);
@@ -592,6 +603,7 @@ test('preserve separate import instructions and reanalyze a ready draft with a v
   await page.goto('/');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: workspace.name }).click();
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await page.getByRole('button', { name: 'Import research', exact: true }).click();
   await page.getByRole('tab', { name: 'Paste Markdown', exact: true }).click();
   await page.getByLabel('Document name', { exact: true }).fill('agent-handoff.md');

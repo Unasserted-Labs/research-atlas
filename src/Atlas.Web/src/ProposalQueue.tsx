@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, ChevronRight, Clock3, GitBranch, Inbox, LoaderCircle, MessageSquare, RotateCcw, Sparkles, X } from 'lucide-react';
 import type { Proposal, ResearchNode } from './types';
+import { WaitingAge } from './Conversations';
 
 export type ProposalDecision = 'approve' | 'reject' | 'defer' | 'pending';
 const queueLabels: Record<Proposal['status'], string> = { pending: 'Awaiting review', deferred: 'Saved for later', approved: 'Approved', rejected: 'Rejected' };
@@ -8,10 +9,11 @@ interface ProposalActions {
   nodes: ResearchNode[]; busy: string | null; readOnly: boolean;
   onDecision: (proposal: Proposal, decision: ProposalDecision) => void;
   onSelect: (id: string) => void;
+  onInspect?: (proposal: Proposal) => void;
   onConversation?: (nodeId: string, messageId?: string | null) => void;
 }
 
-export function ProposalCard({ proposal, compact = false, nodes, busy, readOnly, onDecision, onSelect, onConversation }: ProposalActions & { proposal: Proposal; compact?: boolean }) {
+export function ProposalCard({ proposal, compact = false, nodes, busy, readOnly, onDecision, onSelect, onConversation, onInspect }: ProposalActions & { proposal: Proposal; compact?: boolean }) {
   const parent = nodes.find(node => node.id === proposal.parentNodeId);
   const origin = nodes.find(node => node.id === proposal.originConversationNodeId);
   const [expanded, setExpanded] = useState(!compact);
@@ -21,7 +23,7 @@ export function ProposalCard({ proposal, compact = false, nodes, busy, readOnly,
     {proposal.origin === 'inferred' && <span className="followup-origin">Analyst suggestion · inferred from imported research</span>}
     {proposal.origin === 'source' && <span className="followup-origin">Open question from the imported source</span>}
     {proposal.origin === 'externalAgent' && <span className="followup-origin">Suggested by a connected agent</span>}
-    <h3>{proposal.title}</h3>
+    <h3>{onInspect ? <button className="proposal-title-link" onClick={() => onInspect(proposal)}>{proposal.title}<ArrowUpRight size={16}/></button> : proposal.title}</h3><WaitingAge proposal={proposal}/>
     {explanation && <p className="proposal-explanation">{explanation}</p>}
     <div className="proposal-investigation"><span>Investigation question</span><p className="proposal-question">{proposal.question}</p></div>
     {compact && <button type="button" className="text-button proposal-detail-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Hide reasoning' : 'Why this topic?'}<ChevronRight className={expanded ? 'rotate-down' : ''} size={14}/></button>}
@@ -32,7 +34,8 @@ export function ProposalCard({ proposal, compact = false, nodes, busy, readOnly,
       {proposal.expectedOutcome && <section><h4>What researching it could produce</h4><p>{proposal.expectedOutcome}</p></section>}
       {proposal.rationale && <div className="proposal-rationale"><Sparkles size={16}/><p>{proposal.rationale}</p></div>}
     </div>}
-    {origin && onConversation && <button type="button" className="proposal-origin-link text-button" onClick={() => onConversation(origin.id, proposal.originMessageId)}><MessageSquare size={14}/>{proposal.originMessageId ? 'Original request' : 'Originating conversation'} · {origin.title}<ArrowUpRight size={13}/></button>}
+    {origin && onConversation && <button type="button" className="proposal-origin-link text-button" onClick={() => onConversation(proposal.originConversationId || origin.id, proposal.originMessageId)}><MessageSquare size={14}/>{proposal.originMessageId ? 'Original request' : 'Originating conversation'} · {origin.title}<ArrowUpRight size={13}/></button>}
+    {onInspect && <button className="text-button proposal-discuss-link" onClick={() => onInspect(proposal)}><MessageSquare size={14}/>Inspect or discuss</button>}
     {['pending', 'deferred'].includes(proposal.status) ? <div className="proposal-actions">
       <button className="button small approve-button" disabled={!!busy || readOnly} onClick={() => onDecision(proposal, 'approve')}>{busy === proposal.id ? <LoaderCircle size={15} className="spin"/> : <Check size={16}/>}Approve research</button>
       {proposal.status === 'pending' ? <button className="button small subtle-button" disabled={!!busy || readOnly} onClick={() => onDecision(proposal, 'defer')}><Clock3 size={16}/>Save for later</button> : <button className="button small subtle-button" disabled={!!busy || readOnly} onClick={() => onDecision(proposal, 'pending')}><RotateCcw size={15}/>Return to review</button>}

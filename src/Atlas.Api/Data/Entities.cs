@@ -64,6 +64,9 @@ public sealed class Source
 
 public sealed class Proposal
 {
+    public string? OriginConversationId { get; set; }
+    public DateTime? ReviewRequestedAt { get; set; }
+    public DateTime? StatusChangedAt { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string ParentNodeId { get; set; } = "";
     public string Title { get; set; } = "";
@@ -87,6 +90,7 @@ public sealed class Proposal
 
 public sealed class ResearchJob
 {
+    public string? OriginConversationId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string NodeId { get; set; } = "";
     public string Status { get; set; } = "queued";
@@ -116,6 +120,8 @@ public sealed class ResearchJob
 
 public sealed class ChatMessage
 {
+    public string? ConversationId { get; set; }
+    public string[] ProposalIds { get; set; } = [];
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public string NodeId { get; set; } = "";
     public string Role { get; set; } = "user";

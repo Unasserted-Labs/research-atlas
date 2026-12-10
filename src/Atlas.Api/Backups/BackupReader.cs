@@ -21,12 +21,12 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is not (1 or 2 or 3)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1, 2, and 3.");
+            if (version is not (1 or 2 or 3 or 4)) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1, 2, 3, and 4.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
             var workspace = workspaceJson.Deserialize<Workspace>(Json) ?? throw AtlasProblem.Invalid("The backup has no workspace.");
-            if (version == 3)
+            if (version >= 3)
             {
                 Required(value, "goals"); Required(value, "activities"); Required(value, "goalLinks");
                 foreach (var job in Array(state, "jobs")) RequireFields(job, "kind", "goalId", "originMessageId", "originConversationNodeId", "proposalId", "newFindingIds", "newSourceIds", "newNodeIds", "proposalIds", "reusedFindingIds", "reusedSourceIds", "reusedNodeIds", "reusedProposalIds");
@@ -37,6 +37,13 @@ internal static class BackupReader
                     Required(import, "instructionsHash");
                     RequireFields(Required(import, "detail"), "instructions", "instructionsVersion", "instructionsHistory");
                 }
+            }
+            if (version >= 4)
+            {
+                Required(value, "conversations");
+                foreach (var message in Array(value, "messages")) RequireFields(message, "conversationId", "proposalIds");
+                foreach (var goal in Array(value, "goals")) RequireFields(goal, "originConversationId");
+                foreach (var activity in Array(value, "activities")) RequireFields(activity, "conversationId");
             }
             var nodeValues = Required(state, "nodes").EnumerateArray().ToArray();
             var nodes = Records<ResearchNode>(nodeValues);
@@ -50,6 +57,7 @@ internal static class BackupReader
                 FormatVersion = version, Workspace = workspace, Nodes = nodes,
                 Proposals = Records<Proposal>(Array(state, "proposals")), Jobs = Records<ResearchJob>(Array(state, "jobs")),
                 Messages = Records<ChatMessage>(Array(value, "messages")),
+                Conversations = Records<Conversation>(Array(value, "conversations")),
                 Calls = Records<ModelCall>(Array(value, "calls")),
                 Goals = Records<ResearchGoal>(Array(value, "goals")), Activities = Records<ResearchActivity>(Array(value, "activities")),
                 GoalLinks = Records<GoalProposalLink>(Array(value, "goalLinks")),
@@ -59,6 +67,7 @@ internal static class BackupReader
                 OrganizationPreviews = Records<OrganizationPreview>(Array(value, "organizationPreviews")),
                 Imports = Array(value, "imports").Select(ReadImport).ToList()
             };
+            ConversationBackupValidation.UpgradeLegacy(snapshot);
             Validate(snapshot, limits);
             var originalName = workspace.Name.Trim();
             const string restoredSuffix = " (restored)";
@@ -131,7 +140,7 @@ internal static class BackupReader
         foreach (var id in data.Proposals.Select(p => p.Id).Concat(data.Jobs.Select(j => j.Id)).Concat(data.Messages.Select(m => m.Id))
             .Concat(data.Imports.Select(i => i.Id)).Concat(data.Calls.Select(c => c.Id)).Concat(data.Relations.Select(r => r.Id))
             .Concat(data.EvidenceLinks.Select(l => l.Id)).Concat(data.TreeChanges.Select(h => h.Id)).Concat(data.OrganizationPreviews.Select(p => p.Id))
-            .Concat(data.Goals.Select(g => g.Id)).Concat(data.Activities.Select(a => a.Id)).Concat(data.GoalLinks.Select(l => l.Id))) Unique(id);
+            .Concat(data.Goals.Select(g => g.Id)).Concat(data.Activities.Select(a => a.Id)).Concat(data.GoalLinks.Select(l => l.Id)).Concat(data.Conversations.Select(c => c.Id))) Unique(id);
         var nodes = data.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(data.Workspace.RootNodeId) || !nodes.TryGetValue(data.Workspace.RootNodeId, out var root) || root.ParentId is not null || root.Kind != "workspace"
             || data.Nodes.Count(n => n.ParentId is null || n.Kind == "workspace") != 1)
@@ -261,13 +270,14 @@ internal static class BackupReader
             if (item.PlanJson is not null) using (JsonDocument.Parse(item.PlanJson)) { }
         }
         WorkflowBackupValidation.Validate(data);
+        ConversationBackupValidation.Validate(data);
     }
 
     private static void RequireFields(JsonElement item, params string[] fields)
     {
         foreach (var field in fields)
             if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(field, out _))
-                throw AtlasProblem.Invalid($"The format-3 backup is missing workflow field '{field}'.");
+                throw AtlasProblem.Invalid($"The backup is missing required workflow field '{field}'.");
     }
 
     private static JsonElement Required(JsonElement item, string property) => item.ValueKind == JsonValueKind.Object

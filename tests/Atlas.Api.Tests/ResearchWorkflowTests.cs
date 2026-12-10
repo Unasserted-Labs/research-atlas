@@ -298,7 +298,7 @@ public sealed class ResearchWorkflowTests
             foreach (var statement in new[]
             {
                 "DROP TABLE \"ResearchActivities\"", "DROP TABLE \"GoalProposalLinks\"", "DROP TABLE \"ResearchGoals\"",
-                "DROP INDEX \"IX_Messages_NodeId_ClientRequestId\"", "DROP INDEX \"IX_Jobs_NodeId_Kind_RequestId\"", "DROP INDEX \"IX_Jobs_ProposalId\"",
+                "DROP INDEX IF EXISTS \"IX_Messages_NodeId_ClientRequestId\"", "DROP INDEX IF EXISTS \"IX_Messages_ConversationId_ClientRequestId\"", "DROP INDEX \"IX_Jobs_NodeId_Kind_RequestId\"", "DROP INDEX \"IX_Jobs_ProposalId\"",
                 "DROP INDEX \"IX_MarkdownImports_TargetNodeId_ContentHash_InstructionsHash\"",
                 "ALTER TABLE \"Findings\" DROP COLUMN \"ResearchJobId\"", "ALTER TABLE \"Sources\" DROP COLUMN \"ResearchJobId\""
             }) await db.Database.ExecuteSqlRawAsync(statement);

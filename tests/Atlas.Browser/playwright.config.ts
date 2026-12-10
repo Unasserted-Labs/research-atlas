@@ -8,7 +8,7 @@ const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
 const data = mkdtempSync(join(tmpdir(), 'atlas-browser-'));
 export default defineConfig({
   testDir: '.',
-  testMatch: 'workspace.spec.ts',
+  testMatch: '*.spec.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

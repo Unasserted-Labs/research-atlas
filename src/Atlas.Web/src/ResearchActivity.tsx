@@ -3,13 +3,14 @@ import { ArrowUpRight, BookOpen, CheckCircle2, ChevronDown, Clock3, FileText, Gi
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, errorMessage, safeUrl } from './api';
+import { conversationsApi } from './conversationsApi';
 import { Modal } from './Dialogs';
 import { ProposalCard } from './ProposalQueue';
 import type { ProposalDecision } from './ProposalQueue';
 import type { SourceSelection } from './ImportResearch';
 import type { Proposal, ProviderInfo, ResearchActivity, ResearchJob, ResearchNode } from './types';
 
-export function useResearchActivity(nodeId: string, version: string) {
+export function useResearchActivity(nodeId: string, version: string, conversationId?: string | null) {
   const [events, setEvents] = useState<ResearchActivity[]>([]);
   const [error, setError] = useState('');
   const controller = useRef<AbortController | null>(null);
@@ -18,9 +19,9 @@ export function useResearchActivity(nodeId: string, version: string) {
     const signal = controller.current?.signal;
     if (!signal || signal.aborted) return;
     const serial = ++sequence.current;
-    try { const result = await api.activity(nodeId, signal); if (!signal.aborted && serial === sequence.current) { setEvents(result); setError(''); } }
+    try { const result = conversationId === null ? [] : conversationId ? await conversationsApi.activity(conversationId, signal) : await api.activity(nodeId, signal); if (!signal.aborted && serial === sequence.current) { setEvents(result); setError(''); } }
     catch (reason) { if (!signal.aborted && serial === sequence.current) setError(errorMessage(reason)); }
-  }, [nodeId]);
+  }, [nodeId, conversationId]);
   useEffect(() => {
     const active = new AbortController(); controller.current = active;
     let refreshing = false;
@@ -47,11 +48,13 @@ interface ActivityActions {
   onDecision: (proposal: Proposal, decision: ProposalDecision) => void;
   onConversation: (nodeId: string, messageId?: string | null) => void;
   onSource?: (source: SourceSelection) => void;
+  onInspect?: (proposal: Proposal) => void;
 }
 
 export function ResearchResults({ findingIds = [], sourceIds = [], nodeIds = [], proposalIds = [], nodes, onSelect, onSource }: {
   findingIds?: string[]; sourceIds?: string[]; nodeIds?: string[]; proposalIds?: string[];
   nodes: ResearchNode[]; onSelect: (id: string, evidence?: boolean) => void; onSource?: (source: SourceSelection) => void;
+  onInspect?: (proposal: Proposal) => void;
 }) {
   const findings = nodes.flatMap(node => node.findings).filter(finding => findingIds.includes(finding.id));
   const allSources = nodes.flatMap(node => node.sources);
@@ -81,7 +84,7 @@ export function ResearchActivityCard({ event, jobs, ...actions }: ActivityAction
     {relatedProposals.length > 0 && <div className="activity-proposals">{relatedProposals.map(proposal => <ProposalCard key={proposal.id} proposal={proposal} compact {...actions}/>)}</div>}
     <div className="activity-links">
       {topic && topic.id !== event.conversationNodeId && <button className="text-button" onClick={() => actions.onSelect(topic.id, event.kind === 'completed')}><GitBranch size={13}/>{topic.title}<ArrowUpRight size={13}/></button>}
-      {event.originMessageId && event.originConversationNodeId && <button className="text-button" onClick={() => actions.onConversation(event.originConversationNodeId!, event.originMessageId)}><MessageSquare size={13}/>Original request<ArrowUpRight size={13}/></button>}
+      {event.originMessageId && event.originConversationNodeId && <button className="text-button" onClick={() => actions.onConversation(event.originConversationId || event.originConversationNodeId!, event.originMessageId)}><MessageSquare size={13}/>Original request<ArrowUpRight size={13}/></button>}
     </div>
   </section>;
 }
