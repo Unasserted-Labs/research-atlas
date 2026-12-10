@@ -351,6 +351,7 @@ public sealed class CampaignTests
         var linked = await Success<Conversation>(await client.PostAsJsonAsync("/api/conversations", new { title = "Follow the campaign", mode = "ask", scopeNodeIds = new[] { setup.Root } }));
         await Success<CampaignDetail>(await client.PostAsJsonAsync($"/api/campaigns/{finished.Campaign.Id}/conversations", new LinkCampaignConversation(linked.Id)));
         var unfinished = await Start(client, setup.Conversation, setup.Root, request: "restore-queued");
+        Assert.All(finished.Tasks, task => { Assert.NotEmpty(task.ReuseKey); Assert.NotEmpty(task.ResultKey); });
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
         Assert.Equal(5, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
         await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup }));
@@ -363,6 +364,15 @@ public sealed class CampaignTests
         var details = (await client.GetFromJsonAsync<CampaignDetail>($"/api/campaigns/{result.Id}"))!;
         Assert.Single(details.Conversations!); Assert.NotEqual(linked.Id, details.Conversations![0].ConversationId);
         Assert.NotEqual(finished.Scopes[0].Id, details.Scopes[0].Id); Assert.All(details.Tasks, t => Assert.Equal(result.Id, t.CampaignId));
+        Assert.All(details.Tasks, task => { Assert.Empty(task.ReuseKey); Assert.Empty(task.ResultKey); });
+        foreach (var original in finished.Tasks)
+        {
+            var restoredTask = details.Tasks.Single(t => t.QuestionKey == original.QuestionKey);
+            Assert.Equal(original.Status, restoredTask.Status); Assert.Equal(original.Summary, restoredTask.Summary);
+            Assert.Equal(original.FindingIds.Length, restoredTask.FindingIds.Length); Assert.Equal(original.SourceIds.Length, restoredTask.SourceIds.Length);
+            Assert.Equal(original.ReusedFindingIds.Length, restoredTask.ReusedFindingIds.Length); Assert.Equal(original.ReusedSourceIds.Length, restoredTask.ReusedSourceIds.Length);
+            Assert.Empty(original.FindingIds.Intersect(restoredTask.FindingIds)); Assert.Empty(original.SourceIds.Intersect(restoredTask.SourceIds));
+        }
         Assert.NotEqual(finished.Scopes[0].DiscussionConversationId, details.Scopes[0].DiscussionConversationId);
         using (var scope = host.Services.CreateScope())
         {

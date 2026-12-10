@@ -97,13 +97,6 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     { await StopBudgetAsync(db, campaign, ct); continue; }
                     var tasks = await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == campaign.Version).OrderBy(t => t.CreatedAt).ToListAsync(ct);
                     var queued = tasks.FirstOrDefault(t => t.Status == "queued");
-                    if (queued is not null && (campaign.ResearchCallsUsed >= campaign.MaxResearchCalls || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1))
-                    {
-                        foreach (var task in tasks.Where(t => t.Status == "queued"))
-                        { task.Status = "cancelled"; task.CompletedAt = DateTime.UtcNow; task.Error = "Remaining model allowance reserved for the campaign synthesis."; }
-                        Event(db, campaign, "budgetReserved", "The research-call allowance is exhausted. Remaining model allowance is reserved for a useful synthesis.");
-                        queued = null;
-                    }
                     if (queued is not null)
                     {
                         var area = await db.Set<CampaignScope>().SingleAsync(s => s.Id == queued.ScopeId, ct);
@@ -112,13 +105,25 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                         if (!ContextBuilder.Descendants(activeNodes, campaign.ScopeNodeId).Any(n => n.Id == queued.NodeId) || queued.NodeId != area.NodeId)
                             throw AtlasProblem.Conflict("The approved area moved outside this campaign. Review its scope before resuming.");
                         var target = activeNodes.Single(n => n.Id == queued.NodeId);
-                        await budgets.ReserveCallAsync(target, "campaignResearch", ct);
-                        campaign.ModelCallsUsed++; campaign.ResearchCallsUsed++; campaign.Phase = "researching";
-                        campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow; campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
-                        queued.Status = "running"; queued.StartedAt = DateTime.UtcNow;
-                        Event(db, campaign, "taskRunning", $"Investigating within the approved area: {queued.Question}", area.Id, queued.Id);
-                        await db.SaveChangesAsync(ct);
-                        return new(campaign.Id, campaign.Version, Guid.NewGuid().ToString(), queued.Id, Remaining(campaign));
+                        var reuse = await Knowledge.CampaignKnowledgeReuse.TryReuseAsync(db, campaign, area, queued, ct);
+                        if (reuse != Knowledge.TaskReuseDecision.Run) { await db.SaveChangesAsync(ct); continue; }
+                        if (campaign.ResearchCallsUsed >= campaign.MaxResearchCalls || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1)
+                        {
+                            queued.Status = "cancelled"; queued.CompletedAt = DateTime.UtcNow; queued.Error = "Remaining model allowance reserved for the campaign synthesis.";
+                            Event(db, campaign, "budgetReserved", "The research-call allowance is exhausted. Remaining model allowance is reserved for a useful synthesis.");
+                            // Check remaining queued tasks for free saved results before synthesizing.
+                            await db.SaveChangesAsync(ct); continue;
+                        }
+                        else
+                        {
+                            await budgets.ReserveCallAsync(target, "campaignResearch", ct);
+                            campaign.ModelCallsUsed++; campaign.ResearchCallsUsed++; campaign.Phase = "researching";
+                            campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow; campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
+                            queued.Status = "running"; queued.StartedAt = DateTime.UtcNow;
+                            Event(db, campaign, "taskRunning", $"Investigating within the approved area: {queued.Question}", area.Id, queued.Id);
+                            await db.SaveChangesAsync(ct);
+                            return new(campaign.Id, campaign.Version, Guid.NewGuid().ToString(), queued.Id, Remaining(campaign));
+                        }
                     }
                     if (tasks.Any(t => t.Status == "running")) { await db.SaveChangesAsync(ct); continue; }
                     await budgets.ReserveCallAsync(node, campaign.Phase == "planning" ? "campaignPlanning" : "campaignSynthesis", ct);
@@ -164,7 +169,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             var workspace = await db.Workspaces.AsNoTracking().SingleAsync(w => w.Id == campaign.WorkspaceId, cancellation.Token);
             if (claim.TaskId is null)
             {
-                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildAsync(campaign.ScopeNodeId, cancellation.Token);
+                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForQuestionAsync(campaign.ScopeNodeId, campaign.Objective, cancellation.Token);
                 var areas = await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks), cancellation.Token);
@@ -176,7 +181,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 var task = await db.Set<CampaignTask>().AsNoTracking().SingleAsync(t => t.Id == claim.TaskId, cancellation.Token);
                 if (task.Status != "running") return;
                 var area = await db.Set<CampaignScope>().AsNoTracking().SingleAsync(s => s.Id == task.ScopeId, cancellation.Token);
-                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildAsync(task.NodeId, cancellation.Token);
+                var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForQuestionAsync(task.NodeId, task.Question, cancellation.Token);
                 var instructions = workspace.Instructions + "\n\nThis task belongs to an approved research area. Stay within its boundaries. Do not explore new areas or start work. " +
                     "Research the one assigned question; use saved evidence first and distinguish observations, hypotheses, conflicting claims, and experiment results. " +
                     "Return no automatic follow-up proposals: the campaign lead will decide what uncertainty remains. " +
@@ -341,6 +346,9 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             }
             task.Summary = Bound(output.Summary, 12000); task.Status = "completed"; task.CompletedAt = DateTime.UtcNow; task.ContextTruncated = context.Truncated;
             task.FindingIds = newFindings.ToArray(); task.SourceIds = newSources.ToArray(); task.ReusedFindingIds = reusedFindings.ToArray(); task.ReusedSourceIds = reusedSources.ToArray();
+            task.ResultKey = Knowledge.CampaignKnowledgeReuse.ResultFingerprint(
+                node.Findings.Where(f => newFindings.Contains(f.Id) || reusedFindings.Contains(f.Id)),
+                node.Sources.Where(s => newSources.Contains(s.Id) || reusedSources.Contains(s.Id)));
             task.InputTokens = output.Usage?.InputTokens; task.OutputTokens = output.Usage?.OutputTokens; task.ObservedSearchCalls = output.Usage?.SearchCalls;
             campaign.TasksCompleted++; campaign.ContextTruncated |= context.Truncated; campaign.UpdatedAt = DateTime.UtcNow;
             campaign.NoProgressRounds = newFindings.Count + newSources.Count == 0 ? campaign.NoProgressRounds + 1 : 0;

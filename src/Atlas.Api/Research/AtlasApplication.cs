@@ -181,7 +181,7 @@ public sealed class AtlasApplication(AtlasDb db, WorkRuntime runtime, IResearchE
                         throw AtlasProblem.Conflict("The provider or model changed while this message was waiting. Review the selected provider and send the message again.");
                     RequireProvider(activeProvider);
                     workspace = await selection.RequireAsync(ct);
-                    scope = await conversations.BuildContextAsync(conversation, request.IncludeRelated, ct);
+                    scope = await conversations.BuildContextAsync(conversation, request.IncludeRelated, ct, content);
                     effectiveMode = await ConversationCampaignContext.IsDiscussionAsync(db, conversation, ct) ? "ask" : conversation.Mode;
                     var old = await db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId).OrderByDescending(m => m.CreatedAt).Take(16).ToListAsync(ct);
                     old.Reverse();

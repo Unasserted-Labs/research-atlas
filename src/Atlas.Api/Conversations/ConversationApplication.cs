@@ -125,11 +125,10 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
         return roots.SelectMany(root => ContextBuilder.Descendants(nodes, root)).Any(n => n.Id == nodeId);
     }
 
-    public async Task<ScopeContext> BuildContextAsync(Conversation conversation, bool includeRelated, CancellationToken ct)
+    public async Task<ScopeContext> BuildContextAsync(Conversation conversation, bool includeRelated, CancellationToken ct, string question = "")
     {
         await ValidateScopeAsync(conversation.ScopeNodeIds, ct);
-        var portions = new List<ScopeContext>();
-        foreach (var root in conversation.ScopeNodeIds) portions.Add(await contexts.BuildAsync(root, ct, includeRelated));
+        var portions = new List<ScopeContext> { await contexts.BuildForScopesAsync(conversation.ScopeNodeIds, question, ct, includeRelated) };
         var budget = Math.Max(256, limits.ContextCharacters / portions.Count);
         var text = new StringBuilder(); var truncated = portions.Any(p => p.Truncated);
         foreach (var portion in portions)
@@ -154,7 +153,13 @@ public sealed class ConversationApplication(AtlasDb db, WorkspaceScope selection
         var approvalBudget = limits.ContextCharacters / (campaign.Text.Length == 0 ? 3 : 6);
         if (approval.Length > approvalBudget) { approval = approval[..approvalBudget]; truncated = true; }
         var evidenceBudget = Math.Max(0, limits.ContextCharacters - approval.Length - campaign.Text.Length - 160);
-        if (text.Length > evidenceBudget) { text.Length = evidenceBudget; truncated = true; }
+        if (text.Length > evidenceBudget)
+        {
+            // Rebuild within the reserved allowance: cutting a rendered string could expose a
+            // citation ID without its complete source record or sever a finding from its sources.
+            var bounded = await contexts.BuildForScopesAsync(conversation.ScopeNodeIds, question, ct, includeRelated, evidenceBudget);
+            portions = [bounded]; text.Clear().Append(bounded.Text); truncated = true;
+        }
         text.AppendLine().Append(approval).AppendLine().Append(campaign.Text);
         if (truncated) text.AppendLine("[Context is bounded; omitted evidence or approvals may exist. Do not claim exhaustive coverage.]");
         var result = text.ToString();

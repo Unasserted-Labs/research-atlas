@@ -21,6 +21,7 @@ public static class WorkflowSchemaUpgrade
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             var additions = new Dictionary<string, Dictionary<string, string>>
             {
+                ["CampaignTasks"] = new() { ["ReuseKey"] = "TEXT NOT NULL DEFAULT ''", ["ResultKey"] = "TEXT NOT NULL DEFAULT ''" },
                 ["Findings"] = new() { ["ResearchJobId"] = "TEXT NULL" },
                 ["Sources"] = new() { ["ResearchJobId"] = "TEXT NULL" },
                 ["Proposals"] = new()

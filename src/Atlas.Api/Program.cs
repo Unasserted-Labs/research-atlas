@@ -1,6 +1,7 @@
 using Atlas.Api.Data;
 using Atlas.Api.Ingestion;
 using Atlas.Api.KnowledgeGraph;
+using Atlas.Api.Knowledge;
 using Atlas.Api.Providers;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
@@ -97,6 +98,7 @@ app.Use(async (context, next) =>
 app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
 app.MapKnowledgeGraphEndpoints();
+app.MapKnowledgeEndpoints();
 app.MapImportEndpoints();
 app.MapWorkspaceEndpoints();
 app.MapOrganizationEndpoints();

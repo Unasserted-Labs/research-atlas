@@ -170,16 +170,18 @@ Moving a branch never resets its original research budget. Workspace limits incl
 
 | Selected scope | Evidence available to chat | Conversation history |
 | --- | --- | --- |
-| Workspace root | Active research in that workspace, subject to the context budget | That workspace-root conversation |
-| Research topic | That topic and its active descendants, plus explicitly associated evidence | That topic's conversation |
-| Nested topic | The same subtree rules, with ancestor titles/questions for orientation | That nested topic's conversation |
+| Workspace root | Active research in that workspace, subject to the context budget | The current independent conversation |
+| Research topic | That topic and its active descendants, plus explicitly associated evidence | The current independent conversation |
+| Nested topic | The same subtree rules, with ancestor titles/questions for orientation | The current independent conversation |
 | **Include related topics** enabled | Also the directly related active topics in the same workspace | Saved turns whose recorded scope remains within the current context |
 
 A semantic relationship such as **supports**, **contradicts**, **uses method**, or **derived from** connects ideas without moving either topic. Related-topic evidence is opt-in in the chat's scope panel. An explicit **evidence link** attaches one original finding or source to an additional topic; it preserves the original identifier and provenance rather than making a copy. Removing a link leaves the original evidence intact.
 
 Workspace instructions apply only inside their workspace. Ancestor briefs contain titles/questions, not ancestor findings or summaries. Other topics' conversations are never gathered. Archived material is available for inspection but cannot be researched or edited until restored. Disabling related context excludes prior turns that were recorded with a wider related-node scope.
 
-Context is bounded to 32,000 characters by default. Recent continuation briefs and consequential decisions are prioritized. The scope panel reports omissions; select a smaller branch for detailed discussion. This release does not use embeddings, semantic retrieval, or automatic context summarization.
+Context is bounded to 32,000 characters by default and ranked against the current question. Overlapping conversation scopes share one evidence budget. Findings keep their available source records together; imported claims, hypotheses, contradictions, rejected approaches, and experiments retain their recorded status. Coverage notices identify omitted or shortened material. **Search saved knowledge** and topic inspection let you examine records without making a model call. This release uses lexical relevance, not embeddings or an automatic truth score.
+
+Before a campaign spends another research call, exact-investigation reuse checks its objective, approved boundaries, instructions, provider, and evidence revisions. Identical running work can be shared; unchanged saved results keep their original evidence IDs. A separate lead review still evaluates the result for the objective. Changed requirements or evidence prevent automatic reuse. See [knowledge retrieval and reuse](docs/knowledge-reuse.md).
 
 For API clients, scoped requests use **`X-Atlas-Workspace: <workspace-id>`**. Omitting it is supported only when exactly one active workspace exists. Multiple active workspaces require explicit selection. This is local data separation, not multi-user authorization. See [the workspace API reference](docs/workspaces-and-organization.md#api-reference).
 
@@ -187,7 +189,7 @@ For API clients, scoped requests use **`X-Atlas-Workspace: <workspace-id>`**. Om
 
 **Export workspace** produces a format-5 JSON backup of the selected workspace, including independent conversations, evidence, original Markdown, instruction history, import plans, proposals, jobs, research objectives, conversation activity, exact result references, request reservations, associations, and structural history. It also preserves objective-driven campaigns, approved research areas, tasks, measured usage, linked conversations, and typed area references. Provider credentials and agent grants are excluded. Restored campaigns stay paused until explicitly resumed; see [research campaigns](docs/research-campaigns.md).
 
-**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1, 2, and 3, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
+**Restore a workspace backup** first validates the JSON and displays counts and warnings. Restore accepts formats 1–5, always creates a **new workspace**, and remaps internal IDs and references. Existing workspaces remain intact. Older formats cannot recover metadata their exporters did not include. Historical runs without detailed origins or result IDs remain labelled as unknown; Atlas does not invent that history from the current tree.
 
 Restored queued/running jobs and imports are marked failed with an explicit continuation message. Organization drafts must be regenerated against the restored tree. Restore never restarts paid work automatically. The file limit is **16 MiB**; depth and node limits also apply. See [backup and restore](docs/backups.md) for format compatibility, validation, and operational details.
 
