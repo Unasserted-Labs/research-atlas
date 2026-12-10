@@ -86,6 +86,11 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
             next.MapPost("/agent/v1/investigations", (AgentInvestigationRequest body, HttpContext context, CancellationToken token) => Application(context).RequestResearchAsync(Grant(context), body, token));
             next.MapPost("/agent/v1/evidence", (AgentEvidenceRequest body, HttpContext context, CancellationToken token) => Application(context).SubmitEvidenceAsync(Grant(context), body, token));
             next.MapPost("/agent/v1/imports", (AgentImportRequest body, HttpContext context, CancellationToken token) => Application(context).SubmitImportAsync(Grant(context), body, token));
+            next.MapGet("/agent/v1/topics", (string? nodeId, string? question, HttpContext context, CancellationToken token) => Application(context).GetTopicAsync(Grant(context), nodeId, question, token));
+            next.MapGet("/agent/v1/campaigns", (string? campaignId, HttpContext context, CancellationToken token) => Application(context).GetCampaignStatusAsync(Grant(context), campaignId, token));
+            next.MapGet("/agent/v1/campaigns/{id}/result", (string id, HttpContext context, CancellationToken token) => Application(context).GetCampaignResultAsync(Grant(context), id, token));
+            next.MapPost("/agent/v1/campaigns", (AgentCampaignRequest body, HttpContext context, CancellationToken token) => Application(context).RequestCampaignAsync(Grant(context), body, token));
+            next.MapPost("/agent/v1/experiments", (AgentExperimentRequest body, HttpContext context, CancellationToken token) => Application(context).SubmitExperimentAsync(Grant(context), body, token));
             try { await next.StartAsync(ct); }
             catch (Exception) when (!ct.IsCancellationRequested)
             {

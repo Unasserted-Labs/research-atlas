@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Atlas.Api.Data;
+using Atlas.Api.Campaigns;
 using Atlas.Api.Hosting;
 using Atlas.Api.Ingestion;
 using Atlas.Api.Research;
@@ -10,7 +11,7 @@ namespace Atlas.Api.Integrations;
 
 /// <summary>Owner-only management and explicit acceptance. This type is never exposed on the agent listener.</summary>
 public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, WorkspaceScope workspaceScope,
-    AgentApiHost listener, AgentApplication requests, ImportApplication imports, IResearchEngine engine)
+    AgentApiHost listener, AgentApplication requests, ImportApplication imports, IResearchEngine engine, CampaignApplication campaigns)
 {
     public object Status()
     {
@@ -113,6 +114,38 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
                 var import = await imports.CreateUnderGateAsync(new(target.Id, input.FileName, input.Markdown, input.Instructions), ct);
                 item.ImportId = import.Id;
             }
+            else if (decision.Approve && item.Kind == "campaign")
+            {
+                if (engine.Info.Mode != submittedProvider.Mode || engine.Info.Model != submittedProvider.Model)
+                    throw AtlasProblem.Conflict("The provider changed while this research request was being accepted. Review the current provider and try again.");
+                var input = JsonSerializer.Deserialize<AgentCampaignRequest>(item.PayloadJson, AgentApplication.Json)!;
+                var conversation = new Conversation { WorkspaceId = target.WorkspaceId, Title = input.Title, Mode = "research", ScopeNodeIds = [target.Id] };
+                db.Conversations.Add(conversation);
+                var campaign = await campaigns.StageCreateUnderGateAsync(new(conversation.Id, target.Id, input.Objective, input.Budget, "agent-request:" + item.Id), ct);
+                item.CampaignId = campaign.Id;
+            }
+            else if (decision.Approve && item.Kind == "experiment")
+            {
+                var input = JsonSerializer.Deserialize<AgentExperimentRequest>(item.PayloadJson, AgentApplication.Json)!;
+                if (input.CampaignId is not null)
+                {
+                    var campaign = await db.Set<ResearchCampaign>().FirstOrDefaultAsync(c => c.Id == input.CampaignId && c.WorkspaceId == target.WorkspaceId, ct)
+                        ?? throw AtlasProblem.NotFound("Research objective");
+                    var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == target.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
+                    if (!ContextBuilder.Descendants(nodes, campaign.ScopeNodeId).Any(n => n.Id == target.Id))
+                        throw AtlasProblem.Conflict("This experiment's topic moved outside the research objective. Review its destination before accepting it.");
+                    item.CampaignId = campaign.Id;
+                }
+                var finding = new Finding { NodeId = target.Id, Kind = "experiment", Confidence = "low", Text = ExperimentText(input) };
+                var sources = (input.ArtifactUrls ?? []).Select(url => new Source { NodeId = target.Id, Title = input.Title + " — experiment artifact", Url = url,
+                    Origin = "externalAgent", Excerpt = "Agent-supplied artifact pointer; Atlas has not fetched, executed, or independently verified it.\n" + input.ObservedOutcome }).ToArray();
+                db.Sources.AddRange(sources); finding.SourceIds = sources.Select(s => s.Id).ToArray();
+                db.Findings.Add(finding); item.FindingId = finding.Id;
+                if (item.CampaignId is not null)
+                    db.Set<CampaignEvent>().Add(new CampaignEvent { CampaignId = item.CampaignId,
+                        ObjectiveVersion = (await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == item.CampaignId, ct)).Version,
+                        Kind = "experimentAccepted", Summary = "An owner accepted an agent-reported experiment record: " + input.Title + ". Its result is unverified. Resume research explicitly to reassess this evidence." });
+            }
             item.Status = desired; item.UpdatedAt = DateTime.UtcNow; item.Error = null;
             await db.SaveChangesAsync(ct); return await requests.DescribeAsync(item, null, false, ct);
         }
@@ -124,6 +157,8 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
         return await db.Set<AgentRequest>().FirstOrDefaultAsync(r => r.Id == id && r.WorkspaceId == workspace.Id, ct)
             ?? throw AtlasProblem.NotFound("Agent request");
     }
+    private static string ExperimentText(AgentExperimentRequest input) =>
+        $"[Agent-reported experiment; not independently verified]\n{input.Title}\n\nQuestion: {input.Question}\n\nSetup: {input.Setup}\n\nProcedure: {input.Procedure}\n\nSuccess/failure criteria: {input.ExpectedOutcome}\n\nReported outcome: {input.Outcome}\nObserved result: {input.ObservedOutcome}\n\nLimitations: {input.Limitations}\nCode revision: {input.CodeRevision}\n\nAcceptance saves the report; it does not validate the experiment or establish an architectural decision.";
 }
 
 public static class IntegrationExtensions

@@ -2,6 +2,8 @@
 
 A personal, locally hosted research system with multiple independent workspaces, built with **.NET 10, Aspire 17, Microsoft Agent Framework, React, and TypeScript**. Research grows as a tree you direct. Conversations are separate, persistent histories attached to a selected scope.
 
+Start with [the practical research workflow](docs/getting-useful-research.md) to import accumulated notes, study without starting more work, or resume an objective after a prototype.
+
 ## The experience
 
 Start **New chat** to create an independent conversation. **Ask** is the default: discuss, understand, or compare saved research without creating proposals or launching investigations. **Research** starts a bounded campaign toward an explicit objective. Conversations have names, explicit knowledge scopes, and persistent histories; browsing a different topic does not silently change an existing conversation's scope.
@@ -154,7 +156,9 @@ See [objective-driven campaigns](docs/research-campaigns.md) for controls, appro
 
 Open **Settings → Agent connections** to create a named, revocable connection for a workspace or narrower branch. The default capability is read-only. Copy the generated configuration into an MCP client that can launch a local stdio server; the configuration uses the same executable with `--mcp`.
 
-The tools can search saved research, read a scope and its citations, request an investigation, inspect its status, or submit evidence and Markdown for review when granted those capabilities. An agent cannot approve its own proposal, accept its own evidence/import, select a billing provider, or administer Atlas. Research proposals use the ordinary approval queue; submitted notes and imports are shown for human review before they affect accepted research or consume model allowance.
+The 12 tools can retrieve saved knowledge for a specific question, request a durable research objective, inspect its progress and prototype brief, and submit observed experiment results when granted those capabilities. An accepted objective creates a Research conversation and campaign. The owner approves meaningful research areas, then bounded routine investigations proceed inside those areas. A coding agent can use the saved result to build a prototype and return its measurements for review; accepting those measurements retains an unverified report and does not automatically resume research. Existing investigation, evidence and Markdown tools remain available.
+
+An agent cannot approve its own request or research area, accept its own evidence/import/experiment, select a billing provider, or administer Atlas. Requests remain reviewable without starting work. See the [complete research-to-code cycle and example agent prompt](docs/local-agent-tools.md#research-to-code-workflow).
 
 The connection uses an isolated loopback agent listener with server-enforced scope and capabilities. It does not sandbox arbitrary code already running under the same OS account. It also does not imply local stdio support in every ChatGPT desktop edition. See [local agent setup, tools, and security boundaries](docs/local-agent-tools.md).
 
@@ -272,10 +276,12 @@ See [verification results](docs/verification.md) for what was actually exercised
 
 This is for one person, multiple workspaces, and one API instance. There is no multi-user login or public-hosted authorization layer. The server defaults to loopback addresses and local-origin checks. A workspace-selection header is not an access-control credential.
 
-Fresh databases use EF `EnsureCreated`; additive startup upgrades preserve existing V0/V0.1/V0.2 data while adding import provenance, workspace membership, categories, archives, immutable budget roots, associations, structural history, research workflow records, instruction versions, and local integration records. Upgrades do not reset the database or fabricate historical provenance. Keep ordinary database backups when updating. PostgreSQL and SQLite remain separate stores; an explicit JSON export/restore creates a portable workspace copy.
+Fresh databases use EF `EnsureCreated`; additive startup upgrades preserve existing V0/V0.1/V0.2/V0.3 data while adding import provenance, workspace membership, categories, archives, immutable budget roots, associations, structural history, research workflow records, instruction versions, and local integration records. Upgrades do not reset the database or fabricate historical provenance. Keep ordinary database backups when updating. PostgreSQL and SQLite remain separate stores; an explicit JSON export/restore creates a portable workspace copy.
 
 Distributed API workers, permanent deletion, PDF/binary ingestion, automatic semantic retrieval, graph revision review/merge, scheduled refresh, and independent claim verification remain outside this release. Mobile apps, PWA notifications, QR pairing, and remote tunnels are deferred. Original Markdown is preserved; full external web pages are not archived.
 
 ### Review target
 
-The visual layout is reviewed separately in [PR #3](https://github.com/Unasserted-Labs/research-atlas/pull/3), based on `main`. The V0.3 feature PR is stacked on `feature/flexible-workspace-layout`. Merge the layout first, then retarget the feature PR to `main`. Build and runtime evidence belongs in [verification results](docs/verification.md); no live-provider success is implied by local Demo workflows.
+The V0.4 stack builds on the existing layout and workflow PRs. Review independent conversations first, then objective-driven campaigns, knowledge retrieval/reuse, and local-agent campaign/experiment integration. Each feature PR targets the preceding branch, preserving separate review scopes. The stack is intentionally left open for review.
+
+See [V0.4 verification](docs/verification-v0.4.md) for automated checks and their practical limits. Earlier [verification results](docs/verification.md) retain the V0.3 baseline. Live-provider research quality is not implied by Demo or controlled test workflows.

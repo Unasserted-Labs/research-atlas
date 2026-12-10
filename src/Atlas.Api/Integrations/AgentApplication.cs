@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Integrations;
 
-public sealed class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration)
+public sealed partial class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAuthorization authorization, WorkflowService workflow, IConfiguration configuration)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -86,6 +86,8 @@ public sealed class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAutho
         try
         {
             var node = await authorization.RequireNodeAsync(grant, nodeId, capability, ct);
+            if (kind == "experiment" && ((AgentExperimentRequest)payload).CampaignId is { } experimentCampaignId)
+                await RequireAgentCampaignAsync(grant, experimentCampaignId, node.Id, ct);
             var existing = await db.Set<AgentRequest>().FirstOrDefaultAsync(r => r.GrantId == grant.Id && r.IdempotencyKey == idempotencyKey, ct);
             if (existing is not null)
             {
@@ -129,7 +131,7 @@ public sealed class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAutho
         using var payload = JsonDocument.Parse(item.PayloadJson);
         var data = payload.RootElement;
         var title = data.TryGetProperty("title", out var t) ? t.GetString()! : data.TryGetProperty("fileName", out var f) ? f.GetString()! : item.Kind;
-        var preview = data.TryGetProperty("question", out var q) ? q.GetString()! : data.TryGetProperty("text", out var x) ? x.GetString()! : data.TryGetProperty("markdown", out var m) ? m.GetString()! : "";
+        var preview = data.TryGetProperty("objective", out var objective) ? objective.GetString()! : data.TryGetProperty("question", out var q) ? q.GetString()! : data.TryGetProperty("text", out var x) ? x.GetString()! : data.TryGetProperty("markdown", out var m) ? m.GetString()! : "";
         var status = item.Status; string? resultId = null; object? result = null;
         if (item.ProposalId is not null)
         {
@@ -143,15 +145,22 @@ public sealed class AgentApplication(AtlasDb db, WorkRuntime runtime, GrantAutho
             }
         }
         if (item.ImportId is not null) status = await db.Imports.Where(i => i.Id == item.ImportId).Select(i => i.Status).FirstOrDefaultAsync(ct) ?? status;
+        if (item.Kind == "campaign" && item.CampaignId is not null)
+        {
+            var campaign = await db.Set<Campaigns.ResearchCampaign>().AsNoTracking().FirstOrDefaultAsync(c => c.Id == item.CampaignId && c.WorkspaceId == item.WorkspaceId, ct);
+            status = campaign?.Status ?? status;
+        }
         if (grant is not null)
         {
             var allowed = (await authorization.ScopeAsync(grant, ct)).Select(n => n.Id).ToHashSet();
             if (!allowed.Contains(item.ScopeNodeId)) throw AtlasProblem.NotFound("Request in the current granted scope");
             if (resultId is not null && !allowed.Contains(resultId)) resultId = null;
             if (includeResult && resultId is not null && grant.Capabilities.Contains("read")) result = await GetResearchAsync(grant, resultId, ct);
+            if (item.Kind == "campaign" && item.CampaignId is not null && includeResult && grant.Capabilities.Contains("read"))
+                result = await GetCampaignResultAsync(grant, item.CampaignId, ct);
         }
         return new(item.Id, item.GrantId, item.ScopeNodeId, item.Kind, status, item.CreatedAt, item.UpdatedAt,
-            item.ProposalId, item.ImportId, item.FindingId, item.Error, title, Snippet(preview, 2000), resultId, result);
+            item.ProposalId, item.ImportId, item.FindingId, item.Error, title, Snippet(preview, 2000), resultId, result, item.CampaignId);
     }
 
     private async Task<(IReadOnlyList<Finding> Findings, IReadOnlyList<Source> Sources)> EvidenceAsync(IntegrationGrant grant, string[] nodeIds, CancellationToken ct)

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Atlas.Api.Campaigns;
 using Atlas.Api.Data;
 using Atlas.Api.Hosting;
 using Atlas.Api.Ingestion;
@@ -24,20 +25,22 @@ namespace Atlas.Api.Tests;
 public sealed class IntegrationTestHost(string? existingDirectory = null, int agentPort = 0) : WebApplicationFactory<Program>
 {
     public string DataDirectory { get; } = existingDirectory ?? Path.Combine(Path.GetTempPath(), "atlas-agent-tests-" + Guid.NewGuid());
+    public CampaignRecorder Lead { get; } = new();
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Data:SqlitePath"] = Path.Combine(DataDirectory, "atlas.db"), ["Research:DataPath"] = Path.Combine(DataDirectory, "provider"),
-            ["ConnectionStrings:atlas"] = "", ["Research:DisableWorker"] = "true", ["Research:Provider"] = "demo",
+            ["ConnectionStrings:atlas"] = "", ["Research:DisableWorker"] = "true", ["Campaigns:DisableWorker"] = "true", ["Research:Provider"] = "demo",
             ["Omnigraph:Enabled"] = "false", ["Integrations:AgentPort"] = agentPort.ToString()
         }));
         builder.ConfigureServices(services =>
         {
             foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
-                         (s.ImplementationType == typeof(ResearchWorker) || s.ImplementationType == typeof(ImportWorker) || s.ImplementationType == typeof(OrganizationWorker))).ToArray()) services.Remove(worker);
+                         (s.ImplementationType == typeof(ResearchWorker) || s.ImplementationType == typeof(CampaignWorker) || s.ImplementationType == typeof(ImportWorker) || s.ImplementationType == typeof(OrganizationWorker))).ToArray()) services.Remove(worker);
             services.RemoveAll<IResearchEngine>(); services.AddSingleton<IResearchEngine>(new RecordingEngine());
+            services.RemoveAll<ICampaignReasoner>(); services.AddSingleton<ICampaignReasoner>(Lead);
         });
     }
     public async Task<(string Workspace, string Root)> SetupAsync(HttpClient owner)
@@ -231,9 +234,15 @@ public sealed class IntegrationTests
         await using var client = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
         Assert.NotNull(client.ServerInfo); Assert.Equal("research-atlas", client.ServerInfo.Name);
         var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
-        Assert.Equal(new[] { "get_citation", "get_request", "get_research", "request_investigation", "search_research", "submit_evidence", "submit_import" }, tools.Select(t => t.Name).Order().ToArray());
+        Assert.Equal(new[] { "get_citation", "get_request", "get_research", "get_research_result", "get_research_status", "get_topic", "request_investigation", "search_research", "start_research", "submit_evidence", "submit_experiment", "submit_import" }, tools.Select(t => t.Name).Order().ToArray());
         var read = await client.CallToolAsync("get_research", new Dictionary<string, object?>(), cancellationToken: timeout.Token);
         Assert.NotEqual(true, read.IsError); Assert.Contains("MCP_VISIBLE_TOPIC", string.Join("\n", read.Content.OfType<TextContentBlock>().Select(t => t.Text)));
+        var topic = await client.CallToolAsync("get_topic", new Dictionary<string, object?> { ["question"] = "MCP_VISIBLE_TOPIC" }, cancellationToken: timeout.Token);
+        Assert.NotEqual(true, topic.IsError); Assert.Contains("MCP_VISIBLE_TOPIC", string.Join("\n", topic.Content.OfType<TextContentBlock>().Select(t => t.Text)));
+        var status = await client.CallToolAsync("get_research_status", new Dictionary<string, object?>(), cancellationToken: timeout.Token);
+        Assert.NotEqual(true, status.IsError);
+        var campaignDenied = await client.CallToolAsync("start_research", new Dictionary<string, object?> { ["idempotencyKey"] = "campaign-denied", ["title"] = "Unauthorized", ["objective"] = "Investigate citation identity." }, cancellationToken: timeout.Token);
+        Assert.True(campaignDenied.IsError);
         var denied = await client.CallToolAsync("request_investigation", new Dictionary<string, object?> { ["idempotencyKey"] = "stdio-denied", ["title"] = "Not allowed", ["question"] = "Investigate?", ["rationale"] = "Denied by capability" }, cancellationToken: timeout.Token);
         Assert.True(denied.IsError);
         using var scope = host.Services.CreateScope(); Assert.Empty(await scope.ServiceProvider.GetRequiredService<AtlasDb>().Proposals.ToListAsync());
