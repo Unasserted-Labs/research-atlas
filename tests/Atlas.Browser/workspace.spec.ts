@@ -6,10 +6,21 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Create workspace' })).toBeVisible();
-  await page.getByLabel('Workspace name').fill('Agentic Research Lab');
-  await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
-  await page.getByRole('button', { name: 'Create workspace' }).click();
+  const setup = page.getByRole('button', { name: 'Create workspace', exact: true });
+  await expect(setup.or(page.getByRole('button', { name: 'Switch workspace', exact: true }))).toBeVisible();
+  if (await setup.isVisible()) {
+    await page.getByLabel('Workspace name').fill('Agentic Research Lab');
+    await page.getByLabel('How should Atlas approach your research?').fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
+  } else {
+    await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
+    await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+    await page.getByLabel('Workspace name', { exact: true }).fill('Agentic Research Lab');
+    await page.getByLabel('Research instructions', { exact: true }).fill('Prefer primary sources. Distinguish observed evidence from inference. Focus on reproducible agent-assisted research.');
+  }
+  await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+  const workspace = (await (await request.get('/api/workspaces')).json()).find((item: any) => item.name === 'Agentic Research Lab');
+  const headers = { 'X-Atlas-Workspace': workspace.id };
+  const scopedGet = (url: string) => request.get(url, { headers });
   await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your research, connected.' })).toBeVisible();
   await expect(page.getByText('DEMO · ILLUSTRATIVE CONTENT')).toBeVisible();
@@ -24,13 +35,13 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   // Explicit creation with the checked research option authorizes this one job.
   await page.getByRole('button', { name: 'Create topic', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Context retrieval experiment', exact: true })).toBeVisible();
-  let state = await (await request.get('/api/state')).json();
+  let state = await (await scopedGet('/api/state')).json();
   const topic = state.nodes.find((node: any) => node.title === 'Context retrieval experiment');
   if (!state.jobs.some((job: any) => job.nodeId === topic.id)) {
     await page.getByRole('button', { name: 'Start research', exact: true }).click();
   }
   await expect.poll(async () => {
-    const current = await (await request.get('/api/state')).json();
+    const current = await (await scopedGet('/api/state')).json();
     return current.jobs.find((job: any) => job.nodeId === topic.id)?.status;
   }).toBe('completed');
   await page.getByRole('tab', { name: /Proposals/ }).click();
@@ -46,14 +57,14 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await expect(page.locator('.approval-view').locator('.proposal-card')).toHaveCount(0);
   await page.getByRole('tab', { name: /Awaiting review/ }).click();
   await expect(page.locator('.approval-view').locator('.proposal-card')).toHaveCount(pendingBeforeSave);
-  state = await (await request.get('/api/state')).json();
+  state = await (await scopedGet('/api/state')).json();
   const before = state.nodes.length;
   await page.locator('.approval-view').getByRole('button', { name: 'Approve research' }).first().click();
-  await expect.poll(async () => (await (await request.get('/api/state')).json()).nodes.length).toBe(before + 1);
-  state = await (await request.get('/api/state')).json();
+  await expect.poll(async () => (await (await scopedGet('/api/state')).json()).nodes.length).toBe(before + 1);
+  state = await (await scopedGet('/api/state')).json();
   const child = state.nodes.find((node: any) => node.parentId === topic.id);
   await expect.poll(async () => {
-    const current = await (await request.get('/api/state')).json();
+    const current = await (await scopedGet('/api/state')).json();
     return current.jobs.find((job: any) => job.nodeId === child.id)?.status;
   }).toBe('completed');
   await page.getByRole('tab', { name: /^Approved/ }).click();
@@ -64,8 +75,8 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await composer.fill('What evidence belongs to this branch?');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect(page.getByText('Illustrative demo — no AI call.')).toBeVisible();
-  const childConversation = (await (await request.get('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === child.id);
-  const messages = await (await request.get(`/api/conversations/${childConversation.id}/messages`)).json();
+  const childConversation = (await (await scopedGet('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === child.id);
+  const messages = await (await scopedGet(`/api/conversations/${childConversation.id}/messages`)).json();
   expect(messages).toHaveLength(2);
   expect(messages[1].scopeNodeIds).toContain(child.id);
   expect(messages[1].scopeNodeIds).not.toContain(topic.id);
@@ -74,22 +85,22 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
   await expect(page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` })).toBeVisible();
   await expect(page.getByText('What evidence belongs to this branch?', { exact: true })).toHaveCount(0);
-  const beforeChatProposal = await (await request.get('/api/state')).json();
+  const beforeChatProposal = await (await scopedGet('/api/state')).json();
   await page.getByRole('button', { name: 'Research', exact: true }).click();
   await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Research evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(async () => {
-    const current = await (await request.get('/api/state')).json();
+    const current = await (await scopedGet('/api/state')).json();
     return current.proposals.filter((proposal: any) => proposal.parentNodeId === state.workspace.rootNodeId).length;
   }).toBe(1);
-  const afterChatProposal = await (await request.get('/api/state')).json();
+  const afterChatProposal = await (await scopedGet('/api/state')).json();
   expect(afterChatProposal.nodes.length).toBe(beforeChatProposal.nodes.length);
   expect(afterChatProposal.jobs.length).toBe(beforeChatProposal.jobs.length);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Model connection', exact: true }).click();
   await expect(page.getByLabel('Model provider')).toHaveValue('demo');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  const exported = await (await request.get('/api/export')).json();
+  const exported = await (await scopedGet('/api/export')).json();
   expect(JSON.stringify(exported)).toContain('What evidence belongs to this branch?');
   expect(errors).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -105,10 +116,14 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   test.setTimeout(90000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  let state = await (await request.get('/api/state')).json();
-  if (!state.workspace) state = await (await request.post('/api/setup', { data: { name: 'Import research', instructions: 'Preserve decisions and uncertainty.', seedExample: false } })).json();
+  const workspace = await (await request.post('/api/workspaces', { data: { name: 'Import research', instructions: 'Preserve decisions and uncertainty.', seedExample: false } })).json();
+  const headers = { 'X-Atlas-Workspace': workspace.id };
+  const scopedGet = (url: string) => request.get(url, { headers });
+  const scopedPost = (url: string, options: any) => request.post(url, { ...options, headers });
+  let state = await (await scopedGet('/api/state')).json();
+  await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
   const rootId = state.workspace.rootNodeId;
-  const existing = await (await request.post('/api/nodes', { data: {
+  const existing = await (await scopedPost('/api/nodes', { data: {
     parentId: rootId, title: 'Imported research study', question: 'How should a research agent organize evidence?', runResearch: false,
   } })).json();
   const markdown = [
@@ -135,7 +150,7 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
     'SECRET_UNSELECTED_BRANCH: these unrelated notes must stay outside accepted research.',
     '',
   ].join('\n');
-  state = await (await request.get('/api/state')).json();
+  state = await (await scopedGet('/api/state')).json();
   const beforeNodes = state.nodes.length, beforeJobs = state.jobs.length;
   await page.goto('/');
   await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
@@ -145,13 +160,13 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   await page.getByRole('button', { name: 'Analyze import', exact: true }).click();
   let imported: any;
   await expect.poll(async () => {
-    const all = await (await request.get(`/api/imports?nodeId=${rootId}`)).json();
+    const all = await (await scopedGet(`/api/imports?nodeId=${rootId}`)).json();
     imported = all.find((item: any) => item.fileName === 'research-handoff.md');
     return imported?.status;
   }).toBe('ready');
-  imported = await (await request.get(`/api/imports/${imported.id}`)).json();
+  imported = await (await scopedGet(`/api/imports/${imported.id}`)).json();
   expect(imported.plan.nodes.length).toBeGreaterThanOrEqual(4);
-  state = await (await request.get('/api/state')).json();
+  state = await (await scopedGet('/api/state')).json();
   expect(state.nodes.length).toBe(beforeNodes);
   expect(state.jobs.length).toBe(beforeJobs);
   await expect(page.getByRole('heading', { name: 'Proposed research tree' })).toBeVisible({ timeout: 15000 });
@@ -168,7 +183,7 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   if (process.env.ATLAS_SCREENSHOT_DIR) await page.screenshot({ path: resolve(process.env.ATLAS_SCREENSHOT_DIR, 'import-review-desktop.png'), fullPage: false, animations: 'disabled', timeout: 30000 });
   await page.getByRole('button', { name: 'Apply selected branches', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your research is connected.' })).toBeVisible();
-  state = await (await request.get('/api/state')).json();
+  state = await (await scopedGet('/api/state')).json();
   expect(state.jobs.length).toBe(beforeJobs);
   expect(state.nodes.filter((node: any) => node.title === 'Imported research study')).toHaveLength(1);
   expect(state.nodes.some((node: any) => node.title === 'Discarded scratchpad')).toBeFalsy();
@@ -183,7 +198,7 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   expect(JSON.stringify(state.nodes.map((node: any) => ({ summary: node.summary, question: node.question })))).not.toContain('SECRET_UNSELECTED_BRANCH');
   expect(relaxation.sources.some((source: any) => source.origin === 'importedMarkdown' && source.importId === imported.id && source.startLine > 0)).toBeTruthy();
   expect(state.proposals.some((proposal: any) => proposal.parentNodeId === relaxation.id && proposal.status === 'pending')).toBeTruthy();
-  const sourceResponse = await request.get(`/api/imports/${imported.id}/source`);
+  const sourceResponse = await scopedGet(`/api/imports/${imported.id}/source`);
   expect(await sourceResponse.text()).toBe(markdown);
   const appliedNodes = state.nodes.length;
   // Import the same content through the paste path, under a different filename.
@@ -193,8 +208,8 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   await page.getByLabel('Research Markdown', { exact: true }).fill(markdown);
   await page.getByRole('button', { name: 'Analyze import', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your research is connected.' })).toBeVisible();
-  expect((await (await request.get('/api/state')).json()).nodes.length).toBe(appliedNodes);
-  const imports = await (await request.get(`/api/imports?nodeId=${rootId}`)).json();
+  expect((await (await scopedGet('/api/state')).json()).nodes.length).toBe(appliedNodes);
+  const imports = await (await scopedGet(`/api/imports?nodeId=${rootId}`)).json();
   expect(imports.filter((item: any) => item.id === imported.id)).toHaveLength(1);
   expect(imports.some((item: any) => item.fileName === 'same-research-again.md')).toBeFalsy();
   await page.locator('.import-applied-banner').getByRole('button', { name: /Evidence retrieval/ }).click();
@@ -202,9 +217,9 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   await page.getByRole('button', { name: 'Chat about this topic', exact: true }).click();
   await page.getByRole('textbox', { name: 'Ask about Evidence retrieval' }).fill('Where did we leave off, and which approach was rejected?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  const scopedChat = (await (await request.get('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === relaxation.id);
-  await expect.poll(async () => (await (await request.get(`/api/conversations/${scopedChat.id}/messages`)).json()).length).toBe(2);
-  const messages = await (await request.get(`/api/conversations/${scopedChat.id}/messages`)).json();
+  const scopedChat = (await (await scopedGet('/api/conversations')).json()).find((chat: any) => chat.scopeNodeIds.length === 1 && chat.scopeNodeIds[0] === relaxation.id);
+  await expect.poll(async () => (await (await scopedGet(`/api/conversations/${scopedChat.id}/messages`)).json()).length).toBe(2);
+  const messages = await (await scopedGet(`/api/conversations/${scopedChat.id}/messages`)).json();
   expect(messages[1].scopeNodeIds).toEqual([relaxation.id]);
   await page.getByRole('button', { name: 'All research', exact: false }).click();
   await page.getByRole('tab', { name: 'Imports', exact: true }).click();
