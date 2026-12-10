@@ -2,6 +2,10 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles.css';
+import './neutral.css';
+import { applyTheme, readTheme } from './theme';
+applyTheme(readTheme());
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (readTheme() === 'system') applyTheme('system'); });
 // Use the OAuth callback host consistently; cookies do not cross localhost/127.0.0.1.
 if (window.location.hostname === 'localhost') {
   const canonical = new URL(window.location.href);

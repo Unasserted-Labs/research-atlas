@@ -49,7 +49,7 @@ internal sealed class ImportDocument
 
 internal static class ImportText
 {
-    public static readonly HashSet<string> Kinds = ["finding", "hypothesis", "decision", "rejectedApproach", "openQuestion", "contradiction", "nextStep"];
+    public static readonly HashSet<string> Kinds = ConceptTaxonomy.NoteKinds;
     private static readonly Regex Url = new("https?://[^\\s<>\\\"']+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     public static string Normalize(string value) => Regex.Replace(value.Normalize(NormalizationForm.FormKC).Trim(), @"\s+", " ").ToLowerInvariant();
     public static string Path(string parent, string title)
@@ -136,18 +136,21 @@ internal sealed class ImportAccumulator
             if (!_idByPath.TryAdd(path, id)) _idByPath[path] = null; // Ambiguous identical paths require explicit review.
         }
         Warn("Imported claims and citation pointers are unverified. Source text is retained; no external page was fetched or research launched.");
+        if (_existing.Values.Any(n => n.EvidenceTruncated))
+            Warn("Existing-scope evidence was supplied as bounded navigation excerpts, prioritizing decisions and unresolved questions. Gap suggestions do not establish that all saved evidence was exhaustively checked.");
     }
 
     public object[] ExistingCatalog() => _existing.Values.Select(x => (object)new
     {
-        id = x.Id, parentId = x.Id == _input.TargetNodeId ? null : x.ParentId, x.Title,
+        id = x.Id, parentId = x.Id == _input.TargetNodeId ? null : x.ParentId, x.Title, x.Category,
         questionExcerpt = ImportText.Excerpt(x.Question, 240), summaryExcerpt = ImportText.Excerpt(x.Summary, 320),
+        evidenceExcerpts = x.Evidence ?? [], evidenceExcerptedOrIncomplete = x.EvidenceTruncated,
         excerptsAreNavigationOnly = true
     }).ToArray();
 
     public object[] KnownCatalog() => _nodes.Values.Select(x => (object)new
     {
-        x.Key, x.ParentKey, x.ExistingNodeId, x.Title,
+        x.Key, x.ParentKey, x.ExistingNodeId, x.Title, x.Category,
         questionExcerpt = ImportText.Excerpt(x.Question, 240), summaryExcerpt = ImportText.Excerpt(x.Summary, 600),
         noteCount = x.Notes.Count,
         representativeNotes = x.Notes.Where(n => n.Kind != "finding").Take(8).Select(n => new
@@ -157,7 +160,7 @@ internal sealed class ImportAccumulator
 
     public object[] ReconciliationCatalog() => _nodes.Values.Select(x => (object)new
     {
-        x.Key, x.ParentKey, x.ExistingNodeId, x.Title, x.Question,
+        x.Key, x.ParentKey, x.ExistingNodeId, x.Title, x.Question, x.Category,
         summaryExcerpt = ImportText.Excerpt(x.Summary, 1200),
         kinds = x.Notes.GroupBy(n => n.Kind).ToDictionary(g => g.Key, g => g.Count()),
         noteCount = x.Notes.Count, followUpCount = x.FollowUps.Count,
@@ -208,7 +211,7 @@ internal sealed class ImportAccumulator
                 SourceUrls = n.SourceUrls.Distinct(StringComparer.Ordinal).ToArray()
             }).ToList();
             var planned = new PlannedNode(canonical, parentKey, existingId, incoming.Title.Trim(), incoming.Question.Trim(),
-                incoming.Summary.Trim(), notes, incoming.FollowUps.ToList(), path);
+                incoming.Summary.Trim(), notes, incoming.FollowUps.ToList(), path, incoming.Category);
             CheckExistingParent(planned, _nodes);
             if (_nodes.TryGetValue(canonical, out var prior)) Merge(prior, planned);
             else _nodes.Add(canonical, planned);
@@ -226,6 +229,7 @@ internal sealed class ImportAccumulator
         ImportText.Text(node.Title, "Topic title", 160);
         ImportText.Text(node.Question, "Topic question", 8000);
         ImportText.Text(node.Summary, "Topic summary", 12_000, true);
+        ConceptTaxonomy.Require(node.Category);
         ImportText.UrlsOccur(node.Title + "\n" + node.Question + "\n" + node.Summary, chunk.RawText, "Topic metadata");
         if (node.ExistingNodeId is not null && !_existing.ContainsKey(node.ExistingNodeId)) throw ImportText.Invalid("An existing topic ID lies outside the selected target subtree.");
         if (node.Notes is null || node.FollowUps is null) throw ImportText.Invalid("A topic is missing notes or follow-ups.");
@@ -248,6 +252,7 @@ internal sealed class ImportAccumulator
             ImportText.Text(followUp.Question, "Follow-up question", 8000);
             ImportText.Text(followUp.Rationale, "Follow-up rationale", 1600, true);
             ImportText.Range(followUp.StartLine, followUp.EndLine, chunk);
+            if (followUp.Origin is not ("source" or "inferred")) throw ImportText.Invalid("A pending follow-up has an unknown origin.");
             ImportText.UrlsOccur(followUp.Title + "\n" + followUp.Question + "\n" + followUp.Rationale,
                 _document.Slice(followUp.StartLine, followUp.EndLine), "A pending follow-up");
         }
@@ -291,12 +296,33 @@ internal sealed class ImportAccumulator
         ImportText.Text(result.Summary, "Reconciled summary", 12_000, true);
         ImportText.Text(result.ResumeBrief, "Reconciled resume brief", 16_000, true);
         ImportText.UrlsOccur(result.Summary + "\n" + result.ResumeBrief, _document.Text, "Reconciliation metadata");
+        var originalKeys = _nodes.Keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var parent in result.NewParents ?? [])
+        {
+            if (parent is null || string.IsNullOrWhiteSpace(parent.Key) || parent.Key.Length > 128 || _nodes.ContainsKey(parent.Key))
+                throw ImportText.Invalid("A new organizational parent has an invalid or duplicate key.");
+            ImportText.Text(parent.Title, "Organizational parent title", 160);
+            ImportText.Text(parent.Question, "Organizational parent question", 8000);
+            ImportText.Text(parent.Rationale, "Organizational parent rationale", 1600, true);
+            ConceptTaxonomy.Require(parent.Category);
+            ImportText.UrlsOccur(parent.Title + "\n" + parent.Question + "\n" + parent.Rationale, _document.Text, "Organizational parent");
+            _nodes.Add(parent.Key, new(parent.Key, parent.ParentKey, null, parent.Title, parent.Question,
+                "Organizational concept synthesized from the imported subjects. " + parent.Rationale, [], [], "", parent.Category));
+        }
+        CheckLimits();
         var assignments = new Dictionary<string, ImportNodeAssignment>(StringComparer.Ordinal);
         foreach (var item in result.Assignments)
-            if (item is null || !_nodes.ContainsKey(item.Key) || !assignments.TryAdd(item.Key, item) ||
+            if (item is null || !originalKeys.Contains(item.Key) || !assignments.TryAdd(item.Key, item) ||
                 item.ParentKey is not null && !_nodes.ContainsKey(item.ParentKey) || item.MergeIntoKey is not null && !_nodes.ContainsKey(item.MergeIntoKey))
                 throw ImportText.Invalid("Reconciliation referenced an unknown/duplicate topic. Evidence cannot be dropped or regenerated.");
-        if (assignments.Count != _nodes.Count) throw ImportText.Invalid("Reconciliation omitted topics. Every extracted topic and its evidence must be retained.");
+        if (assignments.Count != originalKeys.Count) throw ImportText.Invalid("Reconciliation omitted topics. Every extracted topic and its evidence must be retained.");
+        foreach (var parent in result.NewParents ?? [])
+        {
+            if (parent.ParentKey is not null && !_nodes.ContainsKey(parent.ParentKey)) throw ImportText.Invalid("An organizational parent references an unknown topic.");
+            assignments.Add(parent.Key, new(parent.Key, parent.ParentKey, null, parent.Category));
+        }
+        foreach (var assignment in assignments.Values)
+            if (assignment.Category is not null) _nodes[assignment.Key].Category = ConceptTaxonomy.Require(assignment.Category);
         var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
         string Target(string key, HashSet<string> visiting)
         {
@@ -402,6 +428,7 @@ internal sealed class ImportAccumulator
                 throw ImportText.Invalid("The same topic path was assigned conflicting parents.");
         }
         target.Summary = ImportText.MergeSummary(target.Summary, additional.Summary);
+        if (target.Category == "investigation" && additional.Category != "investigation") target.Category = additional.Category;
         foreach (var note in additional.Notes) AddNote(target, note);
         foreach (var followUp in additional.FollowUps)
             if (!target.FollowUps.Any(x => x == followUp)) target.FollowUps.Add(followUp);
@@ -425,7 +452,7 @@ internal sealed class ImportAccumulator
     }
 
     private sealed class PlannedNode(string key, string? parentKey, string? existingNodeId, string title,
-        string question, string summary, List<ImportNote> notes, List<ImportFollowUp> followUps, string path)
+        string question, string summary, List<ImportNote> notes, List<ImportFollowUp> followUps, string path, string category = "investigation")
     {
         public string Key { get; set; } = key;
         public string? ParentKey { get; set; } = parentKey;
@@ -436,7 +463,8 @@ internal sealed class ImportAccumulator
         public List<ImportNote> Notes { get; } = notes;
         public List<ImportFollowUp> FollowUps { get; } = followUps;
         public string Path { get; set; } = path;
-        public PlannedNode Copy() => new(Key, ParentKey, ExistingNodeId, Title, Question, Summary, [.. Notes], [.. FollowUps], Path);
-        public ImportPlanNode ToRecord() => new(Key, ParentKey, ExistingNodeId, Title, Question, Summary, Notes.ToArray(), FollowUps.ToArray());
+        public string Category { get; set; } = category;
+        public PlannedNode Copy() => new(Key, ParentKey, ExistingNodeId, Title, Question, Summary, [.. Notes], [.. FollowUps], Path, Category);
+        public ImportPlanNode ToRecord() => new(Key, ParentKey, ExistingNodeId, Title, Question, Summary, Notes.ToArray(), FollowUps.ToArray(), Category);
     }
 }

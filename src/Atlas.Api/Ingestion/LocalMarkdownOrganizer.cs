@@ -8,39 +8,40 @@ internal static class LocalMarkdownOrganizer
 {
     private static readonly Regex Atx = new(@"^ {0,3}(#{1,6})(?:[ \t]+|$)(.*)$", RegexOptions.CultureInvariant);
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$", RegexOptions.CultureInvariant);
-    private static readonly Regex Marker = new(@"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*)?(?<kind>working hypothesis|hypothesis|explicit decision|decision|rejected approach|rejected|ruled out|open question|unresolved question|contradiction|conflicting evidence|next steps?|action item|todo|finding|observation)(?:\*\*)?\s*:\s*(?:\*\*)?(?<text>.+)$",
+    internal static readonly Regex Marker = new(@"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*)?(?<kind>working hypothesis|hypothesis|explicit decision|decision|rejected approach|rejected|ruled out|open question|unresolved question|contradiction|conflicting evidence|next steps?|action item|todo|finding|observation|experiment|benchmark|paper)(?:\*\*)?\s*:\s*(?:\*\*)?(?<text>.+)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static ImportPlan Organize(ImportAnalysisInput input, ImportDocument document,
         ImportAccumulator accumulator, CancellationToken ct)
     {
         var (sections, codeLines) = Sections(input.FileName, document, accumulator);
+        var explicitPlan = ExplicitHierarchyOrganizer.TryOrganize(input, document, accumulator, sections, codeLines, ct);
+        if (explicitPlan is not null) return explicitPlan;
         var nodes = new List<ImportPlanNode>();
+        var resolvedSections = new Dictionary<string, string>();
+        var inheritedArtifacts = new Dictionary<string, string?>();
         foreach (var section in sections)
         {
             ct.ThrowIfCancellationRequested();
+            var parentKey = section.ParentKey is null ? null : resolvedSections.GetValueOrDefault(section.ParentKey);
+            var artifact = ArtifactKind(section.Title) ?? (section.ParentKey is null ? null : inheritedArtifacts.GetValueOrDefault(section.ParentKey));
+            inheritedArtifacts[section.Key] = artifact;
             var notes = SourceBlocks(document, section.StartLine, section.EndLine,
-                line => codeLines[line - 1] ? "finding" : Classify(document.Lines[line - 1])).ToArray();
-            var followUps = new List<ImportFollowUp>();
-            for (var line = section.StartLine; line <= section.EndLine; line++)
+                line => codeLines[line - 1] ? "finding" : WithArtifact(document.Lines[line - 1], artifact)).ToArray();
+            var followUps = FollowUps(document, section.StartLine, section.EndLine, section.Title, codeLines, accumulator, section.Title);
+            if (artifact is not null && parentKey is not null)
             {
-                if (codeLines[line - 1]) continue;
-                var match = Marker.Match(document.Lines[line - 1]);
-                if (!match.Success) continue;
-                var kind = Classify(document.Lines[line - 1]);
-                var text = match.Groups["text"].Value.Trim();
-                var explicitInvestigation = kind == "openQuestion" || kind == "nextStep" &&
-                    Regex.IsMatch(text, @"^(?:research|investigate|test|compare|evaluate|measure)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                if (!explicitInvestigation) continue;
-                if (text.Length > 8000) throw ImportText.Invalid("An explicit follow-up exceeds 8,000 characters. Split it into smaller questions.");
-                var title = text.Length <= 150 ? text : text[..147] + "…";
-                if (text.Length > 150) accumulator.Warn("Some display titles were shortened to fit the topic interface. Their original wording remains in retained source excerpts.");
-                followUps.Add(new(title, text, "The imported text explicitly identifies this as an unresolved question or next investigation. This is a pending proposal, not authorization to start research.", line, line));
+                var parentIndex = nodes.FindIndex(n => n.Key == parentKey);
+                var parent = nodes[parentIndex];
+                nodes[parentIndex] = parent with { Notes = parent.Notes.Concat(notes).ToArray(), FollowUps = parent.FollowUps.Concat(followUps).ToArray() };
+                resolvedSections[section.Key] = parentKey;
+                continue;
             }
-            nodes.Add(new(section.Key, section.ParentKey, null, section.Title,
+            resolvedSections[section.Key] = section.Key;
+            nodes.Add(new(section.Key, parentKey, null, section.Title,
                 $"What does the imported material record about {section.Title}?",
                 "Local Markdown organization of this section's own source passages. No semantic analysis or factual verification was performed.",
-                notes, followUps));
+                notes, followUps, ConceptTaxonomy.LocalCategory(section.Title, parentKey is null ? 0 : 1)));
         }
         var sourceChunk = new ImportDocumentChunk(1, 1, document.Lines.Length, document.Text, "");
         var description = $"Locally organized all {document.Lines.Length:N0} source lines using Markdown headings and explicit textual markers. The source is unverified; this demo does not perform semantic AI analysis, search, or verification.";
@@ -66,7 +67,7 @@ internal static class LocalMarkdownOrganizer
         var urls = new HashSet<string>(StringComparer.Ordinal);
         ImportNote Flush()
         {
-            var label = kind == "finding" ? "Imported source excerpt (unclassified, unverified):\n" : $"Imported source excerpt (explicit {kind} marker; unverified):\n";
+            var label = kind == "finding" ? "Imported source excerpt (unclassified, unverified):\n" : $"Imported source excerpt ({kind} classified from source markers or section; unverified):\n";
             var note = new ImportNote(kind, label + buffer, first, last, urls.ToArray());
             buffer.Clear(); urls.Clear(); return note;
         }
@@ -112,7 +113,7 @@ internal static class LocalMarkdownOrganizer
         return parts;
     }
 
-    private static string Classify(string line)
+    internal static string Classify(string line)
     {
         var match = Marker.Match(line);
         if (!match.Success) return "finding";
@@ -124,8 +125,68 @@ internal static class LocalMarkdownOrganizer
             "open question" or "unresolved question" => "openQuestion",
             "contradiction" or "conflicting evidence" => "contradiction",
             "next step" or "next steps" or "action item" or "todo" => "nextStep",
+            "experiment" => "experiment", "benchmark" => "benchmark", "paper" => "paper",
             _ => "finding"
         };
+    }
+
+    internal static string WithArtifact(string line, string? artifact)
+    {
+        var explicitKind = Classify(line);
+        return explicitKind == "finding" ? artifact ?? explicitKind : explicitKind;
+    }
+
+    internal static string? ArtifactKind(string title)
+    {
+        var stripped = Regex.Replace(title, @"^\d+(?:\.\d+)*\.?\s*", "");
+        if (Regex.IsMatch(stripped, @"(?:chronological.*history|experiment archive|decision register|source register|benchmark results|experiment history)", RegexOptions.IgnoreCase))
+            return stripped.Contains("decision", StringComparison.OrdinalIgnoreCase) ? "decision" : stripped.Contains("source", StringComparison.OrdinalIgnoreCase) ? "paper" : "experiment";
+        return ConceptTaxonomy.ArtifactKind(stripped);
+    }
+
+    internal static IReadOnlyList<ImportFollowUp> FollowUps(ImportDocument document, int start, int end, string title,
+        bool[] codeLines, ImportAccumulator accumulator, string? sourceSection = null)
+    {
+        var result = new List<ImportFollowUp>();
+        var researchTable = false;
+        var researchSection = Regex.IsMatch(sourceSection ?? title, @"\b(?:next research|test plan|research plan|open questions|research agenda)\b", RegexOptions.IgnoreCase);
+        for (var line = start; line <= end; line++)
+        {
+            if (codeLines[line - 1]) continue;
+            var source = document.Lines[line - 1]; var match = Marker.Match(source); var kind = Classify(source);
+            if (researchSection && source.TrimStart().StartsWith('|'))
+            {
+                var cells = Regex.Split(source.Trim().Trim('|'), @"(?<!\\)\|").Select(c => c.Trim()).ToArray();
+                if (cells.Any(c => Regex.IsMatch(c, @"(?:research question|acceptance evidence|next investigation|open question)", RegexOptions.IgnoreCase))) { researchTable = true; continue; }
+                if (researchTable && cells.Length >= 2 && !cells.All(c => Regex.IsMatch(c, @"^[:\-\s]+$")))
+                {
+                    var question = string.Join(" — ", cells.Skip(1));
+                    if (question.Length > 8000) throw ImportText.Invalid("A source research-plan table entry exceeds the follow-up size limit.");
+                    if (!string.IsNullOrWhiteSpace(cells[0]) && !string.IsNullOrWhiteSpace(question))
+                        result.Add(new(Title(cells[0], accumulator), question,
+                            "Explicit entry in the source's proposed research/test-plan table. Its acceptance criteria are imported and unverified; this proposal still requires approval.", line, line, "source"));
+                    continue;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(source)) researchTable = false;
+            var text = match.Success ? match.Groups["text"].Value.Trim() : source.Trim();
+            var explicitQuestion = kind == "openQuestion" || kind == "nextStep" && Regex.IsMatch(text,
+                @"^(?:research|investigate|test|compare|evaluate|measure)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (explicitQuestion)
+            {
+                if (text.Length > 8000) throw ImportText.Invalid("An explicit follow-up exceeds 8,000 characters. Split it into smaller questions.");
+                result.Add(new(Title(text, accumulator), text, "The imported text explicitly identifies this unresolved question or next investigation. Review before research starts.", line, line, "source"));
+            }
+            else if (kind == "contradiction" || Regex.IsMatch(text, @"\b(?:unvalidated|not yet validated|not yet tested|needs validation|unmeasured|not yet measured)\b", RegexOptions.IgnoreCase))
+            {
+                if (text.Length > 7000) continue; // The whole passage remains an attached note; no invented shortened premise.
+                var question = kind == "contradiction" ? $"Which conditions or evidence resolve the conflicting claims recorded for {title}?"
+                    : $"What controlled validation would test the stated unresolved assumption for {title}? Source premise: {text}";
+                result.Add(new(Title("Validate " + title, accumulator), question,
+                    "Inferred research gap from a source passage explicitly marking conflicting evidence or missing validation. This follow-up was derived locally; the source did not necessarily request it. It remains pending human approval.", line, line, "inferred"));
+            }
+        }
+        return result;
     }
 
     private static (List<Section> Sections, bool[] CodeLines) Sections(string fileName, ImportDocument document, ImportAccumulator accumulator)
@@ -185,12 +246,12 @@ internal static class LocalMarkdownOrganizer
         return (sections, codeLines);
     }
 
-    private static string Title(string title, ImportAccumulator accumulator)
+    internal static string Title(string title, ImportAccumulator accumulator)
     {
         if (title.Length <= 160) return title;
         accumulator.Warn("Some display titles were shortened to fit the topic interface. Their original wording remains in retained source excerpts.");
         return title[..146] + "… [" + ImportText.Key(ImportText.Normalize(title))[2..10] + "]";
     }
 
-    private sealed record Section(string Key, string? ParentKey, string Title, int StartLine, int EndLine);
+    internal sealed record Section(string Key, string? ParentKey, string Title, int StartLine, int EndLine);
 }

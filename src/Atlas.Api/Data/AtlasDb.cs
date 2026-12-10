@@ -1,11 +1,25 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Atlas.Api.Organization;
 
 namespace Atlas.Api.Data;
 
 public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(options)
 {
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in ChangeTracker.Entries<ResearchNode>().Where(e => e.State == EntityState.Modified))
+        {
+            foreach (var name in new[] { nameof(ResearchNode.BudgetRootId), nameof(ResearchNode.WorkspaceId) })
+            {
+                var property = entry.Property<string>(name);
+                if (property.OriginalValue.Length > 0 && property.OriginalValue != property.CurrentValue)
+                    throw new InvalidOperationException("A topic's workspace and original research budget cannot be reassigned.");
+            }
+        }
+        return base.SaveChangesAsync(cancellationToken);
+    }
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<ResearchNode> Nodes => Set<ResearchNode>();
     public DbSet<Finding> Findings => Set<Finding>();
@@ -15,12 +29,18 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
     public DbSet<ChatMessage> Messages => Set<ChatMessage>();
     public DbSet<ModelCall> Calls => Set<ModelCall>();
     public DbSet<MarkdownImport> Imports => Set<MarkdownImport>();
+    public DbSet<NodeRelation> NodeRelations => Set<NodeRelation>();
+    public DbSet<EvidenceLink> EvidenceLinks => Set<EvidenceLink>();
+    public DbSet<TreeChange> TreeChanges => Set<TreeChange>();
+    public DbSet<OrganizationPreview> OrganizationPreviews => Set<OrganizationPreview>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.Entity<Workspace>().Property(x => x.Name).HasMaxLength(120);
         model.Entity<ResearchNode>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<ResearchNode>().HasIndex(x => x.ParentId);
+        model.Entity<ResearchNode>().HasIndex(x => new { x.WorkspaceId, x.ArchivedAt });
+        model.Entity<ResearchNode>().HasIndex(x => x.BudgetRootId);
         model.Entity<ResearchNode>().Property(x => x.Title).HasMaxLength(160);
         model.Entity<ResearchNode>().HasMany(x => x.Findings).WithOne().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
         model.Entity<ResearchNode>().HasMany(x => x.Sources).WithOne().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
@@ -42,6 +62,17 @@ public sealed class AtlasDb(DbContextOptions<AtlasDb> options) : DbContext(optio
         model.Entity<MarkdownImport>().HasIndex(x => new { x.TargetNodeId, x.ContentHash }).IsUnique();
         model.Entity<MarkdownImport>().HasIndex(x => new { x.Status, x.CreatedAt });
         ConfigureArray(model.Entity<MarkdownImport>().Property(x => x.AppliedNodeIds));
+        model.Entity<NodeRelation>().HasIndex(x => new { x.WorkspaceId, x.FromNodeId, x.ToNodeId, x.Kind }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL");
+        model.Entity<NodeRelation>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.FromNodeId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<NodeRelation>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.ToNodeId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<EvidenceLink>().HasIndex(x => new { x.WorkspaceId, x.NodeId });
+        model.Entity<EvidenceLink>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<EvidenceLink>().HasOne<Finding>().WithMany().HasForeignKey(x => x.FindingId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<EvidenceLink>().HasOne<Source>().WithMany().HasForeignKey(x => x.SourceId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<TreeChange>().HasIndex(x => new { x.WorkspaceId, x.AfterVersion });
+        model.Entity<OrganizationPreview>().HasIndex(x => new { x.Status, x.CreatedAt });
+        model.Entity<OrganizationPreview>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
+        model.Entity<OrganizationPreview>().HasOne<ResearchNode>().WithMany().HasForeignKey(x => x.TargetNodeId).OnDelete(DeleteBehavior.Restrict);
     }
 
     private static void ConfigureArray(Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder<string[]> property)

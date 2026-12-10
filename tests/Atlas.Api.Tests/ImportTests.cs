@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Atlas.Api.Data;
 using Atlas.Api.Ingestion;
+using Atlas.Api.Organization;
 using Atlas.Api.Research;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -15,7 +16,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace Atlas.Api.Tests;
 
-public sealed class ImportTestHost : WebApplicationFactory<Program>
+public class ImportTestHost : WebApplicationFactory<Program>
 {
     public string Folder { get; } = Path.Combine(Path.GetTempPath(), "atlas-import-test-" + Guid.NewGuid());
     public Dictionary<string, string?> Configuration { get; } = [];
@@ -35,7 +36,7 @@ public sealed class ImportTestHost : WebApplicationFactory<Program>
             // Minimal hosting evaluates Program's conditional registrations before this
             // factory's configuration callbacks. Only tests may start these workers.
             foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
-                         && (service.ImplementationType == typeof(ImportWorker) || service.ImplementationType == typeof(ResearchWorker))).ToArray())
+                         && (service.ImplementationType == typeof(ImportWorker) || service.ImplementationType == typeof(ResearchWorker) || service.ImplementationType == typeof(OrganizationWorker))).ToArray())
                 services.Remove(worker);
             services.RemoveAll<IResearchEngine>(); services.AddSingleton<IResearchEngine>(Engine);
             services.RemoveAll<IImportPlanner>(); services.AddSingleton<IImportPlanner>(Planner);
@@ -103,6 +104,34 @@ public sealed class ImportTests
         [new("Evidence coverage", "Which retrieval strategy improves evidence coverage?", "Follow up on the next step.", 5, 5)])
     ], []);
     private static ApplyImportRequest Choices(ImportPlan plan) => new(plan.Nodes.Select(n => new ImportNodeChoice(n.Key, true, n.Title, n.ExistingNodeId)).ToArray());
+
+    [Fact]
+    public async Task Archived_topics_and_workspaces_preserve_import_reads_but_reject_mutations_and_other_workspaces()
+    {
+        using var host = new ImportTestHost(); using var client = host.CreateClient(); var root = await host.SetupAsync(client);
+        var initial = await client.GetFromJsonAsync<JsonElement>("/api/state");
+        var workspaceId = initial.GetProperty("workspace").GetProperty("id").GetString()!;
+        client.DefaultRequestHeaders.Add("X-Atlas-Workspace", workspaceId);
+        var topic = await AtlasFactory.CreateAsync(client, root, "Archived source");
+        var item = await host.CreateAsync(client, topic); await host.AnalyzeAsync(client, item.Id);
+        var state = await client.GetFromJsonAsync<JsonElement>("/api/state");
+        (await client.PostAsJsonAsync($"/api/nodes/{topic}/archive", new { expectedVersion = state.GetProperty("workspace").GetProperty("structureVersion").GetInt64() })).EnsureSuccessStatusCode();
+        Assert.Single((await client.GetFromJsonAsync<ImportSummary[]>($"/api/imports?nodeId={topic}"))!);
+        Assert.Equal("ready", (await client.GetFromJsonAsync<ImportDetail>($"/api/imports/{item.Id}"))!.Status);
+        Assert.Equal(Markdown, await client.GetStringAsync($"/api/imports/{item.Id}/source"));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/imports/{item.Id}/cancel", new { })).StatusCode);
+        (await client.PostAsJsonAsync($"/api/workspaces/{workspaceId}/archive", new { })).EnsureSuccessStatusCode();
+        Assert.Single((await client.GetFromJsonAsync<ImportSummary[]>("/api/imports"))!);
+        Assert.Equal(item.Id, (await client.GetFromJsonAsync<ImportDetail>($"/api/imports/{item.Id}"))!.Id);
+        Assert.Equal("Decision: retrieve scoped evidence. https://example.com/paper", await client.GetStringAsync($"/api/imports/{item.Id}/source?startLine=3&endLine=3"));
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/imports/{item.Id}/retry", new { })).StatusCode);
+        var otherResponse = await client.PostAsJsonAsync("/api/workspaces", new { name = "Other workspace" }); otherResponse.EnsureSuccessStatusCode();
+        var other = (await otherResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        using var outside = host.CreateClient(); outside.DefaultRequestHeaders.Add("X-Atlas-Workspace", other);
+        Assert.Equal(HttpStatusCode.NotFound, (await outside.GetAsync($"/api/imports/{item.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outside.GetAsync($"/api/imports/{item.Id}/source")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outside.GetAsync($"/api/imports?nodeId={topic}")).StatusCode);
+    }
 
     [Theory]
     [InlineData(false)]

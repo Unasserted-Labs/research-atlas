@@ -1,12 +1,13 @@
 using System.Text.Json;
 using Atlas.Api.Data;
 using Atlas.Api.Research;
+using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Ingestion;
 
 public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchLimits limits,
-    IResearchEngine engine, ProposalService proposals)
+    IResearchEngine engine, ProposalService proposals, WorkspaceScope workspaceScope, WorkspaceActivity activity)
 {
     public async Task<ImportDetail> CreateAsync(CreateImportRequest request, CancellationToken ct)
     {
@@ -16,7 +17,9 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            await RequireNodeAsync(request.TargetNodeId, ct);
+            var target = await RequireNodeAsync(request.TargetNodeId, ct);
+            if (await db.OrganizationPreviews.AnyAsync(p => p.WorkspaceId == target.WorkspaceId && (p.Status == "queued" || p.Status == "analyzing"), ct))
+                throw AtlasProblem.Conflict("Finish or cancel the active organization preview before starting another import in this workspace.");
             var existing = await db.Imports.FirstOrDefaultAsync(i => i.TargetNodeId == request.TargetNodeId && i.ContentHash == hash, ct);
             if (existing is not null) return ImportRules.Detail(existing);
             var selected = engine.Info;
@@ -36,15 +39,18 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
 
     public async Task<IReadOnlyList<ImportSummary>> ListAsync(string? nodeId, CancellationToken ct)
     {
+        var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
+        var workspaceNodes = db.Nodes.Where(n => n.WorkspaceId == workspace.Id).Select(n => n.Id);
         HashSet<string>? scopeIds = null;
         if (nodeId is not null)
         {
-            var all = await db.Nodes.AsNoTracking().ToListAsync(ct);
+            await workspaceScope.RequireNodeAsync(nodeId, ct, allowArchived: true);
+            var all = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == workspace.Id).ToListAsync(ct);
             if (all.All(n => n.Id != nodeId)) throw AtlasProblem.NotFound("Research scope");
             scopeIds = ContextBuilder.Descendants(all, nodeId).Select(n => n.Id).ToHashSet();
         }
         // Avoid reading original Markdown and plans merely to draw the history list.
-        var items = await db.Imports.AsNoTracking().OrderByDescending(i => i.CreatedAt).Select(i => new
+        var items = await db.Imports.AsNoTracking().Where(i => workspaceNodes.Contains(i.TargetNodeId)).OrderByDescending(i => i.CreatedAt).Select(i => new
         {
             Summary = new ImportSummary(i.Id, i.TargetNodeId, i.FileName, i.Status, i.Provider, i.Model,
                 i.CompletedSteps, i.TotalSteps, i.CharacterCount, i.LineCount, i.CreatedAt, i.UpdatedAt, i.Error),
@@ -56,7 +62,9 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
 
     public async Task<ImportDetail> DetailAsync(string id, CancellationToken ct)
     {
-        var metadata = await db.Imports.AsNoTracking().Where(i => i.Id == id).Select(i => new MarkdownImport
+        var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
+        var workspaceNodes = db.Nodes.Where(n => n.WorkspaceId == workspace.Id).Select(n => n.Id);
+        var metadata = await db.Imports.AsNoTracking().Where(i => i.Id == id && workspaceNodes.Contains(i.TargetNodeId)).Select(i => new MarkdownImport
         {
             Id = i.Id, TargetNodeId = i.TargetNodeId, FileName = i.FileName, Status = i.Status,
             Provider = i.Provider, Model = i.Model, CompletedSteps = i.CompletedSteps, TotalSteps = i.TotalSteps,
@@ -68,7 +76,7 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
 
     public async Task<string> SourceAsync(string id, int? startLine, int? endLine, CancellationToken ct)
     {
-        var item = await RequireAsync(id, ct);
+        var item = await RequireAsync(id, ct, allowArchived: true);
         if (startLine is null && endLine is null) return item.Markdown;
         var start = startLine ?? 1; var end = endLine ?? item.LineCount;
         ImportRules.Range(start, end, item.LineCount);
@@ -117,7 +125,9 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
             var item = await RequireAsync(id, ct);
             if (item.Status == "applied") return ImportRules.Detail(item);
             if (item.Status != "ready") throw AtlasProblem.Conflict("Wait for an import plan to be ready before applying it.");
-            var allNodes = await db.Nodes.Include(n => n.Findings).Include(n => n.Sources).ToListAsync(ct);
+            var workspace = await workspaceScope.RequireAsync(ct);
+            await activity.EnsureIdleAsync(workspace.Id, ct);
+            var allNodes = await db.Nodes.Where(n => n.WorkspaceId == workspace.Id && n.ArchivedAt == null).Include(n => n.Findings).Include(n => n.Sources).ToListAsync(ct);
             var target = allNodes.FirstOrDefault(n => n.Id == item.TargetNodeId) ?? throw AtlasProblem.NotFound("Import target");
             var allowed = ContextBuilder.Descendants(allNodes, target.Id).ToDictionary(n => n.Id);
             var plan = ImportRules.Plan(item) ?? throw AtlasProblem.Invalid("The saved import plan is missing.");
@@ -138,6 +148,7 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
                 var choice = choices[entry.Key];
                 if (!choice.Included || entry.ParentKey is not null && skipped.Contains(entry.ParentKey)) { skipped.Add(entry.Key); continue; }
                 var title = InputRules.Text(choice.Title, "Reviewed topic title", 160);
+                var category = ConceptTaxonomy.Require(choice.Category ?? entry.Category);
                 var parent = entry.ParentKey is null ? target : resolved[entry.ParentKey];
                 ResearchNode selected;
                 if (choice.ExistingNodeId is not null)
@@ -148,14 +159,15 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
                 else
                 {
                     if (parent.Depth >= limits.MaxDepth) throw AtlasProblem.Conflict($"Applying this plan would exceed the maximum research depth of {limits.MaxDepth}.");
-                    selected = new() { ParentId = parent.Id, Depth = parent.Depth + 1, Title = title, Question = entry.Question,
-                        Summary = "", Status = "idle" };
+                    selected = new() { WorkspaceId = target.WorkspaceId, ParentId = parent.Id, Depth = parent.Depth + 1, Title = title, Question = entry.Question,
+                        Summary = "", Status = "idle", Category = category };
+                    selected.BudgetRootId = parent.Kind == "workspace" ? selected.Id : parent.BudgetRootId;
                     created.Add(selected);
                 }
                 resolved.Add(entry.Key, selected);
             }
             if (resolved.Count == 0) throw AtlasProblem.Invalid("Include at least one topic to apply this import.");
-            if (allNodes.Count + created.Count > limits.MaxNodes)
+            if (await db.Nodes.CountAsync(n => n.WorkspaceId == workspace.Id, ct) + created.Count > limits.MaxNodes)
                 throw AtlasProblem.Conflict($"Applying this plan would exceed the workspace limit of {limits.MaxNodes} research nodes.");
 
             var partial = skipped.Count > 0;
@@ -177,14 +189,26 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
             var now = DateTime.UtcNow; var omittedPassages = 0;
             var originalLines = ImportRules.Lines(item.Markdown);
             var touched = new HashSet<string>();
+            var sharedFindings = allNodes.SelectMany(n => n.Findings).Where(f => f.ImportId == item.Id)
+                .GroupBy(f => (f.Kind, f.Text, f.StartLine, f.EndLine)).ToDictionary(g => g.Key, g => g.First());
+            var sharedSources = allNodes.SelectMany(n => n.Sources).Where(s => s.ImportId == item.Id)
+                .GroupBy(s => (s.Origin, s.Url)).ToDictionary(g => g.Key, g => g.First());
+            var existingLinks = await db.EvidenceLinks.Where(l => l.WorkspaceId == workspace.Id && l.ArchivedAt == null).ToListAsync(ct);
+            var linkKeys = existingLinks.Select(l => (l.NodeId, l.FindingId, l.SourceId)).ToHashSet();
+            var linksAdded = false;
+            void Link(ResearchNode node, string? findingId, string? sourceId)
+            {
+                if (!linkKeys.Add((node.Id, findingId, sourceId))) return;
+                db.EvidenceLinks.Add(new() { WorkspaceId = workspace.Id, NodeId = node.Id, FindingId = findingId, SourceId = sourceId,
+                    Notes = $"Shared imported evidence from {item.FileName}; original record and provenance retained." });
+                linksAdded = true;
+            }
             void AddNote(ResearchNode node, string kind, string text, int start, int end, IReadOnlyList<string> urls, bool includeRawExcerpt = true)
             {
                 if (string.IsNullOrWhiteSpace(text)) return;
                 var tagged = $"Imported {kind} (unverified): {text.Trim()}";
-                if (node.Findings.Any(f => f.ImportId == item.Id && f.Kind == kind && f.Text == tagged && f.StartLine == start && f.EndLine == end)) return;
                 var sourceUrl = ImportRules.SourceUrl(item.Id, start, end);
-                var source = node.Sources.FirstOrDefault(s => s.ImportId == item.Id && s.Url == sourceUrl);
-                if (source is null)
+                if (!sharedSources.TryGetValue(("importedMarkdown", sourceUrl), out var source))
                 {
                     var excerpt = includeRawExcerpt ? ImportRules.Excerpt(originalLines, start, end)
                         : "Generated resume summary from the reviewed imported material. The original remains available at the source link; no unselected source text is included here.";
@@ -192,22 +216,37 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
                         Excerpt = "Original imported Markdown, unverified.\n" + excerpt, Origin = "importedMarkdown", ImportId = item.Id,
                         StartLine = start, EndLine = end, ImportedAt = now, RetrievedAt = now };
                     node.Sources.Add(source);
+                    sharedSources.Add((source.Origin, source.Url), source);
                 }
+                else if (includeRawExcerpt && source.Excerpt.Contains("Generated resume summary", StringComparison.Ordinal))
+                    source.Excerpt = "Original imported Markdown, unverified.\n" + ImportRules.Excerpt(originalLines, start, end);
+                if (source.NodeId != node.Id) Link(node, null, source.Id);
                 var sourceIds = new List<string> { source.Id };
                 foreach (var url in urls.Distinct(StringComparer.Ordinal))
                 {
-                    var pointer = node.Sources.FirstOrDefault(s => s.ImportId == item.Id && s.Origin == "importedCitation" && s.Url == url);
-                    if (pointer is null)
+                    if (!sharedSources.TryGetValue(("importedCitation", url), out var pointer))
                     {
                         pointer = new() { NodeId = node.Id, Title = $"Unverified citation imported from {item.FileName}", Url = url,
                             Excerpt = $"Citation pointer in the imported material, lines {start}–{end}. Atlas has not fetched or verified this page.",
                             Origin = "importedCitation", ImportId = item.Id, StartLine = start, EndLine = end, ImportedAt = now, RetrievedAt = now };
                         node.Sources.Add(pointer);
+                        sharedSources.Add((pointer.Origin, pointer.Url), pointer);
                     }
+                    if (pointer.NodeId != node.Id) Link(node, null, pointer.Id);
                     sourceIds.Add(pointer.Id);
                 }
-                node.Findings.Add(new() { NodeId = node.Id, Kind = kind, Text = tagged, Confidence = "low", SourceIds = sourceIds.ToArray(),
-                    ImportId = item.Id, StartLine = start, EndLine = end, CreatedAt = now });
+                var findingKey = (kind, tagged, (int?)start, (int?)end);
+                if (sharedFindings.TryGetValue(findingKey, out var shared))
+                {
+                    shared.SourceIds = shared.SourceIds.Concat(sourceIds).Distinct().ToArray();
+                    if (shared.NodeId != node.Id) Link(node, shared.Id, null);
+                }
+                else
+                {
+                    var finding = new Finding { NodeId = node.Id, Kind = kind, Text = tagged, Confidence = "low", SourceIds = sourceIds.ToArray(),
+                        ImportId = item.Id, StartLine = start, EndLine = end, CreatedAt = now };
+                    node.Findings.Add(finding); sharedFindings.Add(findingKey, finding);
+                }
                 node.UpdatedAt = now; touched.Add(node.Id);
             }
             // The document-level resume brief remains in its target scope, without replacing
@@ -233,8 +272,11 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
                 var acceptedFollowUps = entry.FollowUps.Where(f => !OverlapsExcluded(f.StartLine, f.EndLine)).ToArray();
                 omittedPassages += entry.FollowUps.Count - acceptedFollowUps.Length;
                 var followUps = acceptedFollowUps.Select(f => new SuggestedTopic(f.Title, f.Question,
-                    $"Imported, unverified; {item.FileName}, lines {f.StartLine}–{f.EndLine}. Original: {ImportRules.SourceUrl(item.Id, f.StartLine, f.EndLine)}\n{f.Rationale}")).ToArray();
+                    $"{(f.Origin == "inferred" ? "Inferred research gap; source premises are imported and unverified" : "Explicit source follow-up; imported and unverified")}; {item.FileName}, lines {f.StartLine}–{f.EndLine}. Original: {ImportRules.SourceUrl(item.Id, f.StartLine, f.EndLine)}\n{f.Rationale}")).ToArray();
+                var priorProposalIds = db.Proposals.Local.Select(p => p.Id).ToHashSet();
                 await proposals.AppendPendingAsync(node, followUps, ct, ImportRules.MaxFollowUps, preserveAtDepthLimit: true);
+                foreach (var proposal in db.Proposals.Local.Where(p => p.ParentNodeId == node.Id && !priorProposalIds.Contains(p.Id)))
+                    proposal.Origin = acceptedFollowUps.FirstOrDefault(f => f.Question.Trim() == proposal.Question)?.Origin ?? "source";
                 touched.Add(node.Id);
             }
             if (partial)
@@ -245,6 +287,7 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
                 item.PlanJson = JsonSerializer.Serialize(plan with { Warnings = warnings }, ImportRules.Json);
             }
             item.AppliedNodeIds = touched.ToArray(); item.Status = "applied"; item.UpdatedAt = now;
+            if (created.Count > 0 || linksAdded) workspace.StructureVersion++;
             // EF commits every new node, source, note, proposal, and import status in one transaction.
             await db.SaveChangesAsync(ct);
             return ImportRules.Detail(item);
@@ -252,10 +295,16 @@ public sealed class ImportApplication(AtlasDb db, WorkRuntime runtime, ResearchL
         finally { runtime.Writes.Release(); }
     }
 
-    private async Task<MarkdownImport> RequireAsync(string id, CancellationToken ct) =>
-        await db.Imports.FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw AtlasProblem.NotFound("Markdown import");
-    private async Task<ResearchNode> RequireNodeAsync(string id, CancellationToken ct) =>
-        await db.Nodes.FirstOrDefaultAsync(n => n.Id == id, ct) ?? throw AtlasProblem.NotFound("Research topic");
+    private async Task<MarkdownImport> RequireAsync(string id, CancellationToken ct, bool allowArchived = false)
+    {
+        var workspace = await workspaceScope.RequireAsync(ct, allowArchived);
+        var nodes = db.Nodes.Where(n => n.WorkspaceId == workspace.Id).Select(n => n.Id);
+        var item = await db.Imports.FirstOrDefaultAsync(i => i.Id == id && nodes.Contains(i.TargetNodeId), ct)
+            ?? throw AtlasProblem.NotFound("Markdown import");
+        if (!allowArchived) await workspaceScope.RequireNodeAsync(item.TargetNodeId, ct);
+        return item;
+    }
+    private Task<ResearchNode> RequireNodeAsync(string id, CancellationToken ct) => workspaceScope.RequireNodeAsync(id, ct);
     private static void RequireProvider(EngineInfo selected)
     {
         if (!selected.Configured) throw new AtlasProblem(503, "Provider not connected", "Connect the selected provider or use Demo before analyzing an import.");

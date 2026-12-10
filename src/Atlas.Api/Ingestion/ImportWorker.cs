@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Atlas.Api.Data;
 using Atlas.Api.Research;
+using Atlas.Api.Workspaces;
 using Microsoft.EntityFrameworkCore;
 
 namespace Atlas.Api.Ingestion;
@@ -85,12 +86,17 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, WorkRuntime runtim
             var planner = scope.ServiceProvider.GetRequiredService<IImportPlanner>();
             var item = await db.Imports.AsNoTracking().FirstAsync(i => i.Id == id, overall.Token);
             if (item.Status != "analyzing" || item.Attempt != attempt) return;
-            var nodes = await db.Nodes.AsNoTracking().ToListAsync(overall.Token);
+            var target = await db.Nodes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == item.TargetNodeId && n.ArchivedAt == null, overall.Token)
+                ?? throw AtlasProblem.Conflict("The import target is archived or unavailable.");
+            var workspace = await scope.ServiceProvider.GetRequiredService<WorkspaceScope>().RequireInWorkspaceAsync(target.WorkspaceId, overall.Token);
+            var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == target.WorkspaceId && n.ArchivedAt == null).Include(n => n.Findings).ToListAsync(overall.Token);
             var selected = ContextBuilder.Descendants(nodes, item.TargetNodeId);
             var allowedIds = selected.Select(n => n.Id).ToHashSet();
-            var workspace = await db.Workspaces.AsNoTracking().SingleAsync(overall.Token);
             var input = new ImportAnalysisInput(item.FileName, item.Markdown, workspace.Instructions, item.TargetNodeId,
-                selected.Select(n => new ImportExistingNode(n.Id, n.ParentId, n.Title, n.Question, n.Summary)).ToArray());
+                selected.Select(n => new ImportExistingNode(n.Id, n.ParentId, n.Title, n.Question, n.Summary, n.Category,
+                    n.Findings.OrderBy(f => f.Kind is "decision" or "rejectedApproach" or "openQuestion" or "nextStep" or "contradiction" ? 0 : 1)
+                        .ThenByDescending(f => f.CreatedAt).Take(8).Select(f => new ImportExistingEvidence(f.Id, f.Kind, ImportText.Excerpt(f.Text, 320), f.CreatedAt)).ToArray(),
+                    n.Findings.Count > 8 || n.Findings.Any(f => f.Text.Length > 320))).ToArray());
             var lastStep = 0; var expectedTotal = 0;
             async Task BeforeStep(int step, int total, CancellationToken ct)
             {
@@ -105,7 +111,8 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, WorkRuntime runtim
                     var info = reservation.ServiceProvider.GetRequiredService<IResearchEngine>().Info;
                     if (!info.Configured || info.Mode != current.Provider || info.Model != current.Model)
                         throw AtlasProblem.Conflict("The provider/model changed or paused. Review settings before explicitly retrying this import.");
-                    var node = await database.Nodes.FirstAsync(n => n.Id == current.TargetNodeId, ct);
+                    var node = await database.Nodes.FirstAsync(n => n.Id == current.TargetNodeId && n.WorkspaceId == workspace.Id && n.ArchivedAt == null, ct);
+                    await reservation.ServiceProvider.GetRequiredService<WorkspaceScope>().RequireInWorkspaceAsync(node.WorkspaceId, ct);
                     await reservation.ServiceProvider.GetRequiredService<BudgetService>().ReserveCallAsync(node, "import", ct);
                     current.CompletedSteps = step - 1; current.TotalSteps = total; current.UpdatedAt = DateTime.UtcNow;
                     await database.SaveChangesAsync(ct);

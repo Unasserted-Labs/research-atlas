@@ -1,7 +1,8 @@
 query child_topics($parent: String) {
   match {
     $parent_node: ResearchNode { slug: $parent }
-    $parent_node contains $child
+    $parent_node $edge:contains $child
+    $edge.active = true
   }
   return { $child.slug, $child.title, $child.status }
 }
@@ -9,7 +10,8 @@ query child_topics($parent: String) {
 query evidence_for_topic($topic: String) {
   match {
     $node: ResearchNode { slug: $topic }
-    $node hasFinding $finding
+    $node $edge:hasFinding $finding
+    $edge.active = true
     $source supports $finding
   }
   return { $finding.text, $finding.confidence, $finding.kind,
@@ -19,9 +21,27 @@ query evidence_for_topic($topic: String) {
 query imported_sources_for_topic($topic: String) {
   match {
     $node: ResearchNode { slug: $topic }
-    $node hasSource $source
+    $node $edge:hasSource $source
+    $edge.active = true
     $source importedFrom $document
   }
   return { $document.slug, $document.title, $document.contentHash,
     $source.startLine, $source.endLine, $source.url }
+}
+
+query related_topics($topic: String) {
+  match {
+    $node: ResearchNode { slug: $topic }
+    $node $link:related $related
+    $link.active = true
+  }
+  return { $related.slug, $related.title, $related.category, $link.kind, $link.notes }
+}
+
+query workspace_roots($workspace: String) {
+  match {
+    $workspace_node: Workspace { slug: $workspace }
+    $workspace_node ownsRoot $root
+  }
+  return { $root.slug, $root.title, $workspace_node.archived }
 }
