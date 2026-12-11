@@ -169,6 +169,8 @@ A trusted full-control agent can discover workbench actions through `list_atlas_
 
 The high-level MCP workflow provides `ask_atlas`, `research_with_atlas`, `get_research_brief`, `get_next_experiment`, `report_experiment`, and `get_atlas_status`. A full-control coding agent can return linked measurements and request reassessment of the same goal in one durable, retry-safe operation. Briefs explain their evidence, pending reviews, usage, and next action; they include pointers for retrieving more detail. See [the agent workflow guide](docs/agent-workflows.md) for exact arguments and a complete example.
 
+For [autonomous research collaboration](docs/autonomous-research-collaboration.md), a caller can authorize a bounded scope and stopping criteria up front, let Atlas choose investigations within that scope, and retain a finite cumulative allowance across the research/experiment loop. A targeted retry runs one failed investigation and one assessment while retaining successful work and earlier failure diagnostics. Atlas recommends research directions and experiments; the caller records engineering decisions.
+
 The connection uses an isolated loopback agent listener with server-enforced scope and capabilities. It does not sandbox arbitrary code already running under the same OS account. It also does not imply local stdio support in every ChatGPT desktop edition. See [local agent setup, tools, and security boundaries](docs/local-agent-tools.md).
 
 ## Manage the research tree

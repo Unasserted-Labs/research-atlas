@@ -8,10 +8,10 @@ internal static class CampaignBackupValidation
     internal static IEnumerable<string> Ids(BackupSnapshot data) => data.Campaigns.Select(c => c.Id)
         .Concat(data.CampaignScopes.Select(s => s.Id)).Concat(data.CampaignTasks.Select(t => t.Id))
         .Concat(data.CampaignEvents.Select(e => e.Id)).Concat(data.CampaignConversations.Select(l => l.Id))
-        .Concat(CampaignObservabilityBackup.Ids(data)).Concat(CampaignLifecycleBackup.Ids(data));
+        .Concat(CampaignObservabilityBackup.Ids(data)).Concat(CampaignLifecycleBackup.Ids(data)).Concat(data.CampaignRetries.Select(r => r.Id));
     internal static IEnumerable<object> Records(BackupSnapshot data) => data.Campaigns.Cast<object>()
         .Concat(data.CampaignScopes).Concat(data.CampaignTasks).Concat(data.CampaignEvents).Concat(data.CampaignConversations)
-        .Concat(CampaignObservabilityBackup.Records(data)).Concat(CampaignLifecycleBackup.Records(data));
+        .Concat(CampaignObservabilityBackup.Records(data)).Concat(CampaignLifecycleBackup.Records(data)).Concat(data.CampaignRetries);
 
     internal static void Validate(BackupSnapshot data)
     {
@@ -63,7 +63,10 @@ internal static class CampaignBackupValidation
             InputRules.Text(area.Boundaries, "Area boundaries", 2000);
             if (area.Status is not ("pending" or "approved" or "rejected" or "deferred" or "superseded")
                 || area.MaxTasks < 1 || area.TasksStarted < 0 || area.TasksStarted > area.MaxTasks
-                || area.TaskQuestions is null || area.TaskQuestions.Length is < 1 or > 3 || area.Status == "approved" && area.CreateTopic)
+                || area.TaskQuestions is null || area.TaskQuestions.Length > 3
+                || area.TaskQuestions.Length == 0 && !data.CampaignEvents.Any(e => e.Kind == "scopeAuthorized"
+                    && e.ScopeId == area.Id && e.CampaignId == area.CampaignId && e.ObjectiveVersion == area.ObjectiveVersion)
+                || area.Status == "approved" && area.CreateTopic)
                 throw AtlasProblem.Invalid("An area has invalid authorization or task limits.");
             foreach (var question in area.TaskQuestions) InputRules.Text(question, "Area task", 4000);
         }
@@ -105,6 +108,7 @@ internal static class CampaignBackupValidation
         { if (!campaigns.ContainsKey(link.CampaignId)) throw AtlasProblem.Invalid("A campaign conversation link references a missing objective."); Conversation(link.ConversationId); }
         CampaignObservabilityBackup.Validate(data);
         CampaignLifecycleBackup.Validate(data);
+        CampaignRetryBackup.Validate(data);
         if (data.CampaignConversations.GroupBy(l => (l.CampaignId, l.ConversationId)).Any(g => g.Count() > 1)) throw AtlasProblem.Invalid("The backup repeats a linked campaign conversation.");
         foreach (var message in data.Messages)
         {
@@ -131,6 +135,7 @@ internal static class CampaignBackupValidation
     {
         CampaignObservabilityBackup.Remap(data, map);
         CampaignLifecycleBackup.Remap(data, map);
+        CampaignRetryBackup.Remap(data, map);
         string? Maybe(string? id) => id is null ? null : map(id);
         foreach (var campaign in data.Campaigns)
         {

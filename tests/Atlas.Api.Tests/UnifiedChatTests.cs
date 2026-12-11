@@ -107,7 +107,7 @@ public sealed class UnifiedChatTests
     }
 
     [Fact]
-    public async Task Pause_and_resume_keep_evidence_and_approved_areas_while_only_explicit_resume_applies_global_ceilings()
+    public async Task Pause_and_resume_keep_evidence_and_area_allowances_while_applying_current_global_ceilings()
     {
         using var host = new UnifiedHost(); var (root, conversation) = await host.SetupAsync();
         var started = await Send(host.Client, conversation.Id, "Research how citation identifiers can survive repeated export and restore.");
@@ -148,7 +148,7 @@ public sealed class UnifiedChatTests
         Assert.Equal(before.Campaign.Version, after.Campaign.Version); Assert.Equal(root, after.Campaign.ScopeNodeId);
         AssertLimits(limits, after.Campaign); Assert.Equal(8, after.Campaign.ModelCallsUsed); Assert.Equal(4, after.Campaign.ResearchCallsUsed);
         var approved = Assert.Single(after.Scopes); Assert.Equal(areaId, approved.Id); Assert.Equal("approved", approved.Status);
-        Assert.Equal(before.Scopes[0].Boundaries, approved.Boundaries); Assert.Equal(limits.MaxTasks, approved.MaxTasks);
+        Assert.Equal(before.Scopes[0].Boundaries, approved.Boundaries); Assert.Equal(before.Scopes[0].MaxTasks, approved.MaxTasks);
         Assert.Equal(taskId, Assert.Single(after.Tasks).Id); Assert.Equal([findingId], after.Tasks[0].FindingIds);
         Assert.Null(host.Engine.LastChat);
         await Send(host.Client, conversation.Id, "Pause research.");

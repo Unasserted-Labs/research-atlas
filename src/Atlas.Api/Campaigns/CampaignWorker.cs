@@ -20,7 +20,7 @@ public sealed class CampaignRuntime
     }
 }
 
-internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds, string InvocationId, bool NewSavedEvidence = false);
+internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds, string InvocationId, bool NewSavedEvidence = false, string? RetryId = null);
 
 public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runtime, CampaignRuntime campaignRuntime,
     ResearchLimits limits, ILogger<CampaignWorker> logger) : BackgroundService
@@ -65,6 +65,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 campaign.UpdatedAt = DateTime.UtcNow;
                 foreach (var task in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync(ct))
                 { task.Status = "failed"; task.CompletedAt = DateTime.UtcNow; task.Error = "Interrupted by application restart; no automatic retry."; }
+                if (await CampaignRetryLedger.ActiveAsync(db, campaign.Id, ct) is { } retry) retry.Status = "interrupted";
                 Event(db, campaign, "paused", campaign.Error);
             }
             await db.SaveChangesAsync(ct);
@@ -102,7 +103,12 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     if (!CampaignApplication.HasBudget(campaign))
                     { await StopBudgetAsync(db, campaign, ct); continue; }
                     var tasks = await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == campaign.Version).OrderBy(t => t.CreatedAt).ToListAsync(ct);
-                    var queued = tasks.FirstOrDefault(t => t.Status == "queued");
+                    var retry = await CampaignRetryLedger.ActiveAsync(db, campaign.Id, ct);
+                    if (retry is not null && (retry.ObjectiveVersion != campaign.Version || !tasks.Any(t => t.Id == retry.TaskId && t.ScopeId == retry.ScopeId)))
+                        throw AtlasProblem.Conflict("The selected retry no longer belongs to the current objective. Review its scope before continuing.");
+                    if (retry is not null && tasks.Single(t => t.Id == retry.TaskId).Status is "failed" or "cancelled")
+                        throw AtlasProblem.Conflict("The selected retry has no completed result. Inspect its failure and explicitly retry that task before further research; unrelated queued work remains untouched.");
+                    var queued = tasks.FirstOrDefault(t => t.Status == "queued" && (retry == null || t.Id == retry.TaskId));
                     if (queued is not null)
                     {
                         var area = await db.Set<CampaignScope>().SingleAsync(s => s.Id == queued.ScopeId, ct);
@@ -111,7 +117,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                         if (!ContextBuilder.Descendants(activeNodes, campaign.ScopeNodeId).Any(n => n.Id == queued.NodeId) || queued.NodeId != area.NodeId)
                             throw AtlasProblem.Conflict("The approved area moved outside this campaign. Review its scope before resuming.");
                         var target = activeNodes.Single(n => n.Id == queued.NodeId);
-                        var reuse = await Knowledge.CampaignKnowledgeReuse.TryReuseAsync(db, campaign, area, queued, ct);
+                        var reuse = retry is null ? await Knowledge.CampaignKnowledgeReuse.TryReuseAsync(db, campaign, area, queued, ct) : Knowledge.TaskReuseDecision.Run;
                         if (reuse != Knowledge.TaskReuseDecision.Run) { await db.SaveChangesAsync(ct); continue; }
                         if (campaign.ResearchCallsUsed >= campaign.MaxResearchCalls || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1)
                         {
@@ -127,10 +133,11 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                             campaign.ModelCallsUsed++; campaign.ResearchCallsUsed++; campaign.Phase = "researching";
                             campaign.Status = "running"; campaign.UpdatedAt = DateTime.UtcNow; campaign.StartedAt ??= DateTime.UtcNow; campaign.ActiveSince ??= DateTime.UtcNow;
                             queued.Status = "running"; queued.StartedAt = DateTime.UtcNow;
+                            if (retry is not null) { retry.Status = "researching"; retry.InvestigationOperationId = operationId; }
                             CampaignAccountingLedger.Reserve(db, campaign, operationId, "investigation", "investigation", queued.Id, operationId);
                             Event(db, campaign, "taskRunning", $"Investigating within the approved area: {queued.Question}", area.Id, queued.Id);
                             await db.SaveChangesAsync(ct);
-                            return new(campaign.Id, campaign.Version, operationId, queued.Id, Remaining(campaign), operationId);
+                            return new(campaign.Id, campaign.Version, operationId, queued.Id, Remaining(campaign), operationId, RetryId: retry?.Id);
                         }
                     }
                     if (tasks.Any(t => t.Status == "running")) { await db.SaveChangesAsync(ct); continue; }
@@ -156,9 +163,10 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     var invocation = CampaignAccountingLedger.Reserve(db, campaign, campaign.LeaseId, operation,
                         pendingEvidence && operation == "synthesis" ? "experimentEvaluation" : operation);
                     db.Add(new CampaignReviewReceipt { Id = campaign.LeaseId, CampaignId = campaign.Id, ObjectiveVersion = campaign.Version, Phase = operation });
+                    if (retry is not null) { retry.Status = "reviewing"; retry.ReviewId = campaign.LeaseId; }
                     Event(db, campaign, campaign.Phase, campaign.Phase == "planning" ? "Reviewing existing knowledge before proposing research areas." : "Comparing completed work with the objective and deciding whether further research would help.");
                     await db.SaveChangesAsync(ct);
-                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign), invocation.Id, newSavedEvidence);
+                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign), invocation.Id, newSavedEvidence, retry?.Id);
                 }
                 catch (AtlasProblem problem)
                 {
@@ -189,7 +197,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             await runtime.Executions.WaitAsync(cancellation.Token); acquired = true;
             using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
             var campaign = await db.Set<ResearchCampaign>().AsNoTracking().SingleAsync(c => c.Id == claim.CampaignId, cancellation.Token);
-            if (!Current(campaign, claim)) return;
+            if (!await CurrentAsync(db, campaign, claim, cancellation.Token)) return;
             var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
             if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
                 throw AtlasProblem.Conflict("The campaign's provider changed before its call began. Reconnect the original provider and resume explicitly.");
@@ -224,10 +232,17 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     characterBudget: Math.Max(320, totalEvidenceBudget - packetCharacters));
                 var areas = await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
+                var retry = claim.RetryId is null ? null : await db.Set<CampaignRetrySelection>().AsNoTracking().SingleAsync(r => r.Id == claim.RetryId, cancellation.Token);
+                var reviewInstructions = workspace.Instructions;
+                if (retry is not null)
+                {
+                    reviewInstructions += $"\n\nThis is the single review of an explicitly selected retry of task {retry.TaskId}. Assess that investigation against saved evidence and return a concise answer, its limitations and one useful next action. Other queued tasks are outside this retry. Additional searches, tasks or scopes are proposals only and will not run automatically. Do not infer that this one retry completes the entire campaign objective.";
+                    tasks = tasks.Where(t => t.Status != "queued" || t.Id == retry.TaskId).ToList();
+                }
                 await PrepareReviewReceiptAsync(claim, campaign, tasks, packet, lifecycle.CurrentMilestoneId, cancellation.Token);
                 var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, null, context, cancellation.Token, claim.LeaseId, claim.InvocationId);
                 stage = "leadReview";
-                var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks)
+                var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, reviewInstructions, context, areas, tasks)
                 { Knowledge = knowledge, AcceptedEvidence = packet, Lifecycle = lifecycle, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 context = context with { AllowedSourceIds = context.AllowedSourceIds.Concat(knowledge.AllowedSourceIds).Distinct().ToArray(), Truncated = context.Truncated || knowledge.Notices.Count > 0 };
@@ -306,7 +321,8 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         try
         {
             var campaign = await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == claim.CampaignId, ct);
-            if (!Current(campaign, claim)) return;
+            if (!await CurrentAsync(db, campaign, claim, ct)) return;
+            var retry = claim.RetryId is null ? null : await CampaignRetryLedger.ActiveAsync(db, campaign.Id, ct);
             var executionPolicy = await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, scope.ServiceProvider.GetRequiredService<GlobalSettingsStore>(), ct);
             var currentMilestoneId = await db.Set<CampaignMilestone>().Where(m => m.CampaignId == campaign.Id && m.ObjectiveVersion == campaign.Version && (m.Status == "active" || m.Status == "blocked"))
                 .Select(m => m.Id).SingleOrDefaultAsync(ct);
@@ -316,18 +332,31 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 superseded.Status = "superseded"; superseded.Summary = "The current milestone changed during this review. Its proposed next action was not applied.";
                 superseded.CompletedAt = DateTime.UtcNow; ApplyUsage(campaign, output.Usage);
                 await CampaignAccountingLedger.CompleteOperationUnderGateAsync(db, claim.LeaseId, output.Usage, ct);
-                campaign.Status = "queued"; campaign.Phase = "synthesizing"; campaign.LeaseId = null;
-                Event(db, campaign, "milestoneReassessmentQueued", superseded.Summary); await db.SaveChangesAsync(ct); return;
+                campaign.Status = retry is null ? "queued" : "paused"; campaign.Phase = "synthesizing"; campaign.LeaseId = null;
+                if (retry is not null)
+                {
+                    retry.Status = "completed"; retry.CompletedAt = DateTime.UtcNow;
+                    retry.FollowUpProposal = "Assess the saved investigation against the revised milestone. The selected retry's one review was superseded; no second assessment was authorized.";
+                    CampaignApplication.StopClock(campaign); campaign.UpdatedAt = DateTime.UtcNow;
+                    Event(db, campaign, "retryStopped", superseded.Summary + " " + retry.FollowUpProposal, retry.ScopeId, retry.TaskId);
+                }
+                else Event(db, campaign, "milestoneReassessmentQueued", superseded.Summary);
+                await db.SaveChangesAsync(ct); return;
             }
             if (!HasTime(campaign)) { await StopBudgetAsync(db, campaign, ct); return; }
             var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == campaign.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
             var permitted = ContextBuilder.Descendants(nodes, campaign.ScopeNodeId).Select(n => n.Id).ToHashSet();
             var areas = await db.Set<CampaignScope>().Where(s => s.CampaignId == campaign.Id && s.ObjectiveVersion == campaign.Version).ToListAsync(ct);
             var tasks = await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id).ToListAsync(ct);
+            if (retry is not null && output.MilestoneAssessment?.Status == "completed"
+                && (tasks.Any(t => t.ObjectiveVersion == campaign.Version && t.Id != retry.TaskId && t.Status == "queued")
+                    || areas.Any(a => a.Status == "pending")))
+                output = output with { MilestoneAssessment = null,
+                    Summary = output.Summary + "\nThis focused retry does not complete the broader milestone while other queued investigations or proposed areas remain. Review that work before assessing milestone completion." };
             var stagedTasks = 0; var stagedScopes = 0;
             // A user may approve another pending area while the lead is synthesizing.
             // That newly authorized work was absent from the review snapshot and takes precedence.
-            var newlyApprovedWork = tasks.Any(t => t.ObjectiveVersion == campaign.Version && t.Status == "queued");
+            var newlyApprovedWork = retry is null && tasks.Any(t => t.ObjectiveVersion == campaign.Version && t.Status == "queued");
             if (newlyApprovedWork)
                 output = output with { Status = "continue", Conclusion = "", PrototypeBrief = "", Scopes = [], Tasks = [],
                     NextDecision = new("investigate", "An additional area was approved during this review. Complete that authorized work before selecting the next experiment or conclusion.", "", []),
@@ -349,7 +378,10 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             var reassessEvidence = lateEvidence || remainingEvidenceAfterProgress;
             // The remaining reports may answer the proposed questions. Assess them before
             // persisting work derived from this partial review; independently approved tasks stay intact.
-            if (output.Status == "continue" && !cannotContinue && !reassessEvidence)
+            if (retry is not null)
+                retry.FollowUpProposal = Bound(string.Join("\n", output.Tasks.Select(t => $"Proposed investigation in {t.ScopeId}: {t.Question}")
+                    .Concat(output.Scopes.Select(s => $"Proposed area: {s.Title}. {s.Question} Boundaries: {s.Boundaries}"))), 16000);
+            if (retry is null && output.Status == "continue" && !cannotContinue && !reassessEvidence)
             {
                 foreach (var proposed in output.Scopes)
                 {
@@ -395,12 +427,15 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             if (repeated && executionPolicy.StopOnNoProgress && campaign.NoProgressRounds >= executionPolicy.NoProgressRoundLimit)
                 output = output with { Status = "noProgress", Summary = output.Summary + "\nPaused repeated synthesis: no new evidence or meaningful decision was produced." };
             if (reassessEvidence)
-                output = output with { NextDecision = new("blocked", "Accepted evidence remains for the queued follow-up assessment before selecting a next action.", "", []),
+                output = output with { NextDecision = new("blocked", retry is null
+                    ? "Accepted evidence remains for the queued follow-up assessment before selecting a next action."
+                    : "Accepted evidence remains beyond this one-review retry. A further assessment is proposed and requires an explicit continuation.", "", []),
                     MilestoneAssessment = null, Hypotheses = [], Experiments = [], Scopes = [], Tasks = [] };
             else if (output.Status == "noProgress" && output.NextDecision?.Action is "conclude" or "investigate")
                 output = output with { NextDecision = new("blocked", output.Summary, "", reviewReceipt.AppliedEvidenceIds), MilestoneAssessment = null };
             await CampaignLifecycleLedger.RecordLineageUnderGateAsync(db, campaign, reviewReceipt, output, milestoneId, tasks, ct);
-            await CampaignLifecycleLedger.ApplyReviewUnderGateAsync(db, campaign, reviewReceipt, output, milestoneId, permitted, tasks, ct);
+            await CampaignLifecycleLedger.ApplyReviewUnderGateAsync(db, campaign, reviewReceipt, output, milestoneId, permitted,
+                retry is null ? tasks : tasks.Where(t => t.Status != "queued").ToList(), ct);
             Event(db, campaign, "researchDecision", (output.NextDecision?.Action ?? output.Status) + ": " + reviewReceipt.DecisionRationale);
             reviewReceipt.Summary = output.Summary;
             campaign.Summary = output.Summary.Trim(); campaign.Conclusion = output.Conclusion.Trim(); campaign.PrototypeBrief = output.PrototypeBrief.Trim();
@@ -408,7 +443,19 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             campaign.ContextTruncated |= context.Truncated; campaign.UpdatedAt = DateTime.UtcNow; campaign.Error = null; campaign.LeaseId = null;
             ApplyUsage(campaign, output.Usage);
             await CampaignAccountingLedger.CompleteOperationUnderGateAsync(db, claim.LeaseId, output.Usage, ct);
-            if (reassessEvidence)
+            if (retry is not null)
+            {
+                retry.Status = "completed"; retry.CompletedAt = DateTime.UtcNow;
+                campaign.Status = !reassessEvidence && (output.Status is "needsExperiment" or "noProgress") ? output.Status : "paused";
+                campaign.CompletedAt = DateTime.UtcNow; campaign.Conclusion = ""; CampaignApplication.StopClock(campaign);
+                // A useful scoped answer is retained in the review. It does not silently resolve
+                // the parent objective, run siblings, or authorize a newly proposed direction.
+                if (!string.IsNullOrWhiteSpace(output.Conclusion))
+                    campaign.Summary += "\nRetry finding: " + output.Conclusion.Trim();
+                Event(db, campaign, "retryCompleted", "The selected investigation and its review are complete. No other tasks were dispatched. "
+                    + (retry.FollowUpProposal.Length > 0 ? "Further research is proposed: " + retry.FollowUpProposal : "Review the result and proposed next action before continuing."), retry.ScopeId, retry.TaskId);
+            }
+            else if (reassessEvidence)
             {
                 campaign.Status = "queued"; campaign.Phase = "synthesizing"; campaign.Conclusion = ""; campaign.CompletedAt = null;
                 Event(db, campaign, "evidenceReassessmentQueued", lateEvidence
@@ -450,7 +497,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         {
             var campaign = await db.Set<ResearchCampaign>().SingleAsync(c => c.Id == claim.CampaignId, ct);
             var task = await db.Set<CampaignTask>().SingleAsync(t => t.Id == claim.TaskId, ct);
-            if (!Current(campaign, claim) || task.Status != "running" || task.ObjectiveVersion != campaign.Version) return;
+            if (!await CurrentAsync(db, campaign, claim, ct) || task.Status != "running" || task.ObjectiveVersion != campaign.Version) return;
             if (!HasTime(campaign)) { await StopBudgetAsync(db, campaign, ct); return; }
             var area = await db.Set<CampaignScope>().SingleAsync(s => s.Id == task.ScopeId, ct);
             var node = await db.Nodes.Include(n => n.Findings).Include(n => n.Sources).SingleAsync(n => n.Id == task.NodeId, ct);
@@ -492,6 +539,8 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             campaign.NoProgressRounds = newFindings.Count + newSources.Count == 0 ? campaign.NoProgressRounds + 1 : 0;
             ApplyUsage(campaign, output.Usage); node.UpdatedAt = DateTime.UtcNow;
             await CampaignAccountingLedger.CompleteOperationUnderGateAsync(db, claim.LeaseId, output.Usage, ct);
+            if (claim.RetryId is not null && await CampaignRetryLedger.ActiveAsync(db, campaign.Id, ct) is { } retry)
+                retry.Status = "awaitingReview";
             Event(db, campaign, "taskCompleted", $"{task.Title}: {task.Summary}\nSaved {newFindings.Count} findings and {newSources.Count} sources; reused {reusedFindings.Count} findings and {reusedSources.Count} sources.", area.Id, task.Id);
             // The scheduler waits for the whole active batch, then always calls the lead
             // researcher once to integrate the result. Worker output cannot self-approve work.
@@ -508,7 +557,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         {
             var campaign = await db.Set<ResearchCampaign>().FirstOrDefaultAsync(c => c.Id == claim.CampaignId);
             if (campaign is null) return;
-            if (!Current(campaign, claim))
+            if (!await CurrentAsync(db, campaign, claim, default))
             { await CampaignAccountingLedger.StopOperationUnderGateAsync(db, claim.LeaseId, "cancelled", default); await db.SaveChangesAsync(); return; }
             if (claim.TaskId is not null)
             {
@@ -535,6 +584,8 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             CampaignApplication.StopClock(campaign); campaign.Status = HasTime(campaign) ? "failed" : "budgetExhausted";
             campaign.Error = message; campaign.LeaseId = null; campaign.UpdatedAt = DateTime.UtcNow;
             campaign.UsageComplete = false; Event(db, campaign, campaign.Status, message, taskId: claim.TaskId);
+            if (claim.RetryId is not null && await CampaignRetryLedger.ActiveAsync(db, campaign.Id, default) is { } retry)
+                retry.Status = "failed";
             await db.SaveChangesAsync();
         }
         finally { runtime.Writes.Release(); }
@@ -553,6 +604,16 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
     }
     private static bool Current(ResearchCampaign campaign, CampaignClaim claim) => campaign.Version == claim.Version
         && campaign.Status is "running" or "queued" && (claim.TaskId is not null || campaign.LeaseId == claim.LeaseId);
+    private static async Task<bool> CurrentAsync(AtlasDb db, ResearchCampaign campaign, CampaignClaim claim, CancellationToken ct)
+    {
+        if (!Current(campaign, claim)) return false;
+        var retry = await CampaignRetryLedger.ActiveAsync(db, campaign.Id, ct);
+        // Selecting a retry requires all earlier work to have stopped. A late callback from
+        // any former reservation cannot become current again merely because the campaign resumes.
+        if (claim.RetryId is null) return retry is null;
+        return retry?.Id == claim.RetryId && (claim.TaskId is null ? retry.ReviewId == claim.LeaseId
+            : retry.TaskId == claim.TaskId && retry.InvestigationOperationId == claim.LeaseId);
+    }
     private static bool HasTime(ResearchCampaign campaign) => Remaining(campaign) > 0;
     private static double Remaining(ResearchCampaign campaign) => campaign.MaxDurationMinutes * 60d - CampaignApplication.ElapsedSeconds(campaign);
     private static string Bound(string? value, int max) => WorkflowService.Bound(value, max);

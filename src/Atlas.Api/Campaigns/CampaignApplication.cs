@@ -118,6 +118,109 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         finally { runtime.Writes.Release(); }
     }
 
+    public async Task<CampaignDetail> RetryAsync(string id, CampaignRetryRequest request, CancellationToken ct)
+    {
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var campaign = await RequireAsync(id, ct);
+            if (campaign.Version != request.ExpectedVersion)
+                throw AtlasProblem.Conflict("The objective changed. Refresh before retrying its investigation.");
+            if (campaign.Status is "queued" or "running" or "awaitingApproval" || campaign.LeaseId is not null
+                || await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.Status == "running", ct))
+                throw AtlasProblem.Conflict("Pause the campaign before selecting one failed investigation to retry.");
+            if (campaign.Status is "cancelled" or "concluded")
+                throw AtlasProblem.Conflict("A cancelled or concluded campaign cannot retry old work. Review its objective before starting further research.");
+            var area = await db.Set<CampaignScope>().SingleOrDefaultAsync(s => s.Id == request.ScopeId && s.CampaignId == id, ct)
+                ?? throw AtlasProblem.NotFound("Research area in this campaign");
+            if (area.ObjectiveVersion != campaign.Version || area.Status != "approved")
+                throw AtlasProblem.Conflict("Retry requires a currently approved area belonging to this objective version.");
+            var eligible = await db.Set<CampaignTask>().Where(t => t.CampaignId == id && t.ScopeId == area.Id
+                && t.ObjectiveVersion == campaign.Version && (t.Status == "failed" || t.Status == "cancelled" && t.StartedAt != null)
+                && (request.TaskId == null || t.Id == request.TaskId)).ToListAsync(ct);
+            if (eligible.Count != 1)
+                throw AtlasProblem.Conflict(eligible.Count == 0
+                    ? "This area has no matching failed or interrupted investigation to retry. Completed and unstarted tasks are not retry targets."
+                    : "Several investigations in this area failed. Specify the task ID to retry exactly one.");
+            var task = eligible[0];
+            if (task.NodeId != area.NodeId) throw AtlasProblem.Conflict("The failed investigation no longer matches its approved area.");
+            await RequireCurrentNodeAsync(campaign, task.NodeId, ct);
+            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
+                throw AtlasProblem.Conflict("Reconnect this campaign's provider and model before retrying.");
+            await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
+            if (!HasBudget(campaign) || campaign.ResearchCallsUsed >= campaign.MaxResearchCalls
+                || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1)
+                throw AtlasProblem.Conflict("The remaining authorized allowance must cover one investigation and one review. Retry does not increase or reset the budget.");
+
+            // Preserve the entire previous attempt before resetting only this logical task.
+            // Research/model/time charges, task counts, approvals and sibling work stay cumulative.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            await CampaignRetryLedger.StopAsync(db, id, "superseded", ct);
+            // Close an older selection before inserting its replacement so the durable
+            // one-active-selection index holds on both SQLite and PostgreSQL.
+            await db.SaveChangesAsync(ct);
+            var retry = new CampaignRetrySelection
+            {
+                CampaignId = id, ScopeId = area.Id, TaskId = task.Id, ObjectiveVersion = campaign.Version,
+                PreviousStatus = task.Status, PreviousSummary = task.Summary, PreviousError = task.Error,
+                PreviousStartedAt = task.StartedAt, PreviousCompletedAt = task.CompletedAt,
+                PreviousInputTokens = task.InputTokens, PreviousOutputTokens = task.OutputTokens,
+                PreviousObservedSearchCalls = task.ObservedSearchCalls, PreviousContextTruncated = task.ContextTruncated,
+                PreviousFindingIds = task.FindingIds.ToArray(), PreviousSourceIds = task.SourceIds.ToArray(),
+                PreviousReusedFindingIds = task.ReusedFindingIds.ToArray(), PreviousReusedSourceIds = task.ReusedSourceIds.ToArray()
+            };
+            db.Add(retry);
+            task.Status = "queued"; task.Summary = ""; task.Error = null; task.StartedAt = null; task.CompletedAt = null;
+            task.InputTokens = null; task.OutputTokens = null; task.ObservedSearchCalls = null; task.ContextTruncated = false;
+            task.FindingIds = []; task.SourceIds = []; task.ReusedFindingIds = []; task.ReusedSourceIds = [];
+            task.ReuseKey = ""; task.ResultKey = "";
+            campaign.Status = "queued"; campaign.Phase = "researching"; campaign.CompletedAt = null; campaign.Error = null;
+            campaign.Conclusion = ""; campaign.UpdatedAt = DateTime.UtcNow;
+            Event(campaign, "retryRequested", $"Retry {retry.Id} authorizes one new attempt at this failed investigation and one review. Existing approvals, sibling tasks and all consumed allowances are retained; further work will be proposed, not dispatched.", area.Id, task.Id);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return await DetailUnderGateAsync(campaign, ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
+    public async Task<CampaignDetail> StopRetryAsync(string id, CampaignRetryStopRequest request, CancellationToken ct)
+    {
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var campaign = await RequireAsync(id, ct);
+            if (campaign.Version != request.ExpectedVersion)
+                throw AtlasProblem.Conflict("The objective changed. Refresh before stopping its selected retry.");
+            if (campaign.Status is "queued" or "running" or "awaitingApproval" || campaign.LeaseId is not null
+                || await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.Status == "running", ct))
+                throw AtlasProblem.Conflict("Pause the campaign before stopping its selected retry.");
+            if (campaign.Status is "cancelled" or "concluded")
+                throw AtlasProblem.Conflict("This campaign has already stopped; its retry cannot be reopened.");
+            var retry = await CampaignRetryLedger.ActiveAsync(db, id, ct);
+            if (retry is null || retry.Id != request.RetryId || retry.ObjectiveVersion != campaign.Version)
+                throw AtlasProblem.Conflict("This is not the campaign's active retry. Refresh before changing it.");
+            var task = await db.Set<CampaignTask>().SingleAsync(t => t.Id == retry.TaskId, ct);
+            if (task.Status == "queued" && retry.InvestigationOperationId is null)
+            {
+                // No new attempt was dispatched. Restore the last actual attempt so a later
+                // general resume cannot accidentally execute this abandoned reservation.
+                task.Status = retry.PreviousStatus; task.Summary = retry.PreviousSummary; task.Error = retry.PreviousError;
+                task.StartedAt = retry.PreviousStartedAt; task.CompletedAt = retry.PreviousCompletedAt;
+                task.InputTokens = retry.PreviousInputTokens; task.OutputTokens = retry.PreviousOutputTokens;
+                task.ObservedSearchCalls = retry.PreviousObservedSearchCalls; task.ContextTruncated = retry.PreviousContextTruncated;
+                task.FindingIds = retry.PreviousFindingIds.ToArray(); task.SourceIds = retry.PreviousSourceIds.ToArray();
+                task.ReusedFindingIds = retry.PreviousReusedFindingIds.ToArray(); task.ReusedSourceIds = retry.PreviousReusedSourceIds.ToArray();
+            }
+            retry.Status = "cancelled"; retry.CompletedAt = DateTime.UtcNow;
+            StopClock(campaign); campaign.Status = "paused"; campaign.UpdatedAt = DateTime.UtcNow;
+            Event(campaign, "retryStopped", "The selected retry was explicitly stopped. Its failure, evidence and charged usage are retained. The campaign remains paused; general continuation or evaluation of fallback evidence is a separate action.", retry.ScopeId, retry.TaskId);
+            await db.SaveChangesAsync(ct);
+            return await DetailUnderGateAsync(campaign, ct);
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
     public async Task<CampaignDetail> SetMilestoneAsync(string id, SetCampaignMilestoneRequest request, CancellationToken ct)
     {
         await runtime.Writes.WaitAsync(ct);
@@ -160,12 +263,11 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             if (configured.EnableModelCallLimit && configured.MaxModelCalls <= campaign.ModelCallsUsed + 1
                 || configured.EnableDurationLimit && configured.MaxDurationMinutes * 60d <= ElapsedSeconds(campaign))
                 throw AtlasProblem.Conflict("This research has reached the current global emergency ceiling. Increase it in Settings before continuing.");
-            var policy = await CampaignExecutionPolicy.StateAsync(db, campaign, ct); policy.Source = "global";
+            // A convenience resume is not permission to replace explicit caller allowances.
+            // Applying global settings changes only ceilings/policy already owned globally.
             await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
             campaign.ContextProfile = contextPolicy.DefaultProfileId();
-            foreach (var area in await db.Set<CampaignScope>().Where(s => s.CampaignId == id && s.ObjectiveVersion == campaign.Version && s.Status == "approved").ToListAsync(ct))
-                area.MaxTasks = Math.Max(area.TasksStarted, campaign.MaxTasks);
-            Event(campaign, "globalSettingsApplied", "Continuing research with the current global settings. Existing evidence and area boundaries are retained.");
+            Event(campaign, "globalSettingsApplied", "Applied current global policy and emergency ceilings. Explicit allowances, approved area task limits and existing evidence are retained.");
         }
         if (request.Action == "pause")
         {
@@ -182,6 +284,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             if (campaign.Status == "running") campaign.UsageComplete = false;
             StopClock(campaign); campaign.Status = "cancelled"; campaign.LeaseId = null; campaign.CompletedAt = DateTime.UtcNow;
             await CancelRunningAsync(campaign, "Cancelled by the user.", ct, queued: true);
+            await CampaignRetryLedger.StopAsync(db, id, "cancelled", ct);
             Event(campaign, "cancelled", "Research cancelled. Existing evidence and the campaign history are retained.");
         }
         else if (request.Action == "redirect")
@@ -195,6 +298,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             if (campaign.Status == "running") campaign.UsageComplete = false;
             StopClock(campaign); campaign.LeaseId = null;
             await CancelRunningAsync(campaign, "The objective changed before this task finished.", ct, queued: true);
+            await CampaignRetryLedger.StopAsync(db, id, "superseded", ct);
             foreach (var scope in await db.Set<CampaignScope>().Where(s => s.CampaignId == id && (s.Status == "approved" || s.Status == "pending" || s.Status == "deferred")).ToListAsync(ct))
                 scope.Status = "superseded";
             campaign.Version = checked(campaign.Version + 1); campaign.Objective = objective; campaign.Status = "queued"; campaign.Phase = "planning";
@@ -206,6 +310,9 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         else
         {
             if (campaign.Status is "queued" or "running" or "awaitingApproval") return campaign;
+            if (await CampaignRetryLedger.ActiveAsync(db, id, ct) is { } selectedRetry
+                && !await db.Set<CampaignTask>().AnyAsync(t => t.Id == selectedRetry.TaskId && (t.Status == "queued" || t.Status == "completed"), ct))
+                throw AtlasProblem.Conflict("The selected retry failed or was interrupted before producing a result. Inspect its failure and explicitly retry that task; Resume will not replay it or run unrelated work.");
             var reopeningConclusion = campaign.Status == "concluded" && await db.Set<CampaignEvidenceReceipt>()
                 .AnyAsync(r => r.CampaignId == campaign.Id && r.AcceptedAt != null && r.EvaluatedAt == null, ct);
             if (!reopeningConclusion && campaign.Status is not ("paused" or "failed" or "budgetExhausted" or "needsExperiment" or "noProgress"))
@@ -241,6 +348,20 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             var campaign = await RequireAsync(id, ct);
             var scope = await db.Set<CampaignScope>().SingleOrDefaultAsync(s => s.Id == scopeId && s.CampaignId == id, ct) ?? throw AtlasProblem.NotFound("Research scope");
             var status = request.Decision == "approve" ? "approved" : request.Decision == "reject" ? "rejected" : "deferred";
+            if (scope.Status == "approved" && request.Decision == "approve" && request.MaxTasks is { } revisedLimit && revisedLimit != scope.MaxTasks)
+            {
+                if (scope.ObjectiveVersion != campaign.Version)
+                    throw AtlasProblem.Conflict("This approval belongs to an earlier objective. Review the current research plan before expanding its allowance.");
+                await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
+                var maximum = Math.Min(limits.TasksPerScope, campaign.MaxTasks);
+                if (revisedLimit < scope.MaxTasks || revisedLimit < scope.TasksStarted || revisedLimit > maximum)
+                    throw AtlasProblem.Invalid($"Explicit area revisions may only increase its authorized allowance, up to {maximum} tasks under the current campaign policy. Increase the campaign budget first if needed; pause or cancel to stop work.");
+                await RequireCurrentNodeAsync(campaign, scope.NodeId, ct);
+                var previousLimit = scope.MaxTasks; scope.MaxTasks = revisedLimit;
+                Event(campaign, "scopeAllowanceChanged", $"Explicitly increased the approved area allowance from {previousLimit} to {revisedLimit} tasks. Its boundaries, existing tasks and spent usage are unchanged. No investigation was queued and the campaign was not resumed.", scope.Id);
+                await db.SaveChangesAsync(ct);
+                return await DetailUnderGateAsync(campaign, ct);
+            }
             if (scope.Status == status) return await DetailUnderGateAsync(campaign, ct);
             if (scope.ObjectiveVersion != campaign.Version || scope.Status == "superseded") throw AtlasProblem.Conflict("This proposal belongs to an earlier objective. Review the current research plan.");
             if (Terminal(campaign.Status)) throw AtlasProblem.Conflict("This campaign has stopped. Redirect it before approving a new area.");
@@ -375,7 +496,8 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         {
             Accounting = await CampaignAccountingLedger.ReadAsync(db, campaign, events.Count, ct), Policy = policy,
             EvidenceReceipts = await db.Set<CampaignEvidenceReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.ReceivedAt).ToListAsync(ct),
-            Reviews = reviews, Lifecycle = await CampaignLifecycleLedger.ReadAsync(db, campaign, ct)
+            Reviews = reviews, Lifecycle = await CampaignLifecycleLedger.ReadAsync(db, campaign, ct),
+            Retries = await db.Set<CampaignRetrySelection>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderBy(r => r.CreatedAt).ToListAsync(ct)
         };
     }
 

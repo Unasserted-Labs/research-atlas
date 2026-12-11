@@ -53,6 +53,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                 Campaigns = campaigns,
                 CampaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignIds.Contains(s.CampaignId)).ToListAsync(ct),
                 CampaignTasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => campaignIds.Contains(t.CampaignId)).ToListAsync(ct),
+                CampaignRetries = await db.Set<CampaignRetrySelection>().AsNoTracking().Where(r => campaignIds.Contains(r.CampaignId)).ToListAsync(ct),
                 CampaignEvents = await db.Set<CampaignEvent>().AsNoTracking().Where(e => campaignIds.Contains(e.CampaignId)).ToListAsync(ct),
                 CampaignConversations = await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => campaignIds.Contains(l.CampaignId)).ToListAsync(ct),
                 CampaignInvocations = await db.Set<CampaignInvocation>().AsNoTracking().Where(i => campaignIds.Contains(i.CampaignId)).ToListAsync(ct),

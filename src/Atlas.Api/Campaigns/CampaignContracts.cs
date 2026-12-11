@@ -118,6 +118,8 @@ public sealed class CampaignConversationLink
 public record CampaignBudgetRequest(int MaxModelCalls = 12, int MaxResearchCalls = 6, int MaxTasks = 8, int MaxDurationMinutes = 30);
 public record CreateCampaignRequest(string ConversationId, string ScopeNodeId, string Objective, CampaignBudgetRequest? Budget = null, string? RequestId = null);
 public record CampaignControlRequest(string Action, int ExpectedVersion, string? Objective = null, string? ContextProfile = null, bool UseGlobalSettings = false);
+public record CampaignRetryRequest(int ExpectedVersion, string ScopeId, string? TaskId = null);
+public record CampaignRetryStopRequest(int ExpectedVersion, string RetryId);
 public record CampaignBudgetChange(int ExpectedVersion, int MaxModelCalls, int MaxResearchCalls, int MaxTasks, int MaxDurationMinutes, string? ContextProfile = null);
 public record CampaignScopeDecision(string Decision, int? MaxTasks = null);
 public record LinkCampaignConversation(string ConversationId);
@@ -128,6 +130,7 @@ public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignSc
     public IReadOnlyList<CampaignEvidenceReceipt> EvidenceReceipts { get; init; } = [];
     public IReadOnlyList<CampaignReviewReceipt> Reviews { get; init; } = [];
     public CampaignLifecycle? Lifecycle { get; init; }
+    public IReadOnlyList<CampaignRetrySelection> Retries { get; init; } = [];
 }
 
 public record ProposedCampaignScope(string NodeId, bool CreateTopic, string Title, string Description, string Question,
