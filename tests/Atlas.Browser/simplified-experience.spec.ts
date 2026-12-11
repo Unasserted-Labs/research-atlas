@@ -69,10 +69,12 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   expect(await(await request.get('/api/campaigns',{headers})).json()).toHaveLength(0);
   await expect(page.locator('.conversation-branch .conversation-branch .conversation-link')).toHaveCount(1);
   const parentBefore=await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json();
+  const previousAnswers = await page.locator('.chat-message.assistant').count();
   await page.locator('#chat-input').fill('Explain the difference between an imported citation and verified evidence.');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.locator('.chat-message.user').last()).toContainText('Explain the difference');
-  await expect(page.locator('.assistant-thinking')).toHaveCount(0);
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(previousAnswers + 1);
+  await expect(page.getByLabel('Response in progress')).toHaveCount(0);
   const answers=await(await request.get(`/api/conversations/${child.id}/messages`,{headers})).json();
   const answer=answers.filter((message:any)=>message.role==='assistant').at(-1);
   const answerText=await page.locator('.chat-message.assistant').last().locator('.message-body').innerText();
@@ -93,7 +95,7 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   chats=await(await request.get('/api/conversations',{headers})).json();
   expect(chats.filter((item:any)=>item.parentConversationId===original.id)).toHaveLength(2);
   expect((await(await request.get('/api/state',{headers})).json()).nodes).toHaveLength(2);
-  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(10);
+  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(11);
   await page.reload();
   await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toBeVisible();
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-side-discussion.png'),animations:'disabled'});}

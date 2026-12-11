@@ -123,7 +123,7 @@ public sealed class KnowledgeSummaryWorker(IServiceScopeFactory scopes, WorkRunt
         using var scope = scopes.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
         if (!await db.Set<KnowledgeSummaryRun>().AsNoTracking().AnyAsync(r => r.Status == "queued", ct)) return false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(researchLimits.TimeoutSeconds));
+        researchLimits.ApplyTimeout(timeout);
         await runtime.Executions.WaitAsync(timeout.Token);
         KnowledgeSummaryRun? run = null; SummarySnapshot? snapshot = null;
         try

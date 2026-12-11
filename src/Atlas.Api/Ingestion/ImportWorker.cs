@@ -117,7 +117,7 @@ public sealed class ImportWorker(IServiceScopeFactory scopes, WorkRuntime runtim
                     current.CompletedSteps = step - 1; current.TotalSteps = total; current.UpdatedAt = DateTime.UtcNow;
                     await database.SaveChangesAsync(ct);
                     lastStep = step; expectedTotal = total;
-                    stepCancellation.CancelAfter(TimeSpan.FromSeconds(limits.TimeoutSeconds));
+                    limits.ApplyTimeout(stepCancellation);
                 }
                 finally { runtime.Writes.Release(); }
             }

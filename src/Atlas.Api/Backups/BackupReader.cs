@@ -24,7 +24,7 @@ internal static class BackupReader
         try
         {
             var version = Required(value, "formatVersion").GetInt32();
-            if (version is < 1 or > 10) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 10.");
+            if (version is < 1 or > 11) throw AtlasProblem.Invalid("This backup format is unsupported. Atlas accepts workspace format versions 1 through 11.");
             var state = Required(value, "state");
             var workspaceJson = Required(state, "workspace");
             RequireId(workspaceJson);
@@ -75,6 +75,17 @@ internal static class BackupReader
                 foreach (var lineage in Array(value, "campaignReviewLineage")) RequireFields(lineage,
                     "campaignId", "reviewId", "milestoneId", "investigationTaskIds", "newInvestigationTaskIds", "freshResearchPerformed");
             }
+            if (version >= 11)
+            {
+                Required(value, "conversationExecutions");
+                foreach (var execution in Array(value, "conversationExecutions"))
+                {
+                    RequireFields(execution, "workspaceId", "conversationId", "userMessageId", "assistantMessageId", "requestId", "kind", "attemptNumber", "status",
+                        "createdAt", "startedAt", "completedAt", "updatedAt", "lastActivityAt", "activity", "partialContent", "error", "failureStage", "failureStatus",
+                        "providerMode", "model", "providerResponseId", "usage", "invocations", "mode", "scopeNodeIds", "includeRelated", "unified", "contextProfile", "version");
+                    foreach (var invocation in Array(execution, "invocations")) RequireFields(invocation, "ordinal", "responseId", "outcome", "usage");
+                }
+            }
             var nodes = Records<ResearchNode>(nodeValues);
             for (var i = 0; i < nodes.Count; i++)
             {
@@ -87,6 +98,7 @@ internal static class BackupReader
                 Proposals = Records<Proposal>(Array(state, "proposals")), Jobs = Records<ResearchJob>(Array(state, "jobs")),
                 Messages = Records<ChatMessage>(Array(value, "messages")),
                 Conversations = Records<Conversation>(Array(value, "conversations")),
+                ConversationExecutions = version >= 11 ? Records<ConversationExecution>(Array(value, "conversationExecutions")) : [],
                 ConversationShares = Records<ConversationShare>(Array(value, "conversationShares")),
                 ChatAttachments = Records<ChatAttachment>(Array(value, "chatAttachments")),
                 ConversationMemories = Records<ConversationMemory>(Array(value, "conversationMemories")),
@@ -125,8 +137,11 @@ internal static class BackupReader
             if (snapshot.Jobs.Any(j => j.GoalId is null)) snapshot.Warnings.Add("Some historical research runs have no detailed causal provenance. Their origins and new/reused result IDs are preserved as unknown, not reconstructed.");
             if (version == 1) snapshot.Warnings.Add("Format 1 did not export model-request reservations or structural history. Those records cannot be reconstructed from this file.");
             if (snapshot.Jobs.Any(j => j.Status is "queued" or "running") || snapshot.Imports.Any(i => i.Status is "queued" or "analyzing")
-                || snapshot.OrganizationPreviews.Any(p => p.Status is "queued" or "analyzing" or "ready"))
+                || snapshot.OrganizationPreviews.Any(p => p.Status is "queued" or "analyzing" or "ready")
+                || snapshot.ConversationExecutions.Any(e => e.IsActive))
                 snapshot.Warnings.Add("Unfinished work is restored without execution. Start or retry it explicitly when ready; organization drafts must be regenerated against the restored tree.");
+            if (snapshot.ConversationExecutions.Any(e => e.IsActive))
+                snapshot.Warnings.Add("Unfinished conversation responses are restored as interrupted, with their saved partial text and observed usage. Retry explicitly; restoration never resumes a model call.");
             if (snapshot.TreeChanges.Count > 0) snapshot.Warnings.Add("Structural history is retained for reference. New changes in the restored workspace have their own undo history.");
             return snapshot;
         }
@@ -188,7 +203,7 @@ internal static class BackupReader
             .Concat(data.Imports.Select(i => i.Id)).Concat(data.Calls.Select(c => c.Id)).Concat(data.Relations.Select(r => r.Id))
             .Concat(data.EvidenceLinks.Select(l => l.Id)).Concat(data.TreeChanges.Select(h => h.Id)).Concat(data.OrganizationPreviews.Select(p => p.Id))
             .Concat(data.Goals.Select(g => g.Id)).Concat(data.Activities.Select(a => a.Id)).Concat(data.GoalLinks.Select(l => l.Id)).Concat(data.Conversations.Select(c => c.Id))
-            .Concat(CampaignBackupValidation.Ids(data)).Concat(ContextBackupValidation.Ids(data)).Concat(data.ConversationShares.Select(s => s.Id))) Unique(id);
+            .Concat(CampaignBackupValidation.Ids(data)).Concat(ContextBackupValidation.Ids(data)).Concat(data.ConversationShares.Select(s => s.Id)).Concat(data.ConversationExecutions.Select(e => e.Id))) Unique(id);
         var nodes = data.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(data.Workspace.RootNodeId) || !nodes.TryGetValue(data.Workspace.RootNodeId, out var root) || root.ParentId is not null || root.Kind != "workspace"
             || data.Nodes.Count(n => n.ParentId is null || n.Kind == "workspace") != 1)
@@ -317,6 +332,7 @@ internal static class BackupReader
             if (item.HistoryId is not null && !historyIds.Contains(item.HistoryId)) throw AtlasProblem.Invalid("An organization preview refers to missing structural history.");
             if (item.PlanJson is not null) using (JsonDocument.Parse(item.PlanJson)) { }
         }
+        ConversationExecutionBackup.Validate(data);
         WorkflowBackupValidation.Validate(data);
         ConversationBackupValidation.Validate(data);
         ContextBackupValidation.Validate(data);

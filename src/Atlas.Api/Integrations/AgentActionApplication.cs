@@ -6,6 +6,7 @@ using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Atlas.Api.Data;
+using Atlas.Api.Conversations;
 using Atlas.Api.Research;
 using Atlas.Api.Workspaces;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -128,7 +129,15 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
                 db.ChangeTracker.Clear();
                 var stored = await db.Set<AgentActionReceipt>().SingleAsync(r => r.Id == receipt.Id);
                 stored.Status = error is OperationCanceledException ? "interrupted" : "failed";
-                stored.Error = error is AtlasProblem problem ? problem.Message : error is OperationCanceledException
+                if (HasAcceptedConversation(stored))
+                {
+                    stored.Error = (error is AtlasProblem problem ? problem.Message + " " : "The delegated request could not return its final answer. ")
+                        + (error is OperationCanceledException
+                            ? "Atlas already accepted the response attempt linked in this receipt; it may still be running. "
+                            : "The accepted response attempt is linked in this receipt. ")
+                        + "Read its conversation.execution status before retrying. Repeating this action key returns this receipt and never starts another attempt.";
+                }
+                else stored.Error = error is AtlasProblem problem ? problem.Message : error is OperationCanceledException
                     ? "The delegated action was interrupted. Inspect Atlas state before deliberately issuing another action; this key will not run again."
                     : "The delegated action could not finish. Inspect Atlas state before deliberately retrying with another key; no automatic replay occurred.";
                 stored.CompletedAt = DateTime.UtcNow; await db.SaveChangesAsync(CancellationToken.None);
@@ -167,8 +176,28 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
     {
         if (receipt.Status != "running" || actions.Running.ContainsKey(receipt.Id)) return;
         receipt.Status = "interrupted"; receipt.CompletedAt = DateTime.UtcNow;
-        receipt.Error = "Atlas restarted or lost this action before recording its result. Inspect current state; repeating this key will never replay possibly completed work.";
+        receipt.Error = HasAcceptedConversation(receipt)
+            ? "Atlas restarted or lost this action before recording its final answer. This receipt links the accepted response attempt; read conversation.execution for its current state. Repeating this action key never replays it."
+            : "Atlas restarted or lost this action before recording its result. Inspect current state; repeating this key will never replay possibly completed work.";
         await db.SaveChangesAsync(ct);
+    }
+
+    internal static string AcceptedConversationResult(ConversationExecution execution) => JsonSerializer.Serialize(new
+    {
+        Kind = "conversationExecution", Accepted = true, execution.WorkspaceId, execution.ConversationId,
+        ExecutionId = execution.Id, execution.UserMessageId,
+        StatusAtAcceptance = execution.Status,
+        NextAction = new { Action = "conversation.execution", Arguments = new { execution.ConversationId, ExecutionId = execution.Id }, execution.WorkspaceId },
+        Notice = "The response attempt is saved and runs independently of this connection. Inspect its current status; do not resend the question to recover a disconnected wait."
+    }, Json);
+
+    private static bool HasAcceptedConversation(AgentActionReceipt receipt)
+    {
+        if (receipt.ResultJson is null) return false;
+        using var document = JsonDocument.Parse(receipt.ResultJson);
+        var value = document.RootElement;
+        return value.ValueKind == JsonValueKind.Object && value.TryGetProperty("kind", out var kind) && kind.GetString() == "conversationExecution"
+            && value.TryGetProperty("executionId", out var execution) && execution.ValueKind == JsonValueKind.String;
     }
     private static AgentActionView View(AgentActionReceipt receipt, bool reused, int? offset = null, int? length = null)
     {

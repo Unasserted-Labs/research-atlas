@@ -165,7 +165,7 @@ public sealed class ConversationTests
         Assert.EndsWith("Z", json["conversation"]!["createdAt"]!.GetValue<string>());
         Assert.All(text.Split('\n').Where(line => line.StartsWith("## You —") || line.StartsWith("## Atlas —")), line => Assert.EndsWith("Z", line.TrimEnd()));
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(10, backup["formatVersion"]!.GetValue<int>()); Assert.NotEmpty(backup["conversations"]!.AsArray());
+        Assert.Equal(11, backup["formatVersion"]!.GetValue<int>()); Assert.NotEmpty(backup["conversations"]!.AsArray());
         var restored = await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup }));
         using var copy = factory.CreateClient(); copy.DefaultRequestHeaders.Add("X-Atlas-Workspace", restored.GetProperty("workspace").GetProperty("id").GetString());
         var conversations = (await copy.GetFromJsonAsync<Conversation[]>("/api/conversations"))!;

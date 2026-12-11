@@ -87,7 +87,7 @@ public sealed class ResearchWorker(IServiceScopeFactory scopes, WorkRuntime runt
     private async Task ExecuteJobAsync(string jobId, CancellationToken stoppingToken)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        cancellation.CancelAfter(TimeSpan.FromSeconds(limits.TimeoutSeconds));
+        limits.ApplyTimeout(cancellation);
         runtime.Running[jobId] = cancellation;
         var acquired = false;
         try

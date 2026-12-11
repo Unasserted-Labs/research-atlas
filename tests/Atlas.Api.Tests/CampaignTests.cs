@@ -355,7 +355,7 @@ public sealed class CampaignTests
         var unfinished = await Start(client, setup.Conversation, setup.Root, request: "restore-queued");
         Assert.All(finished.Tasks, task => { Assert.NotEmpty(task.ReuseKey); Assert.NotEmpty(task.ResultKey); });
         var backup = (await client.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(10, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
+        Assert.Equal(11, backup["formatVersion"]!.GetValue<int>()); Assert.Equal(2, backup["campaigns"]!.AsArray().Count);
         await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup }));
         var restored = await Success<JsonElement>(await client.PostAsJsonAsync("/api/workspaces/restore", new { backup, name = "Restored objective research" }));
         var restoredWorkspace = restored.GetProperty("workspace").GetProperty("id").GetString()!;

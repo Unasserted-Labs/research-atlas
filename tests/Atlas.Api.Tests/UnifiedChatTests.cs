@@ -310,7 +310,7 @@ public sealed class UnifiedChatTests
             application = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
                 foreach (var service in services.Where(s => s.ServiceType == typeof(IHostedService)
-                    && s.ImplementationType?.Assembly == typeof(AtlasApplication).Assembly).ToArray()) services.Remove(service);
+                    && s.ImplementationType?.Assembly == typeof(AtlasApplication).Assembly && s.ImplementationType != typeof(Atlas.Api.Conversations.ConversationExecutionWorker)).ToArray()) services.Remove(service);
             }));
             Client = application.CreateClient();
         }

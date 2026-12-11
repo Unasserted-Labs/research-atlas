@@ -95,6 +95,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   const beforeChatProposal = await (await scopedGet('/api/state')).json();
   await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Explain evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
   await expect.poll(async () => {
     const current = await (await scopedGet('/api/state')).json();
     return current.proposals.filter((proposal: any) => proposal.parentNodeId === state.workspace.rootNodeId).length;
@@ -394,7 +395,7 @@ test('review organization, undo it, and restore an exported workspace through th
   expect((await state()).nodes.find((node: any) => node.id === scheduling.id).parentId).toBe(workspace.rootNodeId);
   expect((await state()).nodes.find((node: any) => node.id === architecture.id).parentId).toBe(workspace.rootNodeId);
   const exported = await (await request.get('/api/export', { headers })).json();
-  expect(exported.formatVersion).toBe(10);
+  expect(exported.formatVersion).toBe(11);
   await dataAction(page, 'Restore backup');
   await page.getByLabel('Choose workspace backup', { exact: true }).setInputFiles({ name: 'organization-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)) });
   await page.getByRole('button', { name: 'Validate backup', exact: true }).click();

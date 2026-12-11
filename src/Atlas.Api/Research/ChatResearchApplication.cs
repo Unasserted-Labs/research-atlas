@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Atlas.Api.Research;
 
 public record ChatActionRequest(bool Dismiss = false);
+public record ConversationChatResult(ChatMessage User, ChatMessage Assistant);
 public record ChatActionResult(ChatMessage Message, CampaignDetail? Research, bool Reused);
 
 /// <summary>Conversation commands and reviewable model suggestions share the existing
@@ -19,7 +20,7 @@ public sealed class ChatResearchApplication(AtlasDb db, WorkRuntime runtime, Wor
 {
     private static readonly HashSet<string> Kinds = ["startResearch", "pauseResearch", "resumeResearch", "redirectResearch"];
 
-    public async Task<object?> TryCommandAsync(string conversationId, MessageRequest request, CancellationToken ct)
+    public async Task<ConversationChatResult?> TryCommandAsync(string conversationId, MessageRequest request, CancellationToken ct)
     {
         var content = ContextPolicy.Message(request.Content);
         var documents = ContextPolicy.ValidateAttachments(request.Attachments);
@@ -35,13 +36,26 @@ public sealed class ChatResearchApplication(AtlasDb db, WorkRuntime runtime, Wor
             if (await AuxiliaryAsync(conversation, ct)) return null;
             if (documents.Count > 0) return null;
             var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? null : InputRules.Text(request.RequestId, "Request ID", 160);
-            if (requestId is not null && await db.Messages.FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.Role == "user" && m.ClientRequestId == requestId, ct) is { } prior)
+            var prior = requestId is null ? null : await db.Messages.FirstOrDefaultAsync(m => m.ConversationId == conversationId
+                && m.Role == "user" && m.ClientRequestId == requestId, ct);
+            var execution = requestId is null ? null : await db.Set<ConversationExecution>().AsNoTracking()
+                .FirstOrDefaultAsync(e => e.ConversationId == conversationId && e.RequestId == requestId, ct);
+            // Retry keys also belong to the conversation, although they do not create
+            // another user message. Reject them before a research action is committed.
+            if (execution is not null && (prior is null || execution.UserMessageId != prior.Id || execution.Kind != "message"))
+                throw AtlasProblem.Conflict("This request ID already belongs to another response attempt.");
+            if (prior is not null)
             {
-                if (prior.Content != content || prior.IncludeRelated != request.IncludeRelated)
-                    throw AtlasProblem.Conflict("This message request ID already belongs to different content.");
-                var previous = await db.Messages.FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.ReplyToMessageId == prior.Id, ct);
+                var previousProfile = execution?.ContextProfile ?? prior.ContextReport?.Profile;
+                if (prior.Content != content || prior.IncludeRelated != request.IncludeRelated
+                    || await db.Set<ChatAttachment>().AnyAsync(a => a.MessageId == prior.Id, ct)
+                    || execution is not null && execution.Unified != request.Unified
+                    || request.ContextProfile is not null && previousProfile is not null
+                        && ContextPolicy.ProfileId(previousProfile) != ContextPolicy.ProfileId(request.ContextProfile))
+                    throw AtlasProblem.Conflict("This message request ID already belongs to different content, documents, conversation mode, or context profile.");
+                var previous = await db.Messages.FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.ReplyToMessageId == prior.Id && m.Role == "assistant", ct);
                 if (previous is null) throw AtlasProblem.Conflict("This request is already pending or failed. Send a new request to retry deliberately.");
-                return new { User = prior, Assistant = previous };
+                return new(prior, previous);
             }
             var user = new ChatMessage { ConversationId = conversationId, NodeId = conversation.ScopeNodeIds[0],
                 ScopeNodeIds = conversation.ScopeNodeIds, Content = content, ClientRequestId = requestId, IncludeRelated = request.IncludeRelated };
@@ -64,7 +78,7 @@ public sealed class ChatResearchApplication(AtlasDb db, WorkRuntime runtime, Wor
             conversation.UpdatedAt = DateTime.UtcNow;
             if (conversation.Title == "New chat") conversation.Title = WorkflowService.Bound(content.Split('\n').First(line => !string.IsNullOrWhiteSpace(line)).Trim(), 160);
             await db.SaveChangesAsync(ct);
-            return new { User = user, Assistant = assistant };
+            return new(user, assistant);
         }
         finally { runtime.Writes.Release(); }
     }

@@ -29,6 +29,7 @@ public sealed class ResponsesChatClient : IChatClient
     private long? _outputTokens;
     private bool searchUsageComplete = true;
     private ResearchUsage? responseUsage;
+    private string? responseIdentity;
     public ResearchUsage Usage => new(inputUsageComplete ? _inputTokens : null, outputUsageComplete ? _outputTokens : null, !_webSearch ? 0 : searchUsageComplete ? _searchCallIds.Count : null);
 
     public ResponsesChatClient(HttpClient http, Func<CancellationToken, Task<string>> credential,
@@ -43,6 +44,7 @@ public sealed class ResponsesChatClient : IChatClient
     }
 
     public ReadOnlyKnowledgeSession? ReadTools { get; set; }
+    public Func<ChatProgress, CancellationToken, Task>? Progress { get; set; }
     public int? InputTokenBudget { get; set; }
     public int? ModelContextTokens { get; set; }
     public int OutputReserveTokens { get; set; } = 8192;
@@ -55,7 +57,22 @@ public sealed class ResponsesChatClient : IChatClient
         ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _sessionCancellation);
-        cancellationToken = linked.Token;
+        try { return await GetResponseCoreAsync(messages, options, linked.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _sessionCancellation.IsCancellationRequested)
+        {
+            throw new ProviderException("[providerSession] The provider session was disconnected while this answer was running. Reconnect the selected provider and retry when ready.", 401);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Authentication or the HTTP transport can cancel independently. A cancelled
+            // operation is not evidence that the conversation reached a duration limit.
+            throw new ProviderException("[providerConnection] A provider connection or authentication operation was interrupted. No automatic retry was made.", 502);
+        }
+    }
+
+    private async Task<ChatResponse> GetResponseCoreAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         var messageList = messages.ToList();
         var instructions = string.Join("\n\n", new[] { options?.Instructions }
@@ -104,35 +121,41 @@ public sealed class ResponsesChatClient : IChatClient
             if (ordinal > 0) await ReadTools!.ReserveContinuationAsync(cancellationToken);
             EstimatedInputTokens = Math.Max(EstimatedInputTokens, estimate);
             ModelRequests++;
-            if (ReadTools is not null) await ReadTools.ObserveInvocationAsync(new(ModelRequests, "running"), cancellationToken);
-            responseUsage = null;
+            responseUsage = new(SearchCalls: _webSearch ? null : 0);
+            responseIdentity = null;
+            await ObserveInvocationAsync(new(ModelRequests, "running"), cancellationToken);
             StreamResult result;
-            try { result = await SendResponseAsync(serialized, cancellationToken); }
-            catch (Exception error)
+            var outcome = "failed";
+            try
             {
-                if (ReadTools is not null)
-                    await ReadTools.ObserveInvocationAsync(new(ModelRequests, error is OperationCanceledException ? "cancelled" : "failed", responseUsage), CancellationToken.None);
+                result = await SendResponseAsync(serialized, cancellationToken);
+                var functionCalls = result.Items.Count(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call");
+                string? failure = result.Refused
+                    ? "[answerAssembly] The provider returned a refusal instead of a usable answer."
+                    : functionCalls == 0 && string.IsNullOrWhiteSpace(result.Text)
+                        ? "[answerAssembly] The provider completed without a usable answer."
+                        : functionCalls > 0 && (ReadTools is null || ordinal >= maximum - 1 || functionCalls > 12)
+                            ? "[localLookup] The model exceeded the bounded local-lookup workflow."
+                            : null;
+                if (failure is not null)
+                {
+                    var searchCount = result.Usage.SearchCalls?.ToString() ?? "unknown";
+                    throw new ProviderException($"{failure} Web enabled: {_webSearch}; output items: {result.Items.Length}; web lifecycle events: {result.WebEvents}; observed search calls: {searchCount}; observed sources across this request: {_observed.Count}. No partial findings were stored or automatic retry made.");
+                }
+                outcome = "completed";
+            }
+            catch (OperationCanceledException)
+            {
+                outcome = "cancelled";
                 throw;
             }
-            var calls = result.Items.Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call").ToArray();
-            string? failure = result.Refused
-                ? "[answerAssembly] The provider returned a refusal instead of a usable answer."
-                : calls.Length == 0 && string.IsNullOrWhiteSpace(result.Text)
-                    ? "[answerAssembly] The provider completed without a usable answer."
-                    : calls.Length > 0 && (ReadTools is null || ordinal >= maximum - 1 || calls.Length > 12)
-                        ? "[localLookup] The model exceeded the bounded local-lookup workflow."
-                        : null;
-            if (failure is not null)
+            finally
             {
-                // A terminal provider event alone does not make the invocation usable.
-                // Keep its response identity and actual usage, without retaining raw output.
-                if (ReadTools is not null)
-                    await ReadTools.ObserveInvocationAsync(new(ModelRequests, "failed", result.Usage, result.Id), CancellationToken.None);
-                var searchCount = result.Usage.SearchCalls?.ToString() ?? "unknown";
-                throw new ProviderException($"{failure} Web enabled: {_webSearch}; output items: {result.Items.Length}; web lifecycle events: {result.WebEvents}; observed search calls: {searchCount}; observed sources across this request: {_observed.Count}. No partial findings were stored or automatic retry made.");
+                // Account for dispatches even when the caller stops, the connection ends,
+                // or the provider terminal event cannot be used as a complete answer.
+                await ObserveInvocationAsync(new(ModelRequests, outcome, responseUsage, responseIdentity), CancellationToken.None);
             }
-            if (ReadTools is not null)
-                await ReadTools.ObserveInvocationAsync(new(ModelRequests, "completed", result.Usage, result.Id), CancellationToken.None);
+            var calls = result.Items.Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call").ToArray();
             if (calls.Length == 0)
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, result.Text)) { ResponseId = result.Id, ModelId = _model };
             // Stateless continuation replays every completed item, including encrypted reasoning,
@@ -153,7 +176,9 @@ public sealed class ResponsesChatClient : IChatClient
                 try
                 {
                     using var args = JsonDocument.Parse(arguments.GetString()!);
+                    await ReportAsync(new("activity", ModelRequests, "Reading saved research", result.Id), cancellationToken);
                     output = await ReadTools!.ExecuteAsync(toolName, args.RootElement, cancellationToken);
+                    await ReportAsync(new("activity", ModelRequests, "Saved research read", result.Id), cancellationToken);
                 }
                 catch (JsonException) { output = "{\"error\":\"Invalid local read arguments. No operation was executed.\"}"; }
                 input.Add(new { type = "function_call_output", call_id = callId.GetString(), output });
@@ -162,6 +187,15 @@ public sealed class ResponsesChatClient : IChatClient
                 input.Add(new { role = "developer", content = "The local lookup round allowance is now complete. Answer from the evidence already supplied. State any remaining uncertainty or coverage limitation; do not request more local tools." });
         }
         throw new ProviderException("The bounded model workflow ended without a usable answer.");
+    }
+
+    private Task ReportAsync(ChatProgress progress, CancellationToken ct) => Progress?.Invoke(progress, ct) ?? Task.CompletedTask;
+
+    private async Task ObserveInvocationAsync(ResearchInvocationObservation observation, CancellationToken ct)
+    {
+        if (ReadTools is not null) await ReadTools.ObserveInvocationAsync(observation, ct);
+        await ReportAsync(new("invocation", observation.Ordinal, ResponseId: observation.ResponseId,
+            Usage: observation.Usage, Outcome: observation.Outcome), ct);
     }
 
     private sealed record StreamResult(string Text, string? Id, JsonElement[] Items, ResearchUsage Usage, bool Refused, int WebEvents);
@@ -184,6 +218,7 @@ public sealed class ResponsesChatClient : IChatClient
 
     private async Task<StreamResult> SendResponseAsync(string serialized, CancellationToken cancellationToken)
     {
+        await ReportAsync(new("activity", ModelRequests, "Connecting to model"), cancellationToken);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _credential(cancellationToken));
         request.Content = new StringContent(serialized, Encoding.UTF8, "application/json");
@@ -193,6 +228,7 @@ public sealed class ResponsesChatClient : IChatClient
             var error = await ReadErrorAsync(response, cancellationToken);
             throw new ProviderException("[providerHttp] " + error.Message, error.StatusCode);
         }
+        await ReportAsync(new("activity", ModelRequests, "Waiting for model response"), cancellationToken);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream);
         var text = new StringBuilder();
@@ -211,6 +247,24 @@ public sealed class ResponsesChatClient : IChatClient
         var responseSearches = new HashSet<string>(StringComparer.Ordinal);
         var responseSearchesKnown = !_webSearch;
         var searchMetadataComplete = true;
+        var draftReaders = new Dictionary<(int Output, int Content), StructuredChatTextReader>();
+        string? lastDraft = null;
+        var generating = false;
+        async Task PublishDraftAsync(string raw, (int Output, int Content) key, bool append)
+        {
+            if (Progress is null) return;
+            if (!append || !draftReaders.TryGetValue(key, out var decoder))
+                draftReaders[key] = decoder = new();
+            decoder.Append(raw);
+            if (decoder.Content is not { } draft || draft == lastDraft) return;
+            if (!generating && draft.Length > 0)
+            {
+                generating = true;
+                await ReportAsync(new("activity", ModelRequests, "Generating answer", responseIdentity), cancellationToken);
+            }
+            lastDraft = draft;
+            await ReportAsync(new("content", ModelRequests, draft, responseIdentity), cancellationToken);
+        }
         void CollectItem(JsonElement output)
         {
             searchMetadataComplete &= CollectSources(output, responseSearches);
@@ -238,17 +292,37 @@ public sealed class ResponsesChatClient : IChatClient
             var item = eventJson.RootElement;
             if (!item.TryGetProperty("type", out var type)) continue;
             var eventType = type.GetString();
+            if (item.TryGetProperty("response", out var observedResponse) && observedResponse.ValueKind == JsonValueKind.Object
+                && observedResponse.TryGetProperty("id", out var observedId) && observedId.ValueKind == JsonValueKind.String
+                && observedId.GetString() is { Length: > 0 and <= 200 } identity)
+                responseId = responseIdentity = identity;
             if (eventType?.StartsWith("response.web_search_call.", StringComparison.Ordinal) == true)
             {
                 webEvents++;
                 if (item.TryGetProperty("item_id", out var webId) && webId.ValueKind == JsonValueKind.String)
                     webEventIds.Add(webId.GetString()!);
                 else webEventIdentityMissing = true;
+                var activity = eventType switch
+                {
+                    "response.web_search_call.in_progress" => "Looking up web sources",
+                    "response.web_search_call.searching" => "Searching the web",
+                    "response.web_search_call.completed" => "Web lookup completed",
+                    _ => null
+                };
+                if (activity is not null)
+                    await ReportAsync(new("activity", ModelRequests, activity, responseIdentity), cancellationToken);
             }
             switch (eventType)
             {
                 case "response.output_text.delta":
-                    if (item.TryGetProperty("delta", out var delta)) text.Append(delta.GetString());
+                    if (item.TryGetProperty("delta", out var delta) && delta.ValueKind == JsonValueKind.String)
+                    {
+                        var fragment = delta.GetString()!;
+                        text.Append(fragment);
+                        var outputIndex = item.TryGetProperty("output_index", out var oi) && oi.TryGetInt32(out var o) ? o : 0;
+                        var contentIndex = item.TryGetProperty("content_index", out var ci) && ci.TryGetInt32(out var c) ? c : 0;
+                        await PublishDraftAsync(fragment, (outputIndex, contentIndex), append: true);
+                    }
                     if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
                     break;
                 case "response.output_text.done":
@@ -257,6 +331,7 @@ public sealed class ResponsesChatClient : IChatClient
                         var outputIndex = item.TryGetProperty("output_index", out var oi) && oi.TryGetInt32(out var o) ? o : 0;
                         var contentIndex = item.TryGetProperty("content_index", out var ci) && ci.TryGetInt32(out var c) ? c : 0;
                         completedText[(outputIndex, contentIndex)] = doneText.GetString()!;
+                        await PublishDraftAsync(doneText.GetString()!, (outputIndex, contentIndex), append: false);
                     }
                     break;
                 case "response.refusal.delta":
@@ -264,7 +339,12 @@ public sealed class ResponsesChatClient : IChatClient
                     refused = true;
                     break;
                 case "response.output_item.done":
-                    if (item.TryGetProperty("item", out var completedItem)) { CollectItem(completedItem); completedItems.Add(completedItem.Clone()); }
+                    if (item.TryGetProperty("item", out var completedItem))
+                    {
+                        CollectItem(completedItem); completedItems.Add(completedItem.Clone());
+                        var fullText = ExtractMessageText([completedItem]);
+                        if (fullText.Length > 0) await PublishDraftAsync(fullText, (-1, 0), append: false);
+                    }
                     break;
                 case "response.completed":
                     if (item.TryGetProperty("response", out var finalResponse))
@@ -277,7 +357,6 @@ public sealed class ResponsesChatClient : IChatClient
                         inputUsageComplete &= responseInput.HasValue; outputUsageComplete &= responseOutput.HasValue;
                         if (responseInput.HasValue) _inputTokens = (_inputTokens ?? 0) + responseInput.Value;
                         if (responseOutput.HasValue) _outputTokens = (_outputTokens ?? 0) + responseOutput.Value;
-                        if (finalResponse.TryGetProperty("id", out var id)) responseId = id.GetString();
                         if (finalResponse.TryGetProperty("output", out var output) && output.ValueKind == JsonValueKind.Array)
                         {
                             responseSearchesKnown = true;
@@ -294,7 +373,8 @@ public sealed class ResponsesChatClient : IChatClient
                 case "response.failed":
                 case "response.incomplete":
                 case "error":
-                    if (item.TryGetProperty("response", out var failed) && failed.TryGetProperty("usage", out var failedUsage))
+                    if (item.TryGetProperty("response", out var failed) && failed.ValueKind == JsonValueKind.Object
+                        && failed.TryGetProperty("usage", out var failedUsage) && failedUsage.ValueKind == JsonValueKind.Object)
                     {
                         long? inputCount = failedUsage.TryGetProperty("input_tokens", out var it) && it.TryGetInt64(out var ic) && ic >= 0 ? ic : null;
                         long? outputCount = failedUsage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt64(out var oc) && oc >= 0 ? oc : null;
@@ -303,6 +383,10 @@ public sealed class ResponsesChatClient : IChatClient
                     var failure = FromResponseError(item);
                     throw new ProviderException("[providerStream] " + failure.Message, failure.StatusCode);
             }
+            // Capture terminal usage before a progress callback can observe cancellation.
+            // An event proves transport activity even when it contains no readable text;
+            // only identity is exposed, while reasoning and raw provider payloads stay private.
+            await ReportAsync(new("provider", ModelRequests, ResponseId: responseIdentity), cancellationToken);
             if (completed) break;
         }
         if (!completed) throw new ProviderException("[providerStream] The model stream ended before completion. No partial research was committed. Retry the job when ready.");
@@ -315,6 +399,7 @@ public sealed class ResponsesChatClient : IChatClient
         if (string.IsNullOrWhiteSpace(answer)) answer = string.Concat(completedText.Values);
         if (string.IsNullOrWhiteSpace(answer)) answer = text.ToString();
         if (answer.Length > 200_000) throw new ProviderException("[answerAssembly] The model answer exceeded the V0 size limit.");
+        await PublishDraftAsync(answer, (-1, 0), append: false);
         searchUsageComplete &= responseSearchesKnown && searchMetadataComplete;
         return new(answer, responseId, items, responseUsage ?? new(), refused || ContainsRefusal(items) || ContainsRefusal(completedItems), webEvents);
     }
@@ -322,7 +407,9 @@ public sealed class ResponsesChatClient : IChatClient
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        // Research commits are atomic: expose text only after the provider's terminal success event.
+        // The Agent Framework consumes the complete structured payload atomically. Human-facing
+        // provisional text and activity stream through Progress while this request is running;
+        // callers must never treat those draft events as validated research or a second answer.
         var response = await GetResponseAsync(messages, options, cancellationToken);
         yield return new ChatResponseUpdate(ChatRole.Assistant, response.Text);
     }

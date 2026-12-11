@@ -41,6 +41,11 @@ public record OperatorConversationScopeArgs(string Id, bool IncludeRelated = fal
 public record OperatorConversationExportArgs(string Id, string? Format = null);
 public record OperatorConversationChatArgs(string Id, string Content, bool IncludeRelated = false,
     string? RequestId = null, IReadOnlyList<ChatAttachmentInput>? Attachments = null);
+public record OperatorConversationStartArgs(string ConversationId, string Content, bool IncludeRelated = false,
+    string? RequestId = null, string? ContextProfile = null, IReadOnlyList<ChatAttachmentInput>? Attachments = null);
+public record OperatorConversationExecutionsArgs(string ConversationId);
+public record OperatorConversationExecutionArgs(string ConversationId, string ExecutionId);
+public record OperatorConversationRetryArgs(string ConversationId, string MessageId, string? RequestId = null);
 public record OperatorConversationActionArgs(string ConversationId, string MessageId, bool Dismiss = false);
 public record OperatorImportSourceArgs(string Id, int? StartLine = null, int? EndLine = null);
 public record OperatorTreeUndoArgs(string Id, long ExpectedVersion);
@@ -154,9 +159,21 @@ public static partial class AgentActionCatalog
             async (s, a, ct) => await App<ConversationApplication>(s).UpdateAsync(a.Id, a.Request, ct)),
         Action<OperatorIdArgs>("conversation.messages", "Read the conversation's preserved messages and attachments metadata.", false, false,
             async (s, a, ct) => await App<ConversationApplication>(s).MessagesAsync(a.Id, ct)),
-        Action<OperatorConversationChatArgs>("conversation.chat", "Ask about saved research or send an explicit unified research command. This may use the selected model or start research.", true, true,
+        Action<OperatorConversationChatArgs>("conversation.chat", "Ask about saved research or send an explicit unified research command and wait for its answer. The response runs independently of the connection; an interrupted action receipt links its accepted attempt. This may use the selected model or start research.", true, true,
             async (s, a, ct) => await App<AtlasApplication>(s).ChatConversationAsync(a.Id,
-                new(a.Content, a.IncludeRelated, a.RequestId, "auto", a.Attachments, true), ct)),
+                new(a.Content, a.IncludeRelated, ConversationRequestId(s, a.RequestId), "auto", a.Attachments, true), ct)),
+        Action<OperatorConversationStartArgs>("conversation.start", "Accept a conversation response and return its durable attempt immediately. It continues if the caller disconnects. Use conversation.execution to read progress and the eventual answer; explicit unified research commands retain their existing behavior.", true, true,
+            async (s, a, ct) => await App<ConversationExecutionApplication>(s).StartAsync(a.ConversationId,
+                new(a.Content, a.IncludeRelated, ConversationRequestId(s, a.RequestId), a.ContextProfile ?? "auto", a.Attachments, true), ct)),
+        Action<OperatorConversationExecutionsArgs>("conversation.executions", "Read the latest saved response attempts in one conversation, including failures and previous regenerations. Does not run or retry a model call.", false, false,
+            async (s, a, ct) => await App<ConversationExecutionApplication>(s).ListAsync(a.ConversationId, ct)),
+        Action<OperatorConversationExecutionArgs>("conversation.execution", "Read a response attempt's current status, observed progress, partial draft, usage and saved answer. Repeated reads never replay the model request.", false, false,
+            async (s, a, ct) => await App<ConversationExecutionApplication>(s).SnapshotAsync(a.ConversationId, a.ExecutionId, ct)),
+        Action<OperatorConversationExecutionArgs>("conversation.stop", "Stop one accepted response attempt, preserving its original question, partial draft and attempt history. A completed answer stays completed.", true, false,
+            async (s, a, ct) => await App<ConversationExecutionApplication>(s).StopAsync(a.ConversationId, a.ExecutionId, ct)),
+        Action<OperatorConversationRetryArgs>("conversation.retry", "Explicitly retry or regenerate the answer to one original user message without duplicating its question. This starts a new paid attempt; use a new action idempotency key only when deliberately requesting it.", true, true,
+            async (s, a, ct) => await App<ConversationExecutionApplication>(s).RetryAsync(a.ConversationId, a.MessageId,
+                new(ConversationRequestId(s, a.RequestId)), ct)),
         Action<OperatorIdArgs>("conversation.activity", "Read a conversation's research activity and evidence changes.", false, false,
             async (s, a, ct) => await App<ConversationApplication>(s).ActivityAsync(a.Id, ct)),
         Action<OperatorConversationScopeArgs>("conversation.scope", "Inspect the saved knowledge used by a conversation.", false, false,
@@ -209,6 +226,14 @@ public static partial class AgentActionCatalog
         Action<OperatorEmptyArgs>("graph.sync", "Request synchronization of the saved research graph projection.", true, false,
             (s, _, _) => { var graph = App<OmnigraphProjection>(s); graph.RequestSync(); return Task.FromResult<object?>(graph.Status); })
     ];
+
+    private static string ConversationRequestId(IServiceProvider services, string? requested)
+    {
+        if (!string.IsNullOrWhiteSpace(requested)) return requested;
+        var actionId = App<AgentActionContext>(services).ActionId;
+        if (string.IsNullOrWhiteSpace(actionId)) throw new InvalidOperationException("A delegated conversation requires an action receipt.");
+        return "action:" + actionId;
+    }
 
     private static async Task<object?> CreateCampaignAsync(IServiceProvider services, CreateCampaignRequest request, CancellationToken ct)
     {

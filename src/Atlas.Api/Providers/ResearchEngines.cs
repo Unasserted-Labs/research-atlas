@@ -103,6 +103,7 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
         chatClient.InputTokenBudget = input.InputTokenBudget;
         chatClient.ModelContextTokens = input.ModelContextTokens;
         chatClient.OutputReserveTokens = input.OutputReserveTokens;
+        chatClient.Progress = input.Progress;
         var agent = chatClient.AsAIAgent(
             instructions: """
                 You are Research Atlas's conversational research assistant. Answer the question directly and help the user understand, compare and explore approaches. Use saved research within the selected scope, local conversation and clearly labeled general knowledge. When web_search is available, use it when current facts, specific implementations, unfamiliar technical details or source attribution need checking. A useful explanation can be answered without a search. Never claim to search unless a web_search tool actually ran. When it is unavailable, explain the limitation rather than inventing citations.
@@ -131,11 +132,13 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
                 """, name: "AtlasScopedAssistant");
         var payload = JsonSerializer.Serialize(new { UnifiedChat = input.Unified, ConversationMode = input.Mode, UserQuestion = input.Question, WorkspaceInstructions = input.Instructions, ScopedEvidence = input.Context, Conversation = input.History }, PromptJson);
         var response = await agent.RunAsync(payload, cancellationToken: ct);
+        if (input.Progress is not null)
+            await input.Progress(new("activity", chatClient.ModelRequests, "Checking answer and sources"), ct);
         ChatOutput output;
         try { output = JsonSerializer.Deserialize<ChatOutput>(response.Text, JsonOptions) ?? throw new JsonException(); }
-        catch (JsonException) { throw new ProviderException("The model did not return a usable scoped answer. Please try again."); }
+        catch (JsonException) { throw new ProviderException("[structuredParsing] The model did not return a usable scoped answer. Please try again."); }
         if (string.IsNullOrWhiteSpace(output.Content) || output.Content.Length > 50_000)
-            throw new ProviderException("The model's scoped answer was empty or exceeded the size limit.");
+            throw new ProviderException("[answerValidation] The model's scoped answer was empty or exceeded the size limit.");
         var ids = (input.AllowedSourceIds ?? Regex.Matches(input.Context, @"SOURCE \[([^\]]+)\]").Select(m => m.Groups[1].Value).ToArray()).ToHashSet(StringComparer.Ordinal);
         if (input.Knowledge is not null) ids.UnionWith(input.Knowledge.AllowedSourceIds);
         return output with

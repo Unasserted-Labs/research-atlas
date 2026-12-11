@@ -718,11 +718,15 @@ public sealed class ProviderTests
                 new { type = "response.completed", response = new { output = searchEnabled ? new object[] { search } : [], usage = new { input_tokens = 100, output_tokens = 20 } } });
         });
         var engine = new ResearchEngine(selection, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)), global);
+        var progress = new List<ChatProgress>();
         var answer = await engine.ChatAsync(new("What approaches can preserve citations?", "", "NODE [topic] Sources", [], "ask")
-        { Unified = true, AllowedNodeIds = ["topic"], AllowedSourceIds = [] }, default);
+        { Unified = true, AllowedNodeIds = ["topic"], AllowedSourceIds = [], Progress = (update, _) => { progress.Add(update); return Task.CompletedTask; } }, default);
         Assert.NotNull(answer.Discovery); Assert.Equal(searchEnabled ? 1 : 0, answer.Discovery.Sources.Count);
         Assert.Equal(searchEnabled ? "webSupported" : "generalExplanation", answer.Discovery.Concepts[0].EvidenceKind);
         Assert.Equal(searchEnabled ? 1 : 0, answer.Usage!.SearchCalls); Assert.Empty(answer.Proposals!); Assert.Null(answer.ResearchAction);
+        Assert.Equal(answer.Content, progress.Last(p => p.Kind == "content").Text);
+        Assert.Single(progress, p => p.Kind == "invocation" && p.Outcome == "completed");
+        Assert.Contains(progress, p => p.Kind == "activity" && p.Text == "Checking answer and sources");
     }
 
     private static HttpResponseMessage Sse(params object[] events) => new(HttpStatusCode.OK)

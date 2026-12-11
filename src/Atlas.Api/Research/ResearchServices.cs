@@ -18,7 +18,15 @@ public sealed class ResearchLimits(IConfiguration configuration, Atlas.Api.Setti
 {
     public int Concurrency => settings?.Current.Research.ConcurrentAgents ?? Math.Clamp(configuration.GetValue("Research:Concurrency", 2), 1, 8);
     public event Action? Changed { add { if (settings is not null) settings.Changed += value; } remove { if (settings is not null) settings.Changed -= value; } }
-    public int TimeoutSeconds { get; } = Math.Clamp(configuration.GetValue("Research:TimeoutSeconds", 180), 10, 900);
+    // No response deadline by default. A positive value is an explicit owner ceiling;
+    // the old bundled 180-second setting is no longer supplied by the application.
+    public int? TimeoutSeconds { get; } = configuration.GetValue<int?>("Research:TimeoutSeconds") is > 0 and var seconds ? seconds : null;
+    public void ApplyTimeout(CancellationTokenSource cancellation, double? remainingSeconds = null)
+    {
+        var seconds = Math.Min(TimeoutSeconds ?? double.PositiveInfinity, remainingSeconds ?? double.PositiveInfinity);
+        if (double.IsPositiveInfinity(seconds) || seconds > 4_294_966) return;
+        cancellation.CancelAfter(TimeSpan.FromSeconds(Math.Max(0.001, seconds)));
+    }
     public int MaxDepth { get; } = Math.Clamp(configuration.GetValue("Research:MaxDepth", 8), 1, 20);
     public int MaxNodes { get; } = Math.Clamp(configuration.GetValue("Research:MaxNodes", 200), 2, 2000);
     public int MaxJobsPerTopic { get; } = Math.Clamp(configuration.GetValue("Research:MaxJobsPerTopic", 20), 1, 200);

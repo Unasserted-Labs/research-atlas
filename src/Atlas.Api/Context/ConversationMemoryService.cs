@@ -162,7 +162,7 @@ public sealed class ConversationMemoryService(AtlasDb db, WorkRuntime runtime, W
                 }
                 finally { runtime.Writes.Release(); }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(limits.TimeoutSeconds));
+                limits.ApplyTimeout(timeout);
                 using var automaticCancellation = automatic && global is not null ? new AutomaticMemoryCancellation(global, timeout) : null;
                 ConversationCompactionOutput output;
                 try
@@ -175,6 +175,7 @@ public sealed class ConversationMemoryService(AtlasDb db, WorkRuntime runtime, W
                 {
                     if (automatic && global?.Current.Memory.AutomaticCompaction != true)
                         throw AtlasProblem.Conflict("Automatic conversation memory was disabled in global Settings. The original transcript was retained.");
+                    if (!timeout.IsCancellationRequested) throw new AtlasProblem(502, "Conversation summary interrupted", "The provider interrupted conversation memory. The original transcript was retained.");
                     throw new AtlasProblem(504, "Conversation summary timed out", "The model did not finish within the configured time budget. The complete transcript was retained; no automatic retry was made.");
                 }
                 timeout.Token.ThrowIfCancellationRequested();

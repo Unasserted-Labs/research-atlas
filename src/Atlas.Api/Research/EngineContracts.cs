@@ -12,6 +12,10 @@ public record ResearchInput(string Title, string Question, string Instructions, 
     public int OutputReserveTokens { get; init; } = 8192;
 }
 public record ResearchUsage(long? InputTokens = null, long? OutputTokens = null, int? SearchCalls = null);
+/// <summary>Observed provider activity, a provisional readable answer snapshot, or invocation accounting.
+/// Content is not validated evidence until ChatAsync completes. Never contains raw reasoning or tool arguments.</summary>
+public record ChatProgress(string Kind, int Ordinal, string? Text = null, string? ResponseId = null,
+    ResearchUsage? Usage = null, string? Outcome = null);
 public record ResearchOutput(string Summary, IReadOnlyList<EvidenceSource> Sources, IReadOnlyList<EvidenceFinding> Findings, IReadOnlyList<SuggestedTopic> Proposals, ResearchUsage? Usage = null);
 public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History, string Mode = "research")
 {
@@ -24,6 +28,8 @@ public record ChatInput(string Question, string Instructions, string Context, IR
     public string[]? AllowedSourceIds { get; init; }
     public Context.ContextReport? Report { get; init; }
     public ReadOnlyKnowledgeSession? Knowledge { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<ChatProgress, CancellationToken, Task>? Progress { get; init; }
 }
 public record ChatTurn(string Role, string Content, Discovery.ConversationDiscovery? Discovery = null);
 public record ChatOutput(string Content, IReadOnlyList<string> CitedSourceIds, IReadOnlyList<SuggestedTopic>? Proposals = null,

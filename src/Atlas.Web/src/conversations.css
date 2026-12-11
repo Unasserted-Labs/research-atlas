@@ -121,3 +121,34 @@
   .discussion-actions { align-items:flex-start; }
   .discussion-actions > span { flex:1; }
 }
+
+/* A response belongs to the server; this surface observes its saved execution. */
+.conversation-execution { margin:18px 0 26px; padding:16px; border:1px solid var(--line); border-radius:9px; background:var(--bg); }
+.execution-heading { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:14px; }
+.execution-heading > strong { font-size:13px; }
+.execution-elapsed { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
+.execution-heading > button { margin-left:3px; }
+.execution-activity { display:flex; align-items:center; gap:7px; margin-top:12px; font-size:13px; line-height:1.6; color:var(--secondary-text); }
+.execution-activity > svg { flex-shrink:0; }
+.execution-navigation,.execution-quiet,.execution-connection { margin:10px 0 0; color:var(--muted); font-size:12px; line-height:1.7; }
+.execution-connection,.execution-quiet { color:var(--secondary-text); }
+.execution-partial { margin-top:18px; }
+.execution-partial > small { display:block; color:var(--muted); font-size:12px; margin-bottom:8px; }
+.execution-partial .message-body > :first-child { margin-top:0; }
+.conversation-attempts { margin-top:10px; }
+.execution-failure { border:1px solid var(--line); border-radius:8px; padding:12px; font-size:13px; line-height:1.6; background:var(--panel-raised); }
+.execution-failure strong { font-size:13px; }
+.execution-failure p { margin:5px 0 10px; color:var(--secondary-text); }
+.execution-history { margin-top:8px; font-size:12px; color:var(--muted); }
+.execution-history > summary,.execution-saved-partial > summary { cursor:pointer; width:fit-content; line-height:1.7; }
+.execution-history > ol { list-style:none; margin:8px 0 0; padding:0; }
+.execution-history > ol > li { padding:10px 0; border-top:1px solid var(--line-soft); }
+.execution-history-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:5px 10px; }
+.execution-history-heading strong { color:var(--secondary-text); font-weight:500; }
+.execution-history p { margin:5px 0; line-height:1.6; }
+.execution-history-error { color:var(--secondary-text); }
+.execution-reference { overflow-wrap:anywhere; }
+.execution-reference code { font-size:11px; }
+.execution-saved-partial { margin-top:8px; }
+.execution-saved-partial .message-body { border-left:2px solid var(--line); padding-left:12px; margin-top:8px; }
+@media(max-width:760px) { .conversation-execution { padding:12px; }.execution-heading > button { padding:5px 8px; }.execution-history-heading { display:block; }.execution-history-heading time { display:block; margin-top:4px; } }
