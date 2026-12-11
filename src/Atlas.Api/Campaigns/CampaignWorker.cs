@@ -13,6 +13,7 @@ public sealed class CampaignRuntime
     private readonly ConcurrentDictionary<string, (string Campaign, CancellationTokenSource Cancellation)> running = new();
     public void Register(string key, string campaignId, CancellationTokenSource cancellation) => running[key] = (campaignId, cancellation);
     public void Remove(string key) => running.TryRemove(key, out _);
+    public bool IsRunning(string campaignId) => running.Values.Any(v => v.Campaign == campaignId);
     public void Cancel(string campaignId)
     {
         foreach (var operation in running.Values.Where(v => v.Campaign == campaignId))
@@ -20,7 +21,8 @@ public sealed class CampaignRuntime
     }
 }
 
-internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds, string InvocationId, bool NewSavedEvidence = false, string? RetryId = null);
+internal record CampaignClaim(string CampaignId, int Version, string LeaseId, string? TaskId, double RemainingSeconds,
+    string InvocationId, string Provider, string Model, bool NewSavedEvidence = false, string? RetryId = null);
 
 public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runtime, CampaignRuntime campaignRuntime,
     ResearchLimits limits, ILogger<CampaignWorker> logger) : BackgroundService
@@ -98,8 +100,9 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     var activeNodes = await db.Nodes.Where(n => n.WorkspaceId == campaign.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
                     if (!conversation.ScopeNodeIds.SelectMany(id => ContextBuilder.Descendants(activeNodes, id)).Any(n => n.Id == campaign.ScopeNodeId))
                         throw AtlasProblem.Conflict("The originating conversation no longer includes this campaign's fixed knowledge scope. Restore its scope before resuming.");
-                    if (!engine.Info.Configured || campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model)
-                        throw AtlasProblem.Conflict("Reconnect the original campaign provider and model, then explicitly resume.");
+                    var selected = engine.Info;
+                    if (!selected.Configured || campaign.Provider != selected.Mode || campaign.Model != selected.Model)
+                        throw AtlasProblem.Conflict("The provider selection changed after this execution was accepted. Review the current provider and explicitly resume to continue with it; no call was silently switched.");
                     if (!CampaignApplication.HasBudget(campaign))
                     { await StopBudgetAsync(db, campaign, ct); continue; }
                     var tasks = await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == campaign.Version).OrderBy(t => t.CreatedAt).ToListAsync(ct);
@@ -137,7 +140,8 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                             CampaignAccountingLedger.Reserve(db, campaign, operationId, "investigation", "investigation", queued.Id, operationId);
                             Event(db, campaign, "taskRunning", $"Investigating within the approved area: {queued.Question}", area.Id, queued.Id);
                             await db.SaveChangesAsync(ct);
-                            return new(campaign.Id, campaign.Version, operationId, queued.Id, Remaining(campaign), operationId, RetryId: retry?.Id);
+                            return new(campaign.Id, campaign.Version, operationId, queued.Id, Remaining(campaign), operationId,
+                                campaign.Provider, campaign.Model, RetryId: retry?.Id);
                         }
                     }
                     if (tasks.Any(t => t.Status == "running")) { await db.SaveChangesAsync(ct); continue; }
@@ -166,7 +170,8 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                     if (retry is not null) { retry.Status = "reviewing"; retry.ReviewId = campaign.LeaseId; }
                     Event(db, campaign, campaign.Phase, campaign.Phase == "planning" ? "Reviewing existing knowledge before proposing research areas." : "Comparing completed work with the objective and deciding whether further research would help.");
                     await db.SaveChangesAsync(ct);
-                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign), invocation.Id, newSavedEvidence, retry?.Id);
+                    return new(campaign.Id, campaign.Version, campaign.LeaseId, null, Remaining(campaign), invocation.Id,
+                        campaign.Provider, campaign.Model, newSavedEvidence, retry?.Id);
                 }
                 catch (AtlasProblem problem)
                 {
@@ -199,8 +204,9 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             var campaign = await db.Set<ResearchCampaign>().AsNoTracking().SingleAsync(c => c.Id == claim.CampaignId, cancellation.Token);
             if (!await CurrentAsync(db, campaign, claim, cancellation.Token)) return;
             var engine = scope.ServiceProvider.GetRequiredService<IResearchEngine>();
-            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
-                throw AtlasProblem.Conflict("The campaign's provider changed before its call began. Reconnect the original provider and resume explicitly.");
+            var selected = engine.Info;
+            if (claim.Provider != selected.Mode || claim.Model != selected.Model || !selected.Configured)
+                throw AtlasProblem.Conflict("The selected provider changed before this accepted call began. Review the current selection and resume explicitly; this attempt did not switch models.");
             var workspace = await db.Workspaces.AsNoTracking().SingleAsync(w => w.Id == campaign.WorkspaceId, cancellation.Token);
             var policy = scope.ServiceProvider.GetRequiredService<ContextPolicy>();
             var profile = policy.RequireProfile(campaign.ContextProfile);
@@ -603,6 +609,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         Event(db, campaign, "budgetExhausted", campaign.Error); await db.SaveChangesAsync(ct);
     }
     private static bool Current(ResearchCampaign campaign, CampaignClaim claim) => campaign.Version == claim.Version
+        && campaign.Provider == claim.Provider && campaign.Model == claim.Model
         && campaign.Status is "running" or "queued" && (claim.TaskId is not null || campaign.LeaseId == claim.LeaseId);
     private static async Task<bool> CurrentAsync(AtlasDb db, ResearchCampaign campaign, CampaignClaim claim, CancellationToken ct)
     {

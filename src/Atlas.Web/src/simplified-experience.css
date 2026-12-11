@@ -154,3 +154,6 @@
 .agent-grant-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .agent-permission-editor { display: flex; flex-direction: column; gap: 16px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 .agent-full-control-note { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 1.65; }
+
+.agent-connection-location { display: flex; flex-direction: column; gap: 14px; }
+.agent-grant .agent-grant-location { overflow-wrap: anywhere; }

@@ -11,7 +11,8 @@ public static class CampaignAccountingLedger
     {
         var invocation = new CampaignInvocation { Id = invocationId ?? Guid.NewGuid().ToString(), CampaignId = campaign.Id,
             ObjectiveVersion = campaign.Version, OperationId = operationId, Operation = operation, Purpose = purpose,
-            TaskId = taskId, ReviewId = taskId is null ? operationId : null, ResearchEnabled = taskId is not null };
+            TaskId = taskId, ReviewId = taskId is null ? operationId : null, ResearchEnabled = taskId is not null,
+            Provider = campaign.Provider, Model = campaign.Model };
         db.Add(invocation); return invocation;
     }
 
@@ -21,8 +22,15 @@ public static class CampaignAccountingLedger
         if (invocation is null) return;
         if (observation.Outcome is not ("running" or "completed" or "failed" or "cancelled"))
             throw new InvalidOperationException("Unexpected provider invocation outcome.");
-        if (observation.Outcome == "running") { invocation.StartedAt ??= DateTime.UtcNow; invocation.Outcome = "running"; return; }
-        invocation.Outcome = observation.Outcome; invocation.CompletedAt = DateTime.UtcNow;
+        var stopped = invocation.Outcome is "cancelled" or "interrupted" or "failed";
+        if (observation.Outcome == "running")
+        {
+            if (!stopped) { invocation.StartedAt ??= DateTime.UtcNow; invocation.Outcome = "running"; }
+            return;
+        }
+        // A late provider receipt can report cost, but cannot reactivate a stopped
+        // operation or authorize its next context-lookup invocation.
+        if (!stopped) { invocation.Outcome = observation.Outcome; invocation.CompletedAt = DateTime.UtcNow; }
         invocation.ProviderResponseId = observation.ResponseId;
         if (observation.Usage?.InputTokens is >= 0) invocation.InputTokens = observation.Usage.InputTokens;
         if (observation.Usage?.OutputTokens is >= 0) invocation.OutputTokens = observation.Usage.OutputTokens;

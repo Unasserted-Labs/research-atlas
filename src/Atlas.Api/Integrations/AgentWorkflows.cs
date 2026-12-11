@@ -204,9 +204,10 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
                 Url = view.Text($"sources[{s.Id}].url", s.Url, 1000), s.Origin, s.RetrievedAt }), 8, 4000),
             SourceReferenceCount = c.CitedSourceIds.Length, SourceRecordsNotLoaded = Math.Max(0, c.CitedSourceIds.Length - sources.Count),
             PendingEvaluation = accepted.Count(r => r.EvaluatedAt is null),
-            Usage = CompactUsage(detail.Accounting), Policy = detail.Policy, NextAction = next,
+            Usage = CompactUsage(detail.Accounting), Policy = detail.Policy, ProviderSelection = detail.ProviderSelection,
+            ExecutionSelection = new { c.Provider, c.Model }, NextAction = next,
             Notice = "This is a compact recorded research brief. Atlas recommends research and experiments; the caller owns engineering decisions. A completed investigation can leave its question unresolved. Read the handoff and original evidence when detail matters; accepted external measurements remain unverified, and omitted reports are not inspected reports." };
-        return view.Finish(projection, new { CampaignId = c.Id, c.ConversationId, c.Status, c.Phase, ObjectiveVersion = c.Version,
+        return view.Finish(projection, new { CampaignId = c.Id, c.ConversationId, c.Status, c.Phase, ObjectiveVersion = c.Version, ProviderSelection = detail.ProviderSelection,
             PendingEvaluation = accepted.Count(r => r.EvaluatedAt is null), NextAction = next });
     }
 
@@ -267,6 +268,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
         var projection = new { CampaignId = detail.Campaign.Id, detail.Campaign.ConversationId,
             Objective = view.Text("objective", detail.Campaign.Objective, 1800), ObjectiveVersion = detail.Campaign.Version,
             detail.Campaign.Status, detail.Campaign.Phase, detail.Campaign.UpdatedAt, Usage = CompactUsage(detail.Accounting), Policy = detail.Policy,
+            ProviderSelection = detail.ProviderSelection, ExecutionSelection = new { detail.Campaign.Provider, detail.Campaign.Model },
             CurrentMilestone = CurrentMilestone(view, lifecycle),
             ResearchDecision = lifecycle.NextAction is null ? null : Decision(view, lifecycle.NextAction), Basis = Basis(view, detail), Handoff = Handoff(view, detail),
             PendingAreaCount = pending.Length,
@@ -278,7 +280,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
             PendingEvaluation = detail.EvidenceReceipts?.Count(r => r.AcceptedAt is not null && r.EvaluatedAt is null) ?? 0,
             Report = request.ReportId is null ? null : await ReportStateAsync(request.ReportId, ct), NextAction = Next(detail) };
         return view.Finish(projection, new { CampaignId = detail.Campaign.Id, detail.Campaign.Status, detail.Campaign.Phase,
-            ObjectiveVersion = detail.Campaign.Version, PendingAreaCount = pending.Length,
+            ObjectiveVersion = detail.Campaign.Version, PendingAreaCount = pending.Length, ProviderSelection = detail.ProviderSelection,
             PendingEvaluation = detail.EvidenceReceipts?.Count(r => r.AcceptedAt is not null && r.EvaluatedAt is null) ?? 0, NextAction = Next(detail) });
     }
 
@@ -346,8 +348,22 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
         usage.ModelCalls, usage.ResearchCalls, usage.ByPurpose, usage.UnknownLegacyCalls,
         usage.InputTokens, usage.OutputTokens, usage.ObservedSearchCalls, usage.UsageComplete,
         usage.ReceivedExperiments, usage.AcceptedExperiments, usage.EvaluatedExperiments, usage.AppliedExperiments,
-        Notice = "Research-enabled calls are included in model calls. External experiment execution is not an Atlas model call. Unknown provider usage is not zero."
+        RecentInvocationModels = usage.RecentInvocations.Take(8).Select(i => new { i.Id, i.Provider, i.Model, i.Purpose, i.Outcome, i.CreatedAt }).ToArray(),
+        InvocationModelsNotShown = Math.Max(0, usage.ModelCalls - Math.Min(8, usage.RecentInvocations.Count)),
+        Notice = "Research-enabled calls are included in model calls. External experiment execution is not an Atlas model call. Unknown provider usage is not zero. Invocation models describe recorded execution, not the current Settings selection; missing legacy provider/model provenance is unknown."
     };
+
+    private static string EvidenceMode(CampaignAccounting? usage)
+    {
+        // A campaign's latest selected model cannot relabel its earlier research.
+        // This summary is conservative when the recorded history is incomplete.
+        if (usage is null || usage.ModelCalls == 0 || usage.UnknownLegacyCalls > 0
+            || usage.RecentInvocations.Count < usage.ModelCalls
+            || usage.RecentInvocations.Any(i => string.IsNullOrEmpty(i.Provider) || string.IsNullOrEmpty(i.Model)))
+            return "unknownHistoricalProvenance";
+        var demo = usage.RecentInvocations.Count(i => i.Provider == "demo");
+        return demo == usage.RecentInvocations.Count ? "illustrativeDemo" : demo > 0 ? "mixedDemoAndProviderEvidence" : "recordedProviderEvidence";
+    }
 
     private static object Handoff(AgentWorkflowView view, CampaignDetail detail)
     {
@@ -378,8 +394,8 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
                 CompletedWithNewFindings = tasks.Count(t => t.Status == "completed" && t.FindingIds.Length > 0),
                 ReusedSavedEvidence = tasks.Count(t => t.Status == "completed" && t.FindingIds.Length == 0 && t.ReusedFindingIds.Length > 0),
                 Failed = tasks.Count(t => t.Status == "failed"), Cancelled = tasks.Count(t => t.Status == "cancelled"),
-                EvidenceMode = c.Provider == "demo" ? "illustrativeDemo" : "recordedProviderEvidence",
-                Notice = "These are saved task outcomes, not call counts or proof that a claim is correct. A completed investigation can still leave a question unresolved."
+                EvidenceMode = EvidenceMode(detail.Accounting),
+                Notice = "These are saved task outcomes, not call counts or proof that a claim is correct. A completed investigation can still leave a question unresolved. Evidence mode comes from recorded invocation history, never the latest model selection; inspect original source provenance when history is mixed or unknown."
             },
             LatestReview = review is null ? null : new { review.Id, review.Phase, review.Status, review.CompletedAt },
             Experiments = new
@@ -400,7 +416,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
                         Notice = "Inspect the failure, then explicitly authorize one attempt with a new stable idempotencyKey. Remaining call/time allowance is checked; other queued work stays untouched." }
             }), 4, 6000),
             RecentProviderFailures = view.Rows("handoff.recentProviderFailures", (detail.Accounting?.RecentInvocations ?? [])
-                .Where(i => i.Outcome is "failed" or "interrupted").Select(i => new { i.Id, i.Operation, i.TaskId, i.ReviewId, i.Outcome, i.ProviderResponseId }), 4, 1500),
+                .Where(i => i.Outcome is "failed" or "interrupted").Select(i => new { i.Id, i.Operation, i.TaskId, i.ReviewId, i.Outcome, i.ProviderResponseId, i.Provider, i.Model }), 4, 1500),
             RetryHistory = view.Rows("handoff.retryHistory", detail.Retries.OrderByDescending(r => r.CreatedAt).Select(r => new
             {
                 r.Id, r.ScopeId, r.TaskId, r.Status, r.PreviousStatus,

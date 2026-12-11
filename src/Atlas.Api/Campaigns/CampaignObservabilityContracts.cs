@@ -16,6 +16,10 @@ public sealed class CampaignInvocation
     public string? TaskId { get; set; }
     public string? ReviewId { get; set; }
     public bool ResearchEnabled { get; set; }
+    // The configured selection for this dispatch, never inferred from the campaign's
+    // latest selection. Null preserves unknown provenance in older installations.
+    public string? Provider { get; set; }
+    public string? Model { get; set; }
     public string Outcome { get; set; } = "reserved";
     public string? ProviderResponseId { get; set; }
     public long? InputTokens { get; set; }

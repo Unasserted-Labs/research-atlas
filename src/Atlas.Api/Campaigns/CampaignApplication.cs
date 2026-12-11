@@ -84,14 +84,15 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == workspace.Id && n.ArchivedAt == null).ToListAsync(ct);
         var allowed = conversation.ScopeNodeIds.SelectMany(scope => ContextBuilder.Descendants(nodes, scope)).Select(n => n.Id).ToHashSet();
         if (!allowed.Contains(node.Id)) throw AtlasProblem.Invalid("The campaign scope must belong to this conversation's selected knowledge scope.");
-        if (!engine.Info.Configured) throw AtlasProblem.Conflict("Connect the selected provider before starting research.");
+        var selectedProvider = engine.Info;
+        if (!selectedProvider.Configured) throw AtlasProblem.Conflict("Connect the selected provider before starting research.");
         if (await db.Set<ResearchCampaign>().CountAsync(c => c.WorkspaceId == workspace.Id && (c.Status == "queued" || c.Status == "running" || c.Status == "awaitingApproval"), ct) >= 20)
             throw AtlasProblem.Conflict("Pause or finish an existing campaign before starting another one. At most 20 campaigns can be active in a workspace.");
         var campaign = new ResearchCampaign
         {
             WorkspaceId = workspace.Id, ConversationId = conversation.Id, ScopeNodeId = node.Id, Objective = objective,
             ContextProfile = conversation.ContextProfile,
-            Provider = engine.Info.Mode, Model = engine.Info.Model, RequestId = requestId, RequestFingerprint = fingerprint,
+            Provider = selectedProvider.Mode, Model = selectedProvider.Model, RequestId = requestId, RequestFingerprint = fingerprint,
             MaxModelCalls = budget.MaxModelCalls, MaxResearchCalls = budget.MaxResearchCalls,
             MaxTasks = budget.MaxTasks, MaxDurationMinutes = budget.MaxDurationMinutes
         };
@@ -145,12 +146,11 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             var task = eligible[0];
             if (task.NodeId != area.NodeId) throw AtlasProblem.Conflict("The failed investigation no longer matches its approved area.");
             await RequireCurrentNodeAsync(campaign, task.NodeId, ct);
-            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
-                throw AtlasProblem.Conflict("Reconnect this campaign's provider and model before retrying.");
             await CampaignExecutionPolicy.ApplyUnderGateAsync(db, campaign, globalSettings, ct);
             if (!HasBudget(campaign) || campaign.ResearchCallsUsed >= campaign.MaxResearchCalls
                 || campaign.ModelCallsUsed >= campaign.MaxModelCalls - 1)
                 throw AtlasProblem.Conflict("The remaining authorized allowance must cover one investigation and one review. Retry does not increase or reset the budget.");
+            await SelectCurrentProviderUnderGateAsync(campaign, ct);
 
             // Preserve the entire previous attempt before resetting only this logical task.
             // Research/model/time charges, task counts, approvals and sibling work stay cumulative.
@@ -231,11 +231,10 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             var title = InputRules.Text(request.Title, "Milestone title", 300);
             var question = InputRules.Text(request.Question, "Milestone question", 8000);
             var criteria = InputRules.Text(request.SuccessCriteria, "Milestone success criteria", 4000);
-            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
-                throw AtlasProblem.Conflict("Reconnect this campaign's provider before advancing its research milestone.");
             var current = await db.Set<CampaignMilestone>().Where(m => m.CampaignId == id && (m.Status == "active" || m.Status == "blocked")).ToListAsync(ct);
             if (current.Any(m => m.ObjectiveVersion == campaign.Version && m.Title == title && m.Question == question && m.SuccessCriteria == criteria))
                 return await DetailUnderGateAsync(campaign, ct);
+            await SelectCurrentProviderUnderGateAsync(campaign, ct);
             foreach (var previous in current) { previous.Status = "superseded"; previous.UpdatedAt = DateTime.UtcNow; }
             var milestone = new CampaignMilestone { CampaignId = id, ObjectiveVersion = campaign.Version, Title = title, Question = question, SuccessCriteria = criteria };
             db.Add(milestone); campaign.NoProgressRounds = 0; campaign.UpdatedAt = DateTime.UtcNow; campaign.CompletedAt = null;
@@ -295,6 +294,7 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             var profile = ContextPolicy.ProfileId(request.ContextProfile ?? (request.UseGlobalSettings ? contextPolicy.DefaultProfileId() : conversation.ContextProfile));
             RequireObjectiveFits(objective, workspace.Instructions, profile);
             if (objective == campaign.Objective) throw AtlasProblem.Invalid("The objective is unchanged. Update global Settings if needed, then Resume to keep its approved areas and research history.");
+            await SelectCurrentProviderUnderGateAsync(campaign, ct);
             if (campaign.Status == "running") campaign.UsageComplete = false;
             StopClock(campaign); campaign.LeaseId = null;
             await CancelRunningAsync(campaign, "The objective changed before this task finished.", ct, queued: true);
@@ -309,7 +309,11 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         }
         else
         {
-            if (campaign.Status is "queued" or "running" or "awaitingApproval") return campaign;
+            if (campaign.Status is "queued" or "running" or "awaitingApproval")
+            {
+                await SelectCurrentProviderUnderGateAsync(campaign, ct);
+                return campaign;
+            }
             if (await CampaignRetryLedger.ActiveAsync(db, id, ct) is { } selectedRetry
                 && !await db.Set<CampaignTask>().AnyAsync(t => t.Id == selectedRetry.TaskId && (t.Status == "queued" || t.Status == "completed"), ct))
                 throw AtlasProblem.Conflict("The selected retry failed or was interrupted before producing a result. Inspect its failure and explicitly retry that task; Resume will not replay it or run unrelated work.");
@@ -320,11 +324,10 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
                     ? "This objective is concluded. Submit new evidence to reassess it, or set the next milestone to extend the same goal. Redirect only when the overall objective changes."
                     : "This campaign is cancelled. Set an explicit new milestone or redirect it before starting more work.");
             if (!HasBudget(campaign)) throw AtlasProblem.Conflict("This research has reached its allowance. Review global Settings before resuming.");
-            if (campaign.Provider != engine.Info.Mode || campaign.Model != engine.Info.Model || !engine.Info.Configured)
-                throw AtlasProblem.Conflict("Reconnect the campaign's original provider and model before resuming it.");
             var selectedProfile = ContextPolicy.ProfileId(request.ContextProfile ?? campaign.ContextProfile);
             var workspace = await workspaces.RequireAsync(ct);
             RequireObjectiveFits(campaign.Objective, workspace.Instructions, selectedProfile);
+            await SelectCurrentProviderUnderGateAsync(campaign, ct);
             campaign.ContextProfile = selectedProfile;
             campaign.Status = "queued"; campaign.Phase = await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == id && t.ObjectiveVersion == campaign.Version && t.Status == "queued", ct) ? "researching" : "synthesizing";
             campaign.Error = null; campaign.CompletedAt = null;
@@ -368,6 +371,12 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             if (scope.Status == "approved") throw AtlasProblem.Conflict("This area is already authorized. Pause or cancel the campaign to stop its work.");
             if (request.MaxTasks is not null && (request.MaxTasks < 1 || request.MaxTasks > limits.TasksPerScope))
                 throw AtlasProblem.Invalid($"Authorize between 1 and {limits.TasksPerScope} tasks in this area.");
+            // A model may have changed while Atlas waited for area approval. This
+            // deliberate continuation adopts it; an already active batch stays fixed.
+            // Rejection and deferral remain available while disconnected; saving a
+            // review decision must not depend on being able to dispatch a model call.
+            var providerUnavailable = !engine.Info.Configured && request.Decision != "approve";
+            if (campaign.Status != "paused" && !providerUnavailable) await SelectCurrentProviderUnderGateAsync(campaign, ct);
             if (request.Decision == "approve")
             {
                 var node = await RequireCurrentNodeAsync(campaign, scope.NodeId, ct);
@@ -393,7 +402,18 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
             }
             else Event(campaign, status == "deferred" ? "scopeDeferred" : "scopeRejected", $"{(status == "deferred" ? "Saved for later" : "Rejected")}: {scope.Title}.", scope.Id);
             scope.Status = status; scope.DecidedAt = DateTime.UtcNow;
-            if (campaign.Status != "paused") { campaign.Status = "queued"; campaign.Phase = request.Decision == "approve" ? "researching" : "synthesizing"; }
+            if (campaign.Status != "paused")
+            {
+                campaign.Phase = request.Decision == "approve" ? "researching" : "synthesizing";
+                if (providerUnavailable)
+                {
+                    StopClock(campaign); campaign.Status = "paused"; campaign.LeaseId = null;
+                    campaign.Error = "The area decision was saved. Connect the current provider and explicitly resume when ready to continue research.";
+                    await CancelRunningAsync(campaign, campaign.Error, ct);
+                    Event(campaign, "paused", campaign.Error);
+                }
+                else campaign.Status = "queued";
+            }
             campaign.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             return await DetailUnderGateAsync(campaign, ct);
@@ -489,11 +509,15 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         var events = await db.Set<CampaignEvent>().AsNoTracking().Where(e => e.CampaignId == campaign.Id).OrderByDescending(e => e.CreatedAt).Take(200).OrderBy(e => e.CreatedAt).ToListAsync(ct);
         var reviews = await db.Set<CampaignReviewReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct);
         await CampaignLifecycleLedger.PopulateLineageAsync(db, reviews, ct);
+        var selected = engine.Info;
+        var canSelect = selected.Configured && !await HasActiveExecutionAsync(campaign, ct);
         return new(campaign,
             await db.Set<CampaignScope>().AsNoTracking().Where(s => s.CampaignId == campaign.Id).OrderBy(s => s.CreatedAt).ToListAsync(ct),
             await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id).OrderBy(t => t.CreatedAt).ToListAsync(ct), events,
             await db.Set<CampaignConversationLink>().AsNoTracking().Where(l => l.CampaignId == campaign.Id).ToListAsync(ct))
         {
+            ProviderSelection = new(selected.Mode, selected.Model, selected.Configured,
+                selected.Mode != campaign.Provider || selected.Model != campaign.Model, canSelect),
             Accounting = await CampaignAccountingLedger.ReadAsync(db, campaign, events.Count, ct), Policy = policy,
             EvidenceReceipts = await db.Set<CampaignEvidenceReceipt>().AsNoTracking().Where(r => r.CampaignId == campaign.Id).OrderByDescending(r => r.ReceivedAt).ToListAsync(ct),
             Reviews = reviews, Lifecycle = await CampaignLifecycleLedger.ReadAsync(db, campaign, ct),
@@ -506,6 +530,24 @@ public sealed class CampaignApplication(AtlasDb db, WorkspaceScope workspaces, W
         var nodes = await db.Nodes.Where(n => n.WorkspaceId == campaign.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
         return ContextBuilder.Descendants(nodes, campaign.ScopeNodeId).FirstOrDefault(n => n.Id == id) ?? throw AtlasProblem.Invalid("The research area no longer belongs to the campaign's active knowledge scope.");
     }
+
+    private async Task SelectCurrentProviderUnderGateAsync(ResearchCampaign campaign, CancellationToken ct)
+    {
+        var selected = engine.Info;
+        if (!selected.Configured)
+            throw AtlasProblem.Conflict("Connect the currently selected provider before continuing this campaign. Its saved research and remaining allowances are retained.");
+        if (campaign.Provider == selected.Mode && campaign.Model == selected.Model) return;
+        if (await HasActiveExecutionAsync(campaign, ct))
+            throw AtlasProblem.Conflict("Pause the campaign and wait for its current response to stop before continuing with another provider or model. Already accepted work keeps its original selection.");
+        var previousProvider = campaign.Provider; var previousModel = campaign.Model;
+        campaign.Provider = selected.Mode; campaign.Model = selected.Model;
+        campaign.UpdatedAt = DateTime.UtcNow;
+        Event(campaign, "providerChanged", $"The next explicitly requested execution uses {selected.Model} ({selected.Mode}); the previous selection was {previousModel} ({previousProvider}). Existing evidence, approvals and consumed allowances are retained. Historical invocations keep their recorded provider and model; missing legacy provenance remains unknown.");
+    }
+
+    private async Task<bool> HasActiveExecutionAsync(ResearchCampaign campaign, CancellationToken ct) =>
+        campaign.Status is "queued" or "running" || campaign.LeaseId is not null || campaigns.IsRunning(campaign.Id)
+        || await db.Set<CampaignTask>().AnyAsync(t => t.CampaignId == campaign.Id && t.Status == "running", ct);
     internal CampaignTask StageTask(ResearchCampaign campaign, CampaignScope scope, string question)
     {
         var task = new CampaignTask { CampaignId = campaign.Id, ScopeId = scope.Id, NodeId = scope.NodeId, ObjectiveVersion = campaign.Version,

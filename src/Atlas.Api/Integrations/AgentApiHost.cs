@@ -85,10 +85,7 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
                     if (!context.Response.HasStarted) await Results.Problem(statusCode: 500, title: "Agent request failed", detail: "The local request could not be completed. Inspect its status or retry with the same idempotency key.").ExecuteAsync(context);
                 }
             });
-            next.MapGet("/agent/v1/info", (HttpContext context) => new { Grant(context).ScopeNodeId, Grant(context).Name, Grant(context).Capabilities,
-                Notice = Grant(context).Capabilities.Contains("controlAtlas")
-                    ? "This connection has owner-delegated full Atlas control across workspaces. Use the action catalog to approve research, accept measurements, resume campaigns and manage research data and settings. Credential and grant administration remain owner-only."
-                    : "Only this grant's current subtree is accessible. Requests await review. The owner can enable Full Atlas control in Connections to delegate actions." });
+            next.MapGet("/agent/v1/info", (HttpContext context, CancellationToken token) => Operator(context).ConnectionAsync(Grant(context), token));
             next.MapGet("/agent/v1/actions", (string? action, string? category, HttpContext context, CancellationToken token) =>
                 Operator(context).ListAsync(Grant(context), token, action, category));
             next.MapPost("/agent/v1/actions", (AgentActionRequest body, HttpContext context, CancellationToken token) =>

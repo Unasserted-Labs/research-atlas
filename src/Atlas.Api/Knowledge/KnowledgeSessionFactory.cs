@@ -130,10 +130,12 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
     private static async Task<ResearchCampaign> RequireCampaignAsync(AtlasDb db, ResearchCampaign original, CampaignTask? task, CancellationToken ct)
     {
         var current = await db.Set<ResearchCampaign>().SingleOrDefaultAsync(c => c.Id == original.Id && c.WorkspaceId == original.WorkspaceId
-            && c.Version == original.Version && (c.Status == "running" || task != null && c.Status == "queued")
+            && c.Version == original.Version && c.Provider == original.Provider && c.Model == original.Model
+            && (c.Status == "running" || task != null && c.Status == "queued")
             && (task != null || c.LeaseId == original.LeaseId), ct)
             ?? throw AtlasProblem.Conflict("The campaign was paused, redirected or completed before this lookup.");
-        if (task is not null && !await db.Set<CampaignTask>().AnyAsync(t => t.Id == task.Id && t.CampaignId == current.Id && t.ObjectiveVersion == current.Version && t.Status == "running", ct))
+        if (task is not null && !await db.Set<CampaignTask>().AnyAsync(t => t.Id == task.Id && t.CampaignId == current.Id
+            && t.ObjectiveVersion == current.Version && t.Status == "running" && t.StartedAt == task.StartedAt, ct))
             throw AtlasProblem.Conflict("The research task is no longer active.");
         return current;
     }

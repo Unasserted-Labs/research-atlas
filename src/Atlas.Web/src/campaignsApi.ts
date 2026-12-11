@@ -33,7 +33,7 @@ export interface CampaignRetrySelection {
 }
 export interface CampaignEvent { id: string; campaignId: string; objectiveVersion: number; kind: string; summary: string; scopeId: string | null; taskId: string | null; createdAt: string }
 export interface CampaignInvocation {
-  id: string; purpose: string; operation: string; researchEnabled: boolean; outcome: string; taskId?: string | null; reviewId?: string | null;
+  id: string; purpose: string; operation: string; provider?: string | null; model?: string | null; researchEnabled: boolean; outcome: string; taskId?: string | null; reviewId?: string | null;
   inputTokens?: number | null; outputTokens?: number | null; observedSearchCalls?: number | null; createdAt: string; completedAt?: string | null;
 }
 export interface CampaignAccounting {
@@ -75,6 +75,7 @@ export interface CampaignLifecycle { milestones: CampaignMilestone[]; hypotheses
 export interface CampaignDetail {
   campaign: ResearchCampaign; scopes: CampaignScope[]; tasks: CampaignTask[]; events: CampaignEvent[];
   conversations?: { id: string; campaignId: string; conversationId: string; createdAt: string }[];
+  providerSelection?: { currentProvider: string; currentModel: string; configured: boolean; selectionChanged: boolean; canContinueWithCurrent: boolean };
   accounting?: CampaignAccounting; evidenceReceipts?: CampaignEvidenceReceipt[]; reviews?: CampaignReview[]; policy?: CampaignPolicy; lifecycle?: CampaignLifecycle; retries?: CampaignRetrySelection[];
 }
 export const defaultCampaignBudget: CampaignBudget = { maxModelCalls:12, maxResearchCalls:6, maxTasks:8, maxDurationMinutes:30 };
