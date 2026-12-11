@@ -525,7 +525,12 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             await CampaignAccountingLedger.StopOperationUnderGateAsync(db, claim.LeaseId, "failed", default);
             await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "cancelled", default);
             campaignRuntime.Cancel(campaign.Id);
-            foreach (var other in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync())
+            // The failed task is still "running" in the database until SaveChanges.
+            // EF identity resolution returns its tracked (already failed) instance.
+            // Exclude it by identity and respect the current tracked state.
+            foreach (var other in (await db.Set<CampaignTask>()
+                .Where(t => t.CampaignId == campaign.Id && t.Id != claim.TaskId && t.Status == "running")
+                .ToListAsync()).Where(t => t.Status == "running"))
             { other.Status = "cancelled"; other.CompletedAt = DateTime.UtcNow; other.Error = "The campaign stopped after another attempt failed."; }
             CampaignApplication.StopClock(campaign); campaign.Status = HasTime(campaign) ? "failed" : "budgetExhausted";
             campaign.Error = message; campaign.LeaseId = null; campaign.UpdatedAt = DateTime.UtcNow;
