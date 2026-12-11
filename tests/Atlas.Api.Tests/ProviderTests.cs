@@ -202,6 +202,108 @@ public sealed class ProviderTests
         finally { if (System.IO.Directory.Exists(path)) System.IO.Directory.Delete(path, true); }
     }
 
+    [Theory]
+    [InlineData("itemDone")]
+    [InlineData("textDone")]
+    [InlineData("webOnly")]
+    [InlineData("missingWebMetadata")]
+    [InlineData("badJson")]
+    [InlineData("unobservedSource")]
+    [InlineData("uncitedFinding")]
+    public async Task Approved_campaign_investigation_uses_real_transport_and_preserves_evidence_or_failure_stage(string scenario)
+    {
+        using var host = new CampaignHost(); using var owner = host.CreateClient(); var setup = await host.Setup(owner);
+        using var fixture = new AuthFixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        { ["Research:DataPath"] = fixture.Directory, ["OpenAI:ApiKey"] = "test-api-key" }).Build();
+        var settings = new ProviderSettings(config); settings.Update("openai", "test-model");
+        var dispatches = 0;
+        var handler = new StubHandler(async request =>
+        {
+            Interlocked.Increment(ref dispatches);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("auto", body.RootElement.GetProperty("tool_choice").GetString());
+            Assert.Contains(body.RootElement.GetProperty("tools").EnumerateArray(), t => t.GetProperty("type").GetString() == "web_search");
+            var web = new { type = "web_search_call", id = "search-1", action = new { type = "search", sources = new[] { new { url = "https://example.org/primary", title = "Primary source fixture" } } } };
+            var result = new ResearchOutput("A sourced result.",
+                [new("Reference", scenario == "unobservedSource" ? "https://example.org/not-returned" : "https://example.org/primary", "Paraphrase.")],
+                [new("Record identities survive renaming.", scenario == "uncitedFinding" ? [] : [0], "medium")], []);
+            var answer = scenario == "badJson" ? "not-json" : JsonSerializer.Serialize(result);
+            var events = new List<object> { new { type = "response.web_search_call.completed", item_id = "search-1" } };
+            if (scenario != "missingWebMetadata")
+                events.Add(new { type = "response.output_item.done", item = web });
+            if (scenario == "itemDone")
+                events.Add(new { type = "response.output_item.done", item = new { type = "message", id = "message-1",
+                    content = new[] { new { type = "output_text", text = answer } } } });
+            else if (scenario is not ("webOnly" or "missingWebMetadata"))
+                events.Add(new { type = "response.output_text.done", output_index = 1, content_index = 0, text = answer });
+            events.Add(new { type = "response.completed", response = new { id = "research-response", output = Array.Empty<object>(),
+                usage = new { input_tokens = 100L, output_tokens = 20L } } });
+            return Sse(events.ToArray());
+        });
+        var engine = new ResearchEngine(settings, fixture.Auth, config, new FixedClientFactory(new HttpClient(handler)));
+        host.Engine.ResearchHandler = engine.ResearchAsync;
+        host.Lead.Handler = (input, _) => Task.FromResult(input.Tasks.Any(t => t.Status == "completed")
+            ? new CampaignReview("concluded", "Review the completed investigation.", "Use durable record identifiers.", "",
+                input.Context.AllowedSourceIds, [], [], [], new ResearchUsage(30, 10, 0))
+                { IncludedTaskIds = input.Tasks.Where(t => t.Status == "completed").Select(t => t.Id).ToArray(), TaskLineageRecorded = true }
+            : new CampaignReview("continue", "Approve the focused source investigation.", "", "", [], [],
+                [new(input.Campaign.ScopeNodeId, false, "Evidence identity", "Check identity preservation.", "Which rule preserves identity?", "A source-backed decision.", "Only source identity.", ["Which rule preserves identity?"])], [],
+                new ResearchUsage(30, 10, 0)));
+        using var worker = host.Worker(); await worker.StartAsync(default);
+        try
+        {
+            var start = await owner.PostAsJsonAsync("/api/campaigns", new CreateCampaignRequest(setup.Conversation, setup.Root, "Research primary-source evidence about record identity."));
+            Assert.True(start.IsSuccessStatusCode, await start.Content.ReadAsStringAsync());
+            var id = (await start.Content.ReadFromJsonAsync<CampaignDetail>())!.Campaign.Id;
+            async Task<CampaignDetail> WaitFor(params string[] states)
+            {
+                for (var attempt = 0; attempt < 400; attempt++)
+                {
+                    var detail = (await owner.GetFromJsonAsync<CampaignDetail>($"/api/campaigns/{id}"))!;
+                    if (states.Contains(detail.Campaign.Status)) return detail;
+                    if (detail.Campaign.Status == "failed") throw new Exception(detail.Campaign.Error);
+                    await Task.Delay(25);
+                }
+                throw new TimeoutException("Expected campaign state: " + string.Join(", ", states));
+            }
+            var awaiting = await WaitFor("awaitingApproval");
+            var approval = await owner.PostAsJsonAsync($"/api/campaigns/{id}/scopes/{Assert.Single(awaiting.Scopes).Id}/decision", new CampaignScopeDecision("approve", 1));
+            Assert.True(approval.IsSuccessStatusCode, await approval.Content.ReadAsStringAsync());
+            var success = scenario is "itemDone" or "textDone";
+            var final = await WaitFor(success ? "concluded" : "failed");
+            Assert.Equal(1, dispatches);
+            Assert.Equal(1, final.Campaign.ResearchCallsUsed);
+            var task = Assert.Single(final.Tasks);
+            using var scope = host.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
+            var invocation = await db.Set<CampaignInvocation>().SingleAsync(i => i.TaskId == task.Id);
+            Assert.Equal("research-response", invocation.ProviderResponseId);
+            Assert.Equal(100L, invocation.InputTokens); Assert.Equal(20L, invocation.OutputTokens);
+            Assert.Equal(scenario == "missingWebMetadata" ? (int?)null : 1, invocation.ObservedSearchCalls);
+            if (success)
+            {
+                Assert.Equal("completed", task.Status); Assert.Equal("completed", invocation.Outcome);
+                Assert.Single(await db.Sources.ToListAsync());
+                var finding = Assert.Single(await db.Findings.ToListAsync());
+                Assert.NotEmpty(finding.SourceIds);
+                var review = final.Reviews.Single(r => r.FreshResearchPerformed == true);
+                Assert.Contains(task.Id, review.NewInvestigationTaskIds);
+                Assert.NotEmpty(final.Campaign.CitedSourceIds);
+            }
+            else
+            {
+                Assert.Equal("failed", task.Status);
+                var stage = scenario switch { "badJson" => "[structuredParsing]", "unobservedSource" or "uncitedFinding" => "[evidenceValidation]", _ => "[answerAssembly]" };
+                Assert.Contains(stage, task.Error!); Assert.Contains(stage, final.Campaign.Error!);
+                Assert.Equal(scenario is "webOnly" or "missingWebMetadata" ? "failed" : "completed", invocation.Outcome);
+                Assert.Equal(100L, task.InputTokens); Assert.Equal(20L, task.OutputTokens);
+                Assert.Empty(await db.Sources.ToListAsync()); Assert.Empty(await db.Findings.ToListAsync());
+                Assert.DoesNotContain(final.Reviews, r => r.FreshResearchPerformed == true);
+            }
+        }
+        finally { await worker.StopAsync(default); }
+    }
+
     [Fact]
     public async Task Real_Agent_Framework_path_uses_the_Responses_client_and_verified_evidence()
     {
@@ -216,6 +318,7 @@ public sealed class ProviderTests
             calls++;
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             Assert.Contains("Research Atlas researcher", body.RootElement.GetProperty("instructions").GetString());
+            Assert.Equal("auto", body.RootElement.GetProperty("tool_choice").GetString());
             Assert.Contains("Scoped context", body.RootElement.GetProperty("input")[0].GetProperty("content").GetString());
             var result = new ResearchOutput("A sourced summary", [new("A paper", "https://example.org/paper", "A paraphrase")],
                 [new("A supported observation", [0], "medium")], [new("A follow-up", "What remains unknown?", "A specific gap")]);

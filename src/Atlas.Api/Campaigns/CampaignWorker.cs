@@ -183,6 +183,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
         cancellation.CancelAfter(TimeSpan.FromSeconds(Math.Max(0.1, Math.Min(limits.TimeoutSeconds, claim.RemainingSeconds))));
         campaignRuntime.Register(claim.LeaseId, claim.CampaignId, cancellation);
         var acquired = false;
+        var stage = "claimPreparation";
         try
         {
             await runtime.Executions.WaitAsync(cancellation.Token); acquired = true;
@@ -225,10 +226,12 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 await PrepareReviewReceiptAsync(claim, campaign, tasks, packet, lifecycle.CurrentMilestoneId, cancellation.Token);
                 var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, null, context, cancellation.Token, claim.LeaseId, claim.InvocationId);
+                stage = "leadReview";
                 var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks)
                 { Knowledge = knowledge, AcceptedEvidence = packet, Lifecycle = lifecycle, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 context = context with { AllowedSourceIds = context.AllowedSourceIds.Concat(knowledge.AllowedSourceIds).Distinct().ToArray(), Truncated = context.Truncated || knowledge.Notices.Count > 0 };
+                stage = "reviewPersistence";
                 await CompleteReviewAsync(claim, review, context, packet, knowledge.FullyReadFindingIds, lifecycle.CurrentMilestoneId, cancellation.Token);
             }
             else
@@ -244,20 +247,23 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 var context = await scope.ServiceProvider.GetRequiredService<ContextBuilder>().BuildForScopesAsync([task.NodeId], task.Question, cancellation.Token,
                     characterBudget: EvidenceBudget(question, instructions));
                 var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, task, context, cancellation.Token, claim.LeaseId, claim.InvocationId);
+                stage = "investigator";
                 var output = await engine.ResearchAsync(new(task.Title, question, instructions, context.Text)
                 { Knowledge = knowledge, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
+                stage = "findingPersistence";
                 await CompleteTaskAsync(claim, output, context, cancellation.Token);
             }
         }
         catch (OperationCanceledException)
         {
-            await FailAsync(claim, stoppingToken.IsCancellationRequested ? "The application stopped during this attempt. Resume explicitly after reviewing saved work." : "This attempt was cancelled or exceeded its time allowance. No automatic retry was made.");
+            await FailAsync(claim, "[cancelledOrTimeout] " + (stoppingToken.IsCancellationRequested ? "The application stopped during this attempt. Resume explicitly after reviewing saved work." : "This attempt was cancelled or exceeded its time allowance. No automatic retry was made."));
         }
         catch (Exception error)
         {
-            logger.LogWarning("Campaign {CampaignId} attempt failed with {ExceptionType}; provider content omitted", claim.CampaignId, error.GetType().Name);
-            await FailAsync(claim, error is AtlasProblem problem ? problem.Message : "This research attempt could not finish. Review the provider connection and explicitly resume.");
+            logger.LogWarning("Campaign {CampaignId} attempt failed at {Stage} with {ExceptionType}; provider content omitted", claim.CampaignId, stage, error.GetType().Name);
+            var message = error is AtlasProblem problem ? problem.Message : "This research attempt could not finish. Review the recorded stage before explicitly resuming.";
+            await FailAsync(claim, message.StartsWith("[", StringComparison.Ordinal) ? message : $"[{stage}] {message}");
         }
         finally
         {
@@ -504,15 +510,27 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
             if (campaign is null) return;
             if (!Current(campaign, claim))
             { await CampaignAccountingLedger.StopOperationUnderGateAsync(db, claim.LeaseId, "cancelled", default); await db.SaveChangesAsync(); return; }
-            await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "failed", default);
             if (claim.TaskId is not null)
             {
                 var task = await db.Set<CampaignTask>().SingleAsync(t => t.Id == claim.TaskId);
                 if (task.Status != "running") return;
                 task.Status = "failed"; task.CompletedAt = DateTime.UtcNow; task.Error = message;
+                var usage = await db.Set<CampaignInvocation>().AsNoTracking().Where(i => i.OperationId == claim.LeaseId).ToListAsync();
+                task.InputTokens = usage.Count > 0 && usage.All(i => i.InputTokens.HasValue) ? usage.Sum(i => i.InputTokens!.Value) : null;
+                task.OutputTokens = usage.Count > 0 && usage.All(i => i.OutputTokens.HasValue) ? usage.Sum(i => i.OutputTokens!.Value) : null;
+                task.ObservedSearchCalls = usage.Count > 0 && usage.All(i => i.ObservedSearchCalls.HasValue) ? usage.Sum(i => i.ObservedSearchCalls!.Value) : null;
             }
+            // Fail the offending operation, not every concurrent reservation.
+            // Other running tasks are cancelled by the campaign's fail-fast policy.
+            await CampaignAccountingLedger.StopOperationUnderGateAsync(db, claim.LeaseId, "failed", default);
+            await CampaignAccountingLedger.StopOpenUnderGateAsync(db, campaign.Id, "cancelled", default);
             campaignRuntime.Cancel(campaign.Id);
-            foreach (var other in await db.Set<CampaignTask>().Where(t => t.CampaignId == campaign.Id && t.Status == "running").ToListAsync())
+            // The failed task is still "running" in the database until SaveChanges.
+            // EF identity resolution returns its tracked (already failed) instance.
+            // Exclude it by identity and respect the current tracked state.
+            foreach (var other in (await db.Set<CampaignTask>()
+                .Where(t => t.CampaignId == campaign.Id && t.Id != claim.TaskId && t.Status == "running")
+                .ToListAsync()).Where(t => t.Status == "running"))
             { other.Status = "cancelled"; other.CompletedAt = DateTime.UtcNow; other.Error = "The campaign stopped after another attempt failed."; }
             CampaignApplication.StopClock(campaign); campaign.Status = HasTime(campaign) ? "failed" : "budgetExhausted";
             campaign.Error = message; campaign.LeaseId = null; campaign.UpdatedAt = DateTime.UtcNow;

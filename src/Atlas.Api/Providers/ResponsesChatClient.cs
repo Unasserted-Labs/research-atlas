@@ -43,9 +43,6 @@ public sealed class ResponsesChatClient : IChatClient
     }
 
     public ReadOnlyKnowledgeSession? ReadTools { get; set; }
-    // Research investigations require observed web evidence. Ordinary discovery
-    // merely makes search available, so explanations need no artificial tool call.
-    public bool RequireWebSearch { get; set; } = true;
     public int? InputTokenBudget { get; set; }
     public int? ModelContextTokens { get; set; }
     public int OutputReserveTokens { get; set; } = 8192;
@@ -87,7 +84,11 @@ public sealed class ResponsesChatClient : IChatClient
                         description = d.Description, parameters = d.Parameters, strict = true }).ToArray() });
             }
             if (tools.Count > 0) body["tools"] = tools;
-            if (_webSearch) body["tool_choice"] = RequireWebSearch && (_observed.Count == 0 || ReadTools is null) ? "required" : "auto";
+            // Hosted web search must be allowed to finish with a structured answer.
+            // A generic required tool choice can force another tool instead of that
+            // answer (and can select a local read rather than web search).
+            // ResearchEngine separately requires observed source-backed findings.
+            if (_webSearch) body["tool_choice"] = "auto";
             else if (ReadTools is not null && ordinal == maximum - 1) body["tool_choice"] = "none";
             var include = new List<string>();
             if (_webSearch) include.Add("web_search_call.action.sources");
@@ -113,16 +114,27 @@ public sealed class ResponsesChatClient : IChatClient
                     await ReadTools.ObserveInvocationAsync(new(ModelRequests, error is OperationCanceledException ? "cancelled" : "failed", responseUsage), CancellationToken.None);
                 throw;
             }
+            var calls = result.Items.Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call").ToArray();
+            string? failure = result.Refused
+                ? "[answerAssembly] The provider returned a refusal instead of a usable answer."
+                : calls.Length == 0 && string.IsNullOrWhiteSpace(result.Text)
+                    ? "[answerAssembly] The provider completed without a usable answer."
+                    : calls.Length > 0 && (ReadTools is null || ordinal >= maximum - 1 || calls.Length > 12)
+                        ? "[localLookup] The model exceeded the bounded local-lookup workflow."
+                        : null;
+            if (failure is not null)
+            {
+                // A terminal provider event alone does not make the invocation usable.
+                // Keep its response identity and actual usage, without retaining raw output.
+                if (ReadTools is not null)
+                    await ReadTools.ObserveInvocationAsync(new(ModelRequests, "failed", result.Usage, result.Id), CancellationToken.None);
+                var searchCount = result.Usage.SearchCalls?.ToString() ?? "unknown";
+                throw new ProviderException($"{failure} Web enabled: {_webSearch}; output items: {result.Items.Length}; web lifecycle events: {result.WebEvents}; observed search calls: {searchCount}; observed sources across this request: {_observed.Count}. No partial findings were stored or automatic retry made.");
+            }
             if (ReadTools is not null)
                 await ReadTools.ObserveInvocationAsync(new(ModelRequests, "completed", result.Usage, result.Id), CancellationToken.None);
-            var calls = result.Items.Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "function_call").ToArray();
             if (calls.Length == 0)
-            {
-                if (string.IsNullOrWhiteSpace(result.Text)) throw new ProviderException("The model completed without a usable answer. No research findings were stored.");
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, result.Text)) { ResponseId = result.Id, ModelId = _model };
-            }
-            if (ReadTools is null || ordinal >= maximum - 1 || calls.Length > 12)
-                throw new ProviderException("The model exceeded the bounded local-lookup workflow. No automatic retry was made.");
             // Stateless continuation replays every completed item, including encrypted reasoning,
             // tool calls, and any message items. Never use previous_response_id with plan credentials.
             input.AddRange(result.Items.Select(i => (object)i));
@@ -132,16 +144,16 @@ public sealed class ResponsesChatClient : IChatClient
                     !call.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
                     !call.TryGetProperty("arguments", out var arguments) || arguments.ValueKind != JsonValueKind.String ||
                     arguments.GetString()!.Length > 16000)
-                    throw new ProviderException("The model returned an invalid local read request.");
+                    throw new ProviderException("[localLookup] The model returned an invalid local read request.");
                 var toolName = name.GetString()!;
                 if (call.TryGetProperty("namespace", out var ns) && ns.ValueKind != JsonValueKind.Null && ns.GetString() != "atlas_knowledge")
-                    throw new ProviderException("The model requested an unrecognized tool namespace.");
+                    throw new ProviderException("[localLookup] The model requested an unrecognized tool namespace.");
                 if (toolName.StartsWith("atlas_knowledge.", StringComparison.Ordinal)) toolName = toolName["atlas_knowledge.".Length..];
                 string output;
                 try
                 {
                     using var args = JsonDocument.Parse(arguments.GetString()!);
-                    output = await ReadTools.ExecuteAsync(toolName, args.RootElement, cancellationToken);
+                    output = await ReadTools!.ExecuteAsync(toolName, args.RootElement, cancellationToken);
                 }
                 catch (JsonException) { output = "{\"error\":\"Invalid local read arguments. No operation was executed.\"}"; }
                 input.Add(new { type = "function_call_output", call_id = callId.GetString(), output });
@@ -152,7 +164,23 @@ public sealed class ResponsesChatClient : IChatClient
         throw new ProviderException("The bounded model workflow ended without a usable answer.");
     }
 
-    private sealed record StreamResult(string Text, string? Id, JsonElement[] Items, ResearchUsage Usage);
+    private sealed record StreamResult(string Text, string? Id, JsonElement[] Items, ResearchUsage Usage, bool Refused, int WebEvents);
+
+    private static string ExtractMessageText(IEnumerable<JsonElement> items)
+    {
+        var answer = new StringBuilder();
+        foreach (var item in items)
+            if (item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+                foreach (var part in content.EnumerateArray())
+                    if (part.TryGetProperty("type", out var type) && type.GetString() == "output_text"
+                        && part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String)
+                        answer.Append(text.GetString());
+        return answer.ToString();
+    }
+
+    private static bool ContainsRefusal(IEnumerable<JsonElement> items) =>
+        items.Any(item => item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array
+            && content.EnumerateArray().Any(part => part.TryGetProperty("type", out var type) && type.GetString() == "refusal"));
 
     private async Task<StreamResult> SendResponseAsync(string serialized, CancellationToken cancellationToken)
     {
@@ -160,12 +188,22 @@ public sealed class ResponsesChatClient : IChatClient
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _credential(cancellationToken));
         request.Content = new StringContent(serialized, Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw await ReadErrorAsync(response, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await ReadErrorAsync(response, cancellationToken);
+            throw new ProviderException("[providerHttp] " + error.Message, error.StatusCode);
+        }
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream);
         var text = new StringBuilder();
         var eventData = new StringBuilder();
         var completedItems = new List<JsonElement>();
+        var completedText = new SortedDictionary<(int Output, int Content), string>();
+        var refused = false;
+        var webEvents = 0;
+        var webEventIds = new HashSet<string>(StringComparer.Ordinal);
+        var webMetadataIds = new HashSet<string>(StringComparer.Ordinal);
+        var webEventIdentityMissing = false;
         JsonElement[]? finalItems = null;
         var completed = false; var eventCount = 0; var totalBytes = 0;
         string? responseId = null;
@@ -173,6 +211,15 @@ public sealed class ResponsesChatClient : IChatClient
         var responseSearches = new HashSet<string>(StringComparer.Ordinal);
         var responseSearchesKnown = !_webSearch;
         var searchMetadataComplete = true;
+        void CollectItem(JsonElement output)
+        {
+            searchMetadataComplete &= CollectSources(output, responseSearches);
+            if (output.TryGetProperty("type", out var type) && type.GetString() == "web_search_call"
+                && output.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                && output.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.Object
+                && action.TryGetProperty("type", out var actionType) && actionType.ValueKind == JsonValueKind.String)
+                webMetadataIds.Add(id.GetString()!);
+        }
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
             totalBytes += line.Length;
@@ -190,14 +237,34 @@ public sealed class ResponsesChatClient : IChatClient
             using var eventJson = JsonDocument.Parse(payload);
             var item = eventJson.RootElement;
             if (!item.TryGetProperty("type", out var type)) continue;
-            switch (type.GetString())
+            var eventType = type.GetString();
+            if (eventType?.StartsWith("response.web_search_call.", StringComparison.Ordinal) == true)
+            {
+                webEvents++;
+                if (item.TryGetProperty("item_id", out var webId) && webId.ValueKind == JsonValueKind.String)
+                    webEventIds.Add(webId.GetString()!);
+                else webEventIdentityMissing = true;
+            }
+            switch (eventType)
             {
                 case "response.output_text.delta":
                     if (item.TryGetProperty("delta", out var delta)) text.Append(delta.GetString());
                     if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
                     break;
+                case "response.output_text.done":
+                    if (item.TryGetProperty("text", out var doneText) && doneText.ValueKind == JsonValueKind.String)
+                    {
+                        var outputIndex = item.TryGetProperty("output_index", out var oi) && oi.TryGetInt32(out var o) ? o : 0;
+                        var contentIndex = item.TryGetProperty("content_index", out var ci) && ci.TryGetInt32(out var c) ? c : 0;
+                        completedText[(outputIndex, contentIndex)] = doneText.GetString()!;
+                    }
+                    break;
+                case "response.refusal.delta":
+                case "response.refusal.done":
+                    refused = true;
+                    break;
                 case "response.output_item.done":
-                    if (item.TryGetProperty("item", out var completedItem)) { searchMetadataComplete &= CollectSources(completedItem, responseSearches); completedItems.Add(completedItem.Clone()); }
+                    if (item.TryGetProperty("item", out var completedItem)) { CollectItem(completedItem); completedItems.Add(completedItem.Clone()); }
                     break;
                 case "response.completed":
                     if (item.TryGetProperty("response", out var finalResponse))
@@ -215,16 +282,13 @@ public sealed class ResponsesChatClient : IChatClient
                         {
                             responseSearchesKnown = true;
                             finalItems = output.EnumerateArray().Select(i => i.Clone()).ToArray();
-                            foreach (var outputItem in finalItems) searchMetadataComplete &= CollectSources(outputItem, responseSearches);
-                            if (text.Length == 0)
-                                foreach (var outputItem in finalItems)
-                                    if (outputItem.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
-                                        foreach (var part in content.EnumerateArray())
-                                            if (part.TryGetProperty("type", out var partType) && partType.GetString() == "output_text" && part.TryGetProperty("text", out var finalText))
-                                                text.Append(finalText.GetString());
+                            foreach (var outputItem in finalItems) CollectItem(outputItem);
                         }
                     }
                     else { inputUsageComplete = false; outputUsageComplete = false; }
+                    // Lifecycle events alone do not identify a search vs. open/find operation.
+                    // Do not turn omitted action metadata into a measured zero.
+                    searchMetadataComplete &= !webEventIdentityMissing && webEventIds.IsSubsetOf(webMetadataIds);
                     responseUsage = new(responseInput, responseOutput, responseSearchesKnown && searchMetadataComplete ? responseSearches.Count : null);
                     completed = true; break;
                 case "response.failed":
@@ -236,14 +300,23 @@ public sealed class ResponsesChatClient : IChatClient
                         long? outputCount = failedUsage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt64(out var oc) && oc >= 0 ? oc : null;
                         responseUsage = new(inputCount, outputCount, _webSearch ? null : 0);
                     }
-                    throw FromResponseError(item);
+                    var failure = FromResponseError(item);
+                    throw new ProviderException("[providerStream] " + failure.Message, failure.StatusCode);
             }
             if (completed) break;
         }
-        if (!completed) throw new ProviderException("The model stream ended before completion. No partial research was committed. Retry the job when ready.");
-        if (text.Length > 200_000) throw new ProviderException("The model answer exceeded the V0 size limit.");
+        if (!completed) throw new ProviderException("[providerStream] The model stream ended before completion. No partial research was committed. Retry the job when ready.");
+        // Prefer the canonical complete output over possibly partial deltas. Some
+        // responses deliver their message only through item.done or text.done.
+        // These are alternative representations of the same text, never append them.
+        var items = finalItems is { Length: > 0 } ? finalItems : completedItems.ToArray();
+        var answer = ExtractMessageText(items);
+        if (string.IsNullOrWhiteSpace(answer)) answer = ExtractMessageText(completedItems);
+        if (string.IsNullOrWhiteSpace(answer)) answer = string.Concat(completedText.Values);
+        if (string.IsNullOrWhiteSpace(answer)) answer = text.ToString();
+        if (answer.Length > 200_000) throw new ProviderException("[answerAssembly] The model answer exceeded the V0 size limit.");
         searchUsageComplete &= responseSearchesKnown && searchMetadataComplete;
-        return new(text.ToString(), responseId, finalItems ?? completedItems.ToArray(), responseUsage ?? new());
+        return new(answer, responseId, items, responseUsage ?? new(), refused || ContainsRefusal(items) || ContainsRefusal(completedItems), webEvents);
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

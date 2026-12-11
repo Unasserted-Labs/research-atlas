@@ -85,7 +85,7 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
             output = JsonSerializer.Deserialize<ResearchOutput>(response.Text, JsonOptions)
                 ?? throw new JsonException();
         }
-        catch (JsonException) { throw new ProviderException("The model did not return a valid structured research result. No partial findings were committed."); }
+        catch (JsonException) { throw new ProviderException("[structuredParsing] The model did not return a valid structured research result. No partial findings were committed."); }
         return ValidateEvidence(output, chatClient.ObservedSources) with { Usage = chatClient.Usage };
     }
 
@@ -97,7 +97,6 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
         if (selection.Mode == "demo") return DemoChat(input, ct);
         var webSearch = globalSettings?.Current.Conversation.WebSearch ?? true;
         using var chatClient = CreateClient(selection, ChatSchema, webSearch);
-        chatClient.RequireWebSearch = false;
         chatClient.ReadTools = input.Knowledge;
         chatClient.InputTokenBudget = input.InputTokenBudget;
         chatClient.ModelContextTokens = input.ModelContextTokens;
@@ -207,11 +206,11 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
         }
         catch (HttpRequestException)
         {
-            throw new AtlasProblem(502, "Model provider unavailable", "The connection to OpenAI failed. No automatic model retry or billing fallback was made.");
+            throw new AtlasProblem(502, "Model provider unavailable", "[providerConnection] The connection to OpenAI failed. No automatic model retry or billing fallback was made.");
         }
         catch (JsonException)
         {
-            throw new AtlasProblem(502, "Invalid model response", "The model returned an invalid response. No partial research was committed.");
+            throw new AtlasProblem(502, "Invalid model response", "[providerStream] The model returned an invalid response. No partial research was committed.");
         }
     }
 
@@ -231,7 +230,7 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
     {
         if (string.IsNullOrWhiteSpace(output.Summary) || output.Summary.Length > 20_000 ||
             output.Sources is null || output.Findings is null || output.Proposals is null)
-            throw new ProviderException("The structured result was incomplete or exceeded the size limit.");
+            throw new ProviderException("[structuredParsing] The structured result was incomplete or exceeded the size limit.");
         var sources = new List<EvidenceSource>();
         var indexMap = new Dictionary<int, int>();
         for (var i = 0; i < Math.Min(output.Sources.Count, 12); i++)
@@ -247,7 +246,7 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
                 "Researcher's paraphrase: " + (source.Excerpt ?? "")));
         }
         if (sources.Count == 0)
-            throw new ProviderException("No cited sources matched the web-search evidence returned by OpenAI. Unverified model URLs were not saved as research evidence.");
+            throw new ProviderException("[evidenceValidation] No cited sources matched the web-search evidence returned by OpenAI. Unverified model URLs were not saved as research evidence.");
         var findings = output.Findings.Take(12)
             .Where(x => !string.IsNullOrWhiteSpace(x.Text) && x.Text.Length <= 8000)
             .Select(x =>
@@ -256,7 +255,8 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
                 return new EvidenceFinding(mapped.Length == 0 ? "Unverified inference: " + x.Text : x.Text, mapped,
                     mapped.Length == 0 || x.Confidence is not ("high" or "medium" or "low") ? "low" : x.Confidence);
             }).ToArray();
-        if (findings.Length == 0) throw new ProviderException("The model returned no usable findings. No partial research was committed.");
+        if (!findings.Any(f => f.SourceIndexes.Length > 0))
+            throw new ProviderException("[evidenceValidation] The model returned no usable source-backed findings. No partial research was committed.");
         var proposals = ValidateProposals(output.Proposals);
         return new(output.Summary, sources, findings, proposals);
     }
