@@ -74,9 +74,14 @@ test('retry one eligible investigation and retain its earlier failure while othe
   await expect(selected).toContainText(task.error);
   await expect(selected).toContainText('leaves other investigations stopped');
   for (const excluded of [completed, previousObjective, neverStarted, unapproved, queuedSibling]) {
-    await expect(card.locator(`[data-task-id="${excluded.id}"]`).getByRole('button', { name: 'Retry this investigation', exact: true })).toHaveCount(0);
+    const investigation = card.locator(`[data-task-id="${excluded.id}"]`);
+    await investigation.locator(':scope > summary').click();
+    await expect(investigation).toHaveAttribute('open', '');
+    await expect(investigation.getByRole('button', { name: 'Retry this investigation', exact: true })).toHaveCount(0);
   }
-  await expect(card.locator(`[data-task-id="${interrupted.id}"]`).getByRole('button', { name: 'Retry this investigation', exact: true })).toHaveCount(1);
+  const interruptedInvestigation = card.locator(`[data-task-id="${interrupted.id}"]`);
+  await interruptedInvestigation.locator(':scope > summary').click();
+  await expect(interruptedInvestigation.getByRole('button', { name: 'Retry this investigation', exact: true })).toBeVisible();
   await selected.getByRole('button', { name: 'Retry this investigation', exact: true }).click();
   await expect.poll(() => submitted).toEqual({ expectedVersion: fixture.campaign.version, scopeId: task.scopeId, taskId: task.id });
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -105,6 +110,10 @@ test('retry one eligible investigation and retain its earlier failure while othe
   fixture.campaign.status = 'cancelled';
   await page.reload();
   await card.getByRole('button', { name: 'Show what Atlas did', exact: true }).click();
+  for (const investigation of await card.locator('.campaign-task').all()) {
+    await investigation.locator(':scope > summary').click();
+    await expect(investigation).toHaveAttribute('open', '');
+  }
   await expect(card.getByRole('button', { name: 'Retry this investigation', exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });

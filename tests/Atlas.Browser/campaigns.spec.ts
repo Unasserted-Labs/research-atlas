@@ -127,7 +127,9 @@ test('pause a campaign, save its limits, redirect with renewed approvals, and ca
   await page.getByLabel('Revised research objective',{exact:true}).fill('Establish minimum source-verification criteria for a literature assistant.');
   await page.getByRole('dialog').getByRole('button',{name:'Change direction',exact:true}).click();
   await expect.poll(async()=>(await detail()).campaign.status,{timeout:15000}).toBe('awaitingApproval');
-  const redirected=await detail();expect(redirected.campaign.version).toBe(2);expect(redirected.campaign.maxModelCalls).toBe(120);
+  const redirected=await detail();expect(redirected.campaign.version).toBe(2);
+  // Raising the global ceiling does not enlarge this campaign's explicitly authorized allowance.
+  expect(redirected.campaign).toMatchObject({maxModelCalls:8,maxResearchCalls:4,maxTasks:4,maxDurationMinutes:20});
   expect(redirected.scopes.some((scope:any)=>scope.status==='superseded')).toBeTruthy();
   await card.getByRole('button',{name:'Pause',exact:true}).click();
   await expect.poll(async()=>(await detail()).campaign.status).toBe('paused');
