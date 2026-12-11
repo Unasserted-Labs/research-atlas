@@ -95,7 +95,7 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   chats=await(await request.get('/api/conversations',{headers})).json();
   expect(chats.filter((item:any)=>item.parentConversationId===original.id)).toHaveLength(2);
   expect((await(await request.get('/api/state',{headers})).json()).nodes).toHaveLength(2);
-  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(10);
+  expect((await(await request.get('/api/export',{headers})).json()).formatVersion).toBe(11);
   await page.reload();
   await expect(page.getByRole('button',{name:'Back to parent chat',exact:true})).toBeVisible();
   if(process.env.ATLAS_SCREENSHOT_DIR){mkdirSync(process.env.ATLAS_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:resolve(process.env.ATLAS_SCREENSHOT_DIR,'v05-side-discussion.png'),animations:'disabled'});}

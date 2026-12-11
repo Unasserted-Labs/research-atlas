@@ -2,13 +2,13 @@
 
 ## Export one complete workspace
 
-Select a workspace and choose **Settings → Data → Export workspace**. `GET /api/export` returns a consistent format-7 JSON snapshot of that workspace, including archived research.
+Select a workspace and choose **Settings → Data → Export workspace**. `GET /api/export` returns a consistent format-11 JSON snapshot of that workspace, including archived research.
 
 The file contains workspace instructions, nodes/categories, findings, sources, proposals/jobs, conversations and messages/citations, original Markdown and plans, separate import instructions and revision history, research goals and goal/proposal associations, activity deliveries, exact new/reused run results, request reservations, semantic relations, evidence associations, structural history, and organization previews. It also includes objective-driven campaigns, area approvals, tasks, measured usage, campaign-linked conversations, and their history. Provider tokens, API keys, sign-in registration secrets, Data Protection keys, integration grants/token hashes, and pending external-agent request payloads are excluded. An opaque external request ID may remain as historical provenance; it cannot grant access. A research backup does not back up the separate model connection.
 
 External source records contain their stored URLs and excerpts/paraphrases, not complete web pages. Original imported Markdown is included verbatim with its hash.
 
-The backup preserves full chat attachments and hashes, context reports, historical context profiles, and compacted memories. Format 7 also preserves parent/child conversation relationships, shared-answer provenance, and research-action records. Maintained research-summary caches and installation-wide settings are excluded. Restored conversation memories remain invalid until regenerated from the remapped original transcript.
+The backup preserves full chat attachments and hashes, context reports, historical context profiles, and compacted memories. Format 7 also preserves parent/child conversation relationships, shared-answer provenance, and research-action records. Format 11 adds conversation response attempts, available partial drafts, failure details, and reported invocation usage. Maintained research-summary caches and installation-wide settings are excluded. Restored conversation memories remain invalid until regenerated from the remapped original transcript.
 
 The installation's **current global maintenance settings apply to the restored workspace**, just as they apply to other active workspaces. With automatic summaries enabled, Atlas can spend summary calls rebuilding its overviews; conversation memory can be rebuilt when a later chat needs it. This does not resume an investigation, execute a pending chat action, or import another installation's provider selection or operational permissions. Turn off maintenance in global Settings if you do not want it to run anywhere.
 
@@ -33,7 +33,9 @@ The file limit is **64 MiB of UTF-8 JSON**. Configured workspace node/depth limi
 | Format 4 | Also preserves independent conversations, selected knowledge scopes, proposal discussions, and typed chat references. |
 | Format 5 | Also preserves objective-driven campaigns, scope approvals, tasks and exact evidence IDs, usage, events, linked conversations, and typed campaign-area chat references. |
 | Format 6 | Also preserves original chat attachments, context profiles/reports, and conversation memories. Restored memory is invalid until regenerated. |
-| Format 7 | Current exports. Also preserves side-chat parent/branch-message references, shared-answer receipts, and structured chat research actions. Pending actions are dismissed on restore. Older Atlas versions reject this format instead of silently discarding the new records. |
+| Format 7 | Also preserves side-chat parent/branch-message references, shared-answer receipts, and structured chat research actions. Pending actions are dismissed on restore. |
+| Formats 8–10 | Supported. Preserve later discovery provenance, invocation accounting, evidence receipts, milestones, hypotheses, experiment specifications and results, decisions, and review lineage when included by the exporter. |
+| Format 11 | Current exports. Also preserves conversation response attempts, partial drafts, failures, invocation usage, and their message references. Restored queued/running attempts become interrupted; restoration never replays them. Older Atlas versions reject this format instead of silently discarding the new records. |
 
 Unsupported versions fail validation. Existing source/claim labels are preserved as supplied; restore does not retrieve URLs, verify findings, or promote imported notes to verified evidence.
 
@@ -43,7 +45,7 @@ Validation checks record IDs, ownership, rooted acyclic topic and conversation r
 
 ## Investigations never restart merely because they were restored
 
-Queued/running research or assessments, pending conversation replies, and queued/analyzing imports become failed reference records with an explanation. Start a new run or explicitly retry the preserved import when ready. Ordinary application startup may resume previously approved queued work in its existing database; backup restoration never does.
+Queued/running research or assessments and queued/analyzing imports become failed reference records with an explanation. Active conversation response attempts become interrupted, with their saved question, available draft, and usage retained. Older pending messages without an attempt record become failed. Start a new run or explicitly retry the preserved question or import when ready. Ordinary application startup may resume previously approved queued research work in its existing database; backup restoration never does. Conversation responses also become interrupted after an application restart and require an explicit retry. See [conversation recovery](conversational-reliability.md).
 
 Campaigns have stricter restart behavior: queued/running campaigns pause on application startup, and restored queued/running/awaiting-approval campaigns are paused as well. Interrupted tasks are marked failed; none is replayed automatically. Pending chat research actions become dismissed historical records, so opening or clicking an old restored message cannot silently execute its former pending instruction. Explicitly resume or request new work after reviewing the saved state. The export snapshots consumed active time so time spent in the backup file does not use the allowance. See [research campaigns](research-campaigns.md).
 
@@ -55,7 +57,7 @@ Format-2/3 reservations and immutable budget membership are remapped into the ne
 
 | Endpoint | Body/result |
 | --- | --- |
-| `GET /api/export` | Selected-workspace format-7 document; use `X-Atlas-Workspace` for ambiguous or archived selection |
+| `GET /api/export` | Selected-workspace format-11 document; use `X-Atlas-Workspace` for ambiguous or archived selection |
 | `POST /api/workspaces/restore/validate` | `{backup:<export object>,name?:"New name"}` → `{valid,formatVersion,workspaceName,counts,warnings}` |
 | `POST /api/workspaces/restore` | Same request → `{workspace,counts,warnings,remappedIds}` |
 
