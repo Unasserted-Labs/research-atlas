@@ -19,6 +19,8 @@ public sealed class ResearchCampaign
     public string PrototypeBrief { get; set; } = "";
     public string[] CitedSourceIds { get; set; } = [];
     public string[] OpenQuestions { get; set; } = [];
+    // Latest explicitly accepted execution selection; historical dispatches carry
+    // their own provider/model and are not relabelled when this changes.
     public string Provider { get; set; } = "";
     public string Model { get; set; } = "";
     public string? RequestId { get; set; }
@@ -125,6 +127,7 @@ public record CampaignScopeDecision(string Decision, int? MaxTasks = null);
 public record LinkCampaignConversation(string ConversationId);
 public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignScope> Scopes, IReadOnlyList<CampaignTask> Tasks, IReadOnlyList<CampaignEvent> Events, IReadOnlyList<CampaignConversationLink>? Conversations = null)
 {
+    public CampaignProviderSelection? ProviderSelection { get; init; }
     public CampaignAccounting? Accounting { get; init; }
     public CampaignPolicyDetail? Policy { get; init; }
     public IReadOnlyList<CampaignEvidenceReceipt> EvidenceReceipts { get; init; } = [];
@@ -132,6 +135,11 @@ public record CampaignDetail(ResearchCampaign Campaign, IReadOnlyList<CampaignSc
     public CampaignLifecycle? Lifecycle { get; init; }
     public IReadOnlyList<CampaignRetrySelection> Retries { get; init; } = [];
 }
+
+// Readiness describes provider selection only. Existing status, evidence, scope and
+// cumulative allowance checks still decide whether a particular action is allowed.
+public record CampaignProviderSelection(string CurrentProvider, string CurrentModel, bool Configured,
+    bool SelectionChanged, bool CanContinueWithCurrent);
 
 public record ProposedCampaignScope(string NodeId, bool CreateTopic, string Title, string Description, string Question,
     string ExpectedOutcome, string Boundaries, IReadOnlyList<string> TaskQuestions);

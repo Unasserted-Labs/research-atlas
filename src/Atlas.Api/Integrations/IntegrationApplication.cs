@@ -22,9 +22,14 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
     }
     public async Task<IReadOnlyList<GrantSummary>> ListGrantsAsync(CancellationToken ct)
     {
-        var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
-        return (await db.Set<IntegrationGrant>().AsNoTracking().Where(g => g.WorkspaceId == workspace.Id)
-            .OrderByDescending(g => g.CreatedAt).ToListAsync(ct)).Select(GrantTokens.Summary).ToArray();
+        // Connections belong to the installation, including restricted connections.
+        // The workspace anchor controls tool defaults or delegated scope, not owner management.
+        var grants = await db.Set<IntegrationGrant>().AsNoTracking().OrderByDescending(g => g.CreatedAt).ToListAsync(ct);
+        var workspaceIds = grants.Select(g => g.WorkspaceId).Distinct().ToArray();
+        var nodeIds = grants.Select(g => g.ScopeNodeId).Distinct().ToArray();
+        var workspaces = await db.Workspaces.AsNoTracking().Where(w => workspaceIds.Contains(w.Id)).ToDictionaryAsync(w => w.Id, ct);
+        var nodes = await db.Nodes.AsNoTracking().Where(n => nodeIds.Contains(n.Id)).ToDictionaryAsync(n => n.Id, ct);
+        return grants.Select(g => Describe(g, workspaces.GetValueOrDefault(g.WorkspaceId), nodes.GetValueOrDefault(g.ScopeNodeId))).ToArray();
     }
     public async Task<object> CreateGrantAsync(CreateGrantRequest request, CancellationToken ct)
     {
@@ -33,7 +38,7 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            var node = await workspaceScope.RequireNodeAsync(request.ScopeNodeId, ct);
+            var node = await RequireGrantNodeAsync(request.WorkspaceId, request.ScopeNodeId, ct);
             if (await db.Set<IntegrationGrant>().CountAsync(g => g.WorkspaceId == node.WorkspaceId && g.RevokedAt == null, ct) >= 50)
                 throw AtlasProblem.Conflict("Revoke an unused connection before creating more than 50 active connections in a workspace.");
             // Failure to bind cannot leave a persisted grant that the user never received.
@@ -43,7 +48,7 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
                 TokenHash = GrantTokens.Hash(token), Capabilities = capabilities };
             db.Set<IntegrationGrant>().Add(grant); await db.SaveChangesAsync(ct);
             var (command, arguments) = LocalAppHost.McpCommand();
-            return new { Grant = GrantTokens.Summary(grant), Token = token, Configuration = new
+            return new { Grant = await DescribeAsync(grant, ct), Token = token, Configuration = new
             {
                 McpServers = new { ResearchAtlas = new { Command = command, Args = arguments,
                     Env = new Dictionary<string, string> { ["ATLAS_AGENT_URL"] = listener.Url, ["ATLAS_AGENT_TOKEN"] = token } } }
@@ -57,13 +62,24 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
-            var grant = await db.Set<IntegrationGrant>().FirstOrDefaultAsync(g => g.Id == id && g.WorkspaceId == workspace.Id, ct)
+            var grant = await db.Set<IntegrationGrant>().FirstOrDefaultAsync(g => g.Id == id, ct)
                 ?? throw AtlasProblem.NotFound("Agent connection");
             if (grant.RevokedAt is not null) throw AtlasProblem.Conflict("This connection was revoked. Create a new connection to authorize it again.");
+            var workspaceId = request.WorkspaceId is null ? grant.WorkspaceId : NormalizeWorkspaceId(request.WorkspaceId);
+            var scopeNodeId = request.ScopeNodeId is null ? grant.ScopeNodeId : InputRules.Text(request.ScopeNodeId, "Default research topic", 100);
+            if (workspaceId != grant.WorkspaceId || scopeNodeId != grant.ScopeNodeId)
+            {
+                if (!GrantTokens.HasFullControl(grant) || !capabilities.Contains(GrantTokens.ControlCapability, StringComparer.Ordinal))
+                    throw AtlasProblem.Conflict("Only a connection that retains Full Atlas control can change its default location. Create another scoped connection to grant a different research scope.");
+                var node = await RequireGrantNodeAsync(workspaceId, scopeNodeId, ct);
+                if (workspaceId != grant.WorkspaceId
+                    && await db.Set<IntegrationGrant>().CountAsync(g => g.WorkspaceId == workspaceId && g.RevokedAt == null, ct) >= 50)
+                    throw AtlasProblem.Conflict("Revoke an unused connection before assigning more than 50 active connections to this workspace.");
+                grant.WorkspaceId = node.WorkspaceId; grant.ScopeNodeId = node.Id;
+            }
             grant.Capabilities = capabilities;
             await db.SaveChangesAsync(ct);
-            return GrantTokens.Summary(grant);
+            return await DescribeAsync(grant, ct);
         }
         finally { runtime.Writes.Release(); }
     }
@@ -72,14 +88,41 @@ public sealed class IntegrationApplication(AtlasDb db, WorkRuntime runtime, Work
         await runtime.Writes.WaitAsync(ct);
         try
         {
-            // Revocation remains possible for archived workspaces.
-            var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);
-            var grant = await db.Set<IntegrationGrant>().FirstOrDefaultAsync(g => g.Id == id && g.WorkspaceId == workspace.Id, ct)
+            // Revocation remains possible without selecting the original workspace,
+            // including when its default workspace or topic was archived.
+            var grant = await db.Set<IntegrationGrant>().FirstOrDefaultAsync(g => g.Id == id, ct)
                 ?? throw AtlasProblem.NotFound("Agent connection");
-            grant.RevokedAt ??= DateTime.UtcNow; await db.SaveChangesAsync(ct); return GrantTokens.Summary(grant);
+            grant.RevokedAt ??= DateTime.UtcNow; await db.SaveChangesAsync(ct); return await DescribeAsync(grant, ct);
         }
         finally { runtime.Writes.Release(); }
     }
+    private static string NormalizeWorkspaceId(string value) => Guid.TryParse(value, out var parsed)
+        ? parsed.ToString() : throw AtlasProblem.Invalid("Choose a valid workspace for this connection.");
+
+    private async Task<ResearchNode> RequireGrantNodeAsync(string? workspaceId, string nodeId, CancellationToken ct)
+    {
+        // Old clients retain their explicit owner workspace header; the instance-level
+        // form selects its workspace in the body and never changes browser selection.
+        if (workspaceId is null) return await workspaceScope.RequireNodeAsync(nodeId, ct);
+        var workspace = await workspaceScope.RequireInWorkspaceAsync(NormalizeWorkspaceId(workspaceId), ct);
+        var node = await db.Nodes.FirstOrDefaultAsync(n => n.Id == nodeId && n.WorkspaceId == workspace.Id, ct)
+            ?? throw AtlasProblem.NotFound("Research topic in the selected workspace");
+        if (node.ArchivedAt is not null) throw AtlasProblem.Conflict("Restore this archived topic before using it for a connection.");
+        return node;
+    }
+
+    private async Task<GrantSummary> DescribeAsync(IntegrationGrant grant, CancellationToken ct) => Describe(grant,
+        await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(w => w.Id == grant.WorkspaceId, ct),
+        await db.Nodes.AsNoTracking().SingleOrDefaultAsync(n => n.Id == grant.ScopeNodeId, ct));
+
+    private static GrantSummary Describe(IntegrationGrant grant, Workspace? workspace, ResearchNode? node) => GrantTokens.Summary(grant) with
+    {
+        WorkspaceName = workspace?.Name ?? "Unavailable workspace",
+        ScopeNodeTitle = node?.Title ?? "Unavailable topic",
+        WorkspaceArchived = workspace is null || workspace.ArchivedAt is not null,
+        ScopeArchived = node is null || node.ArchivedAt is not null
+    };
+
     public async Task<IReadOnlyList<AgentRequestDetail>> ListRequestsAsync(CancellationToken ct)
     {
         var workspace = await workspaceScope.RequireAsync(ct, allowArchived: true);

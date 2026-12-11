@@ -36,6 +36,31 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
     private IReadOnlyList<AtlasActionDefinition> Definitions => AgentActionCatalog.BuiltIns
         .Concat(services.GetServices<AtlasActionDefinition>()).ToArray();
 
+    public async Task<object> ConnectionAsync(IntegrationGrant grant, CancellationToken ct)
+    {
+        await runtime.Writes.WaitAsync(ct);
+        try
+        {
+            var current = await RequireCurrentGrantAsync(grant, ct);
+            var fullControl = GrantTokens.HasFullControl(current);
+            var target = await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(w => w.Id == current.WorkspaceId, ct);
+            var topic = await db.Nodes.AsNoTracking().SingleOrDefaultAsync(n => n.Id == current.ScopeNodeId && n.WorkspaceId == current.WorkspaceId, ct);
+            var provider = fullControl ? services.GetRequiredService<IResearchEngine>().Info : null;
+            return new
+            {
+                current.Name, current.ScopeNodeId, current.Capabilities,
+                Scope = fullControl ? "installation" : "scoped", DefaultWorkspaceId = current.WorkspaceId,
+                DefaultLocation = new { current.WorkspaceId, WorkspaceName = target?.Name, current.ScopeNodeId, TopicTitle = topic?.Title,
+                    Available = target is { ArchivedAt: null } && topic is { ArchivedAt: null } },
+                InstanceVersion = Atlas.Api.Hosting.AtlasBuild.Version, AgentProtocol = Atlas.Api.Hosting.AtlasBuild.AgentProtocol,
+                Provider = provider is null ? null : new { provider.Mode, provider.Model, provider.Configured },
+                WorkspaceRouting = fullControl ? AgentWorkspaceResolver.Notice : "This connection is restricted to its workspace and topic subtree. It cannot run full-control workflow or operator actions.",
+                Notice = "This is the live Atlas instance reached by this connection. Credentials and grant administration remain owner-only. The model selected for a campaign's next explicit continuation can differ from models recorded on its earlier invocations."
+            };
+        }
+        finally { runtime.Writes.Release(); }
+    }
+
     public async Task<object> ListAsync(IntegrationGrant grant, CancellationToken ct, string? action = null, string? category = null)
     {
         var current = await RequireCurrentGrantAsync(grant, ct);
@@ -47,6 +72,8 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
             all = all.Where(a => a.Name.StartsWith(category.Trim().TrimEnd('.') + ".", StringComparison.Ordinal)).ToArray();
         return new { Permission = "controlAtlas", ControlEnabled = controlEnabled,
             Scope = controlEnabled ? "installation" : "scoped", DefaultWorkspaceId = current.WorkspaceId,
+            DefaultScopeNodeId = current.ScopeNodeId, WorkspaceRouting = AgentWorkspaceResolver.Notice,
+            InstanceVersion = Atlas.Api.Hosting.AtlasBuild.Version,
             Actions = all.Select(a => !string.IsNullOrWhiteSpace(action)
                 ? (object)new AgentActionDescriptor(a.Name, a.Description, JsonSerializer.SerializeToElement(Json.GetJsonSchemaAsNode(a.InputType), Json), a.Mutates, a.SpendsModelCalls)
                 : new { a.Name, a.Description, a.Mutates, a.SpendsModelCalls }),
@@ -70,13 +97,10 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
             _ = arguments.Deserialize(definition.InputType, Json) ?? throw AtlasProblem.Invalid("Action arguments are required.");
         }
         catch (JsonException) { throw AtlasProblem.Invalid("Action arguments do not match the catalog schema. Unknown or invalid fields are rejected."); }
-        var selectedWorkspace = string.IsNullOrWhiteSpace(request.WorkspaceId) ? grant.WorkspaceId : request.WorkspaceId;
-        if (!Guid.TryParse(selectedWorkspace, out var parsedWorkspace)) throw AtlasProblem.Invalid("Choose an Atlas workspace ID.");
-        selectedWorkspace = parsedWorkspace.ToString();
+        var explicitWorkspace = AgentWorkspaceResolver.Normalize(request.WorkspaceId);
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : InputRules.Text(request.IdempotencyKey, "Idempotency key", 160);
         if (definition.Mutates && key is null) throw AtlasProblem.Invalid("Mutating Atlas actions require an idempotencyKey. Reuse it only for an exact retry.");
         var canonical = Canonical(arguments).ToJsonString(Json);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name + "\n" + selectedWorkspace + "\n" + canonical)));
         AgentActionReceipt receipt;
         await runtime.Writes.WaitAsync(ct);
         try
@@ -84,10 +108,16 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
             var actor = await RequireControlAsync(grant, ct);
             if (key is not null && await db.Set<AgentActionReceipt>().SingleOrDefaultAsync(r => r.GrantId == grant.Id && r.IdempotencyKey == key, ct) is { } previous)
             {
-                if (previous.RequestHash != hash) throw AtlasProblem.Conflict("This action key already identifies different arguments or a different workspace.");
+                // A completed/uncertain action keeps its original target even if a
+                // workspace is archived or the connection's legacy default changes.
+                // Never resolve an exact retry again or replay its side effects.
+                if (previous.RequestHash != RequestHash(name, explicitWorkspace ?? previous.WorkspaceId, canonical))
+                    throw AtlasProblem.Conflict("This action key already identifies different arguments or a different workspace.");
                 await RecoverInterruptedAsync(previous, ct);
                 return View(previous, true);
             }
+            var selectedWorkspace = await AgentWorkspaceResolver.ResolveAsync(db, actor, name, arguments, explicitWorkspace, ct);
+            var hash = RequestHash(name, selectedWorkspace, canonical);
             workspace.BindForAgent(selectedWorkspace);
             var context = services.GetRequiredService<AgentActionContext>();
             context.Grant = actor; context.GrantId = actor.Id; context.GrantName = actor.Name;
@@ -147,6 +177,9 @@ public sealed class AgentActionApplication(AtlasDb db, WorkRuntime runtime, Agen
         }
         finally { actions.Running.TryRemove(receipt.Id, out _); }
     }
+
+    private static string RequestHash(string name, string workspace, string arguments) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name + "\n" + workspace + "\n" + arguments)));
 
     public async Task<AgentActionView> GetAsync(IntegrationGrant grant, string id, int? offset, int? length, CancellationToken ct)
     {

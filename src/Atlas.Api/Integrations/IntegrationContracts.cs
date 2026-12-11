@@ -57,10 +57,17 @@ public sealed class AgentRequestConfiguration : IEntityTypeConfiguration<AgentRe
         entity.HasOne<IntegrationGrant>().WithMany().HasForeignKey(x => x.GrantId).OnDelete(DeleteBehavior.Restrict);
     }
 }
-public record CreateGrantRequest(string Name, string ScopeNodeId, IReadOnlyList<string> Capabilities);
-public record UpdateGrantRequest(IReadOnlyList<string> Capabilities);
+public record CreateGrantRequest(string Name, string ScopeNodeId, IReadOnlyList<string> Capabilities, string? WorkspaceId = null);
+public record UpdateGrantRequest(IReadOnlyList<string> Capabilities, string? WorkspaceId = null, string? ScopeNodeId = null);
 public record GrantSummary(string Id, string WorkspaceId, string ScopeNodeId, string Name, string[] Capabilities,
-    DateTime CreatedAt, DateTime? LastUsedAt, DateTime? RevokedAt);
+    DateTime CreatedAt, DateTime? LastUsedAt, DateTime? RevokedAt)
+{
+    public string AuthorityScope => Capabilities.Contains(GrantTokens.ControlCapability, StringComparer.Ordinal) ? "installation" : "scoped";
+    public string WorkspaceName { get; init; } = "";
+    public string ScopeNodeTitle { get; init; } = "";
+    public bool WorkspaceArchived { get; init; }
+    public bool ScopeArchived { get; init; }
+}
 public record AgentInvestigationRequest(string IdempotencyKey, string? NodeId, string Title, string Question, string Rationale);
 public record AgentEvidenceRequest(string IdempotencyKey, string? NodeId, string Title, string Text, string Kind = "finding", string? Url = null);
 public record AgentImportRequest(string IdempotencyKey, string? NodeId, string FileName, string Markdown, string? Instructions = null);

@@ -57,6 +57,8 @@ public sealed class GrantAuthorization(AtlasDb db, WorkRuntime runtime)
         var current = await CurrentAsync(grant, ct);
         if (grant.Capabilities.Except(current.Capabilities, StringComparer.Ordinal).Any())
             throw new AtlasProblem(403, "Agent permissions changed", "This connection's permissions were reduced while the request was pending. Start a new request with its current permissions.");
+        if (grant.WorkspaceId != current.WorkspaceId || grant.ScopeNodeId != current.ScopeNodeId)
+            throw new AtlasProblem(409, "Agent default location changed", "This connection's default workspace or topic changed while the request was pending. Start a new request using its current location.");
         if (!await db.Workspaces.AnyAsync(w => w.Id == grant.WorkspaceId && w.ArchivedAt == null, ct)) throw AtlasProblem.Conflict("Restore the granted workspace before using this connection.");
         var nodes = await db.Nodes.AsNoTracking().Where(n => n.WorkspaceId == grant.WorkspaceId && n.ArchivedAt == null).ToListAsync(ct);
         if (nodes.All(n => n.Id != grant.ScopeNodeId)) throw AtlasProblem.Conflict("The granted research scope is archived or unavailable.");

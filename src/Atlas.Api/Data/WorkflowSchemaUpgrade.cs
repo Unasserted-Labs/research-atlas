@@ -22,6 +22,7 @@ public static class WorkflowSchemaUpgrade
             var additions = new Dictionary<string, Dictionary<string, string>>
             {
                 ["CampaignTasks"] = new() { ["ReuseKey"] = "TEXT NOT NULL DEFAULT ''", ["ResultKey"] = "TEXT NOT NULL DEFAULT ''" },
+                ["CampaignInvocations"] = new() { ["Provider"] = "TEXT NULL", ["Model"] = "TEXT NULL" },
                 ["CampaignReviewReceipts"] = new() { ["ReusedEvidenceAssessments"] = "TEXT NOT NULL DEFAULT '[]'" },
                 ["AgentRequests"] = new() { ["CampaignId"] = "TEXT NULL" },
                 ["Findings"] = new() { ["ResearchJobId"] = "TEXT NULL" },

@@ -6,6 +6,12 @@ These six MCP tools wrap the existing application services and durable action re
 
 Atlas owns research methodology within the caller's authorized boundaries. The caller owns engineering decisions and execution. See [autonomous research collaboration](autonomous-research-collaboration.md) for upfront authorization, focused recovery, and the acceptance story. Discovery, comparison and evidence discussion can stay conversational; they do not require a campaign.
 
+## Check the connection and workspace
+
+Call `get_atlas_connection` to inspect the running instance, connection authority, legacy default workspace/topic, current provider/model, and adapter/server build versions. Existing full-control tokens continue to work after additional workspaces are created. Scoped connections retain their fixed boundary. After updating the executable, restart both the Atlas app and the coding client’s MCP subprocess if their build versions differ.
+
+A saved `campaignId`, `conversationId`, or `nodeId` identifies its owning workspace for full-control workflow tools. You may still supply `workspaceId` explicitly; it must agree with every supplied resource. For new work without a saved scope, or a workspace-wide listing, supply `workspaceId` when several active workspaces exist. Use the `workspace.list` action to choose. The browser’s selected workspace never retargets a tool request.
+
 ## Begin with a question or an existing goal
 
 `ask_atlas` is ordinary discussion. It can explain, compare and use web lookup according to global conversation settings. It saves a discussion chat but creates no campaign, topic or approval request. A quoted `/research` command is still discussion through this tool.
@@ -175,6 +181,12 @@ Poll the current evidence state with `get_atlas_status`:
 ```
 
 `received` means saved. `accepted` means admitted as externally reported, unverified evidence. `evaluated` means a recorded review assessed it. `applied` means that review recorded how it affected the research decision. Read the assessment and evidence omissions before claiming the experiment changed Atlas's conclusion.
+
+## Model changes and continuation
+
+An existing campaign can continue using the provider/model currently configured in Settings. Explicit resume, focused retry, milestone continuation, or an approval that starts new work selects that model for the next execution. No provider reconfiguration is needed merely to match the campaign’s earlier model. Active and already-queued execution keeps its accepted model; changing providers does not automatically resume work.
+
+`providerSelection` reports the current configured selection for the next explicit continuation. `executionSelection` reports the campaign’s last accepted execution selection. Individual invocation records retain their own `provider` and `model`, including earlier attempts; absent legacy provenance remains unknown. The compact usage view includes recent invocation models, while `campaign.get` exposes the accounting history. Model changes preserve objectives, approved areas, evidence, experiment lineage, and cumulative usage. Existing caller allowances and owner ceilings continue to apply.
 
 ## Retries and spending
 

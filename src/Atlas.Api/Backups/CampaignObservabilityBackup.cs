@@ -34,6 +34,13 @@ internal static class CampaignObservabilityBackup
                 throw AtlasProblem.Invalid("A model invocation has invalid status or observed usage.");
             InputRules.Text(invocation.Purpose, "Invocation purpose", 80); InputRules.Text(invocation.Operation, "Invocation operation", 80);
             InputRules.Text(invocation.ProviderResponseId, "Provider response identity", 300, false);
+            if ((invocation.Provider is null) != (invocation.Model is null))
+                throw AtlasProblem.Invalid("A model invocation must identify both its provider and model, or retain unknown legacy provenance.");
+            if (invocation.Provider is not null)
+            {
+                InputRules.Text(invocation.Provider, "Invocation provider", 80);
+                InputRules.Text(invocation.Model, "Invocation model", 300);
+            }
             if (invocation.TaskId is not null && (!tasks.TryGetValue(invocation.TaskId, out var task) || task.CampaignId != invocation.CampaignId)
                 || invocation.ReviewId is not null && (!reviews.TryGetValue(invocation.ReviewId, out var review) || review.CampaignId != invocation.CampaignId))
                 throw AtlasProblem.Invalid("A model invocation references another objective's work.");

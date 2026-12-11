@@ -31,6 +31,12 @@ test('retry one eligible investigation and retain its earlier failure while othe
   const deferredArea = { ...fixture.scopes[0], id: randomUUID(), status: 'deferred' };
   const unapproved = { ...task, id: randomUUID(), scopeId: deferredArea.id, question: 'Unapproved area failure' };
   fixture.campaign.status = 'failed'; fixture.campaign.error = task.error;
+  fixture.campaign.provider = 'chatgpt'; fixture.campaign.model = 'earlier-model';
+  fixture.providerSelection = { currentProvider: 'chatgpt', currentModel: 'selected-model', configured: true, selectionChanged: true, canContinueWithCurrent: true };
+  fixture.accounting.recentInvocations = [
+    { id: randomUUID(), purpose: 'investigation', operation: 'Earlier investigator', provider: 'chatgpt', model: 'earlier-model', researchEnabled: true, outcome: 'failed', createdAt: now },
+    { id: randomUUID(), purpose: 'planning', operation: 'Legacy planning', provider: null, model: null, researchEnabled: false, outcome: 'completed', createdAt: now },
+  ];
   fixture.scopes.push(deferredArea);
   fixture.tasks = [task, completed, previousObjective, neverStarted, interrupted, unapproved, queuedSibling];
   fixture.retries = [];
@@ -68,7 +74,14 @@ test('retry one eligible investigation and retain its earlier failure while othe
   }, { workspaceId: workspace.id, conversationId: chat.id });
   await page.goto('/');
   const card = page.locator('.chat-pane .campaign-card');
+  await expect(card.locator('.campaign-provider-selection')).toContainText('Resume and retry use selected-model (chatgpt)');
+  await expect(card.locator('.campaign-provider-selection')).toContainText('previous execution selected earlier-model');
   await card.getByRole('button', { name: 'Show what Atlas did', exact: true }).click();
+  await card.locator('.campaign-accounting-details > summary').filter({ hasText: 'Usage by purpose' }).click();
+  await card.locator('.campaign-call-records > summary').click();
+  await expect(card.locator('.campaign-call-provider').first()).toContainText('Provider: chatgpt · Model: earlier-model');
+  await expect(card.locator('.campaign-call-provider').last()).toContainText('were not recorded for this earlier call');
+  await expect(card.locator('.campaign-call-records')).not.toContainText('selected-model');
   const selected = card.locator(`[data-task-id="${task.id}"]`);
   await selected.locator('summary').click();
   await expect(selected).toContainText(task.error);

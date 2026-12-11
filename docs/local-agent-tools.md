@@ -2,20 +2,22 @@
 
 Research Atlas can work with a local coding agent through MCP: Atlas researches a question, the coding agent builds a prototype and returns measurements, and the same campaign can continue with that evidence. Scoped connections offer saved knowledge and reviewable submissions. An owner can explicitly delegate **Full Atlas control** so a trusted coding agent can approve research, accept reports, and resume that cycle itself. The integration uses the official [`ModelContextProtocol` .NET SDK](https://github.com/modelcontextprotocol/csharp-sdk), pinned to **2.4.1**, with **stdio transport**. The same executable that runs the workspace also runs its MCP adapter with `--mcp`.
 
-For a full-control connection, start with the six [research-to-code workflow tools](agent-workflows.md): `ask_atlas`, `research_with_atlas`, `get_research_brief`, `get_next_experiment`, `report_experiment`, and `get_atlas_status`. They retain the same goal and evidence history across the coding loop. The 25 existing knowledge, submission, and action tools remain available.
+For a full-control connection, start with the six [research-to-code workflow tools](agent-workflows.md): `ask_atlas`, `research_with_atlas`, `get_research_brief`, `get_next_experiment`, `report_experiment`, and `get_atlas_status`. They retain the same goal and evidence history across the coding loop. The existing knowledge, submission, and action tools remain available, alongside `get_atlas_connection` for live connection diagnostics.
 
 This is an integration for a client that can launch a local MCP stdio command and supply environment variables. It does not imply support in every chat application or ChatGPT desktop edition. Consult the chosen client's current documentation before configuring it.
 
 ## Connect a client
 
-1. Start Research Atlas normally. Select the workspace and open **Settings → Connections**.
-2. Give the connection a recognizable name, select its topic or workspace root, and choose capabilities. A scoped connection starts with **Read saved research**. Enable **Full Atlas control** for an assistant that should operate Atlas autonomously; its selected topic becomes a default location, not an access boundary.
+1. Start Research Atlas normally and open **Settings → Connections**. Connections are managed for the entire installation; the list includes connections created from every workspace, with their saved workspace and topic labels. Switching the workspace in the browser does not retarget an MCP client.
+2. Give the connection a recognizable name, explicitly select its workspace and topic or workspace root, and choose capabilities. A scoped connection starts with **Read saved research**. Enable **Full Atlas control** for an assistant that should operate Atlas autonomously; its selected topic becomes a default location for legacy focused tools, not an access boundary.
 3. Create the grant. Copy the generated MCP configuration into the client's supported MCP configuration location. The response contains the credential **once**; keep it private. If lost, revoke the grant and create another one.
 4. Keep the main Atlas application running while using the client. The `--mcp` process is an adapter to that running application, not another database owner.
 5. Scoped submissions wait in **Settings → Connections → Submissions**. A full-control assistant can accept them and approve meaningful research areas through the action catalog. Those decisions remain visible in Atlas. Accepted research opens an independent chat with its saved campaign.
-6. Use **Edit permissions** on an existing connection to enable or remove Full Atlas control. Saving keeps the existing token and client configuration. Revocation prevents subsequent tool calls, including request-status reads; removing Full Atlas control blocks subsequent operator actions and returns the connection to its selected scope and remaining capabilities.
+6. Edit an existing connection from any workspace to enable or remove Full Atlas control. While retaining Full Atlas control, you can also change its default workspace and topic. Saving keeps the existing token and client configuration. A scoped connection's allowed scope cannot be changed in place: create another scoped connection for a different location. Removing Full Atlas control retains the displayed saved location as the restricted boundary. Revocation prevents subsequent tool calls, including request-status reads. Archived locations remain visible and manageable; a full-control connection can choose a new active default without being recreated.
 
 **Full Atlas control is installation-wide.** It includes every workspace, private conversations, imports, research, organization, backups, and operational settings. It can accept the same assistant's submitted measurements and authorize further research without an additional owner click for each action. Existing connections remain scoped until the owner enables this permission. Connection/grant management, access to stored credentials, and interactive account sign-in remain owner-controlled.
+
+Adding another workspace does not expire a connection or require copying a new token. Legacy focused tools continue using the saved default workspace/topic. Newer workflow and catalog tools can address other workspaces with their own explicit workspace or resource selection. The instance-level connection list shows both the delegated authority and the saved location so these two roles are visible separately.
 
 A generated configuration has this shape; use the actual path, port, and token returned by Settings:
 
@@ -35,6 +37,16 @@ A generated configuration has this shape; use the actual path, port, and token r
 ```
 
 On Windows the command ends in `ResearchAtlas.exe`. A development build may use an apphost or `dotnet` followed by the API assembly and `--mcp`; Settings generates the appropriate command. Client configuration files often contain plaintext environment variables. Restrict access to that file and do not commit it to a repository. Atlas stores only the grant's SHA-256 hash, not the original credential.
+
+After updating Atlas, restart the main application and the coding client's MCP adapter so both use the new executable. `get_atlas_connection` reports the adapter and running server builds, the connection's authority and default location, and the configured provider/model. Different build IDs indicate that one process still needs restarting; adding a workspace alone does not require replacing the connection token.
+
+## Workspace selection
+
+Full-control workflow and catalog actions resolve the target from an explicit `workspaceId` or an existing campaign, conversation, topic, import, or other supported resource ID. A campaign in a newer workspace is therefore reachable through the original full-control connection without changing its token. All supplied anchors must belong to the same workspace; contradictory IDs fail before any action is accepted or model call starts.
+
+A new question, creation with no saved scope, or workspace-wide listing has no resource to identify its target. If several active workspaces exist, supply `workspaceId` after inspecting `workspace.list`. If exactly one active workspace exists, it can be selected automatically. Installation-wide actions such as `workspace.list` and `provider.get` do not require a research workspace. Legacy focused tools continue using the displayed connection default; they do not gain broader access.
+
+Exact retries keep the workspace stored in their original action receipt, even after a default changes or that workspace is archived. Changing the arguments or explicitly choosing another workspace under the same idempotency key remains a conflict.
 
 ## Capabilities and tools
 
@@ -64,8 +76,9 @@ The adapter exposes focused knowledge, campaign and submission tools, plus a dis
 | `submitEvidence` | `submit_evidence` | Submits a note and optional citation pointer for review. Acceptance saves it with low confidence and an explicit agent-supplied, unverified label. |
 | `submitEvidence` | `submit_experiment` | Submits setup, procedure, criteria, observed outcome, limitations, code revision and optional artifact URLs. Acceptance saves an unverified experiment; continuing the campaign is a separate action available to the owner or a full-control delegate. |
 | `submitImport` | `submit_import` | Submits Markdown and optional organization instructions for review. Acceptance starts the normal import analysis; the resulting plan still requires review and apply. |
+| Any active grant | `get_atlas_connection` | Reads the live instance, authority, legacy default, adapter/server builds, and current provider/model for full-control connections. It spends no model calls and returns no credentials. |
 | Any active grant | `list_atlas_actions` | Discovers workbench actions, their input schemas, whether they mutate data or may use the model, the connection's default workspace, and whether Full Atlas control is enabled. Discovery itself grants no execution permission. |
-| `controlAtlas` | `perform_atlas_action` | Executes a named catalog action in an explicit workspace or the default workspace. Supports research approvals, submission acceptance, campaign continuation, chats, workspaces, organization, imports, data, and operational settings. |
+| `controlAtlas` | `perform_atlas_action` | Executes a named catalog action in an explicit workspace or the workspace owning its saved resource IDs. New or workspace-wide requests require workspaceId when several workspaces exist. Supports research approvals, submission acceptance, campaign continuation, chats, workspaces, organization, imports, data, and operational settings. |
 | `controlAtlas` | `get_atlas_action` | Reads a saved action receipt and pages through its result. Receipts identify the connection that performed the action; one connection cannot inspect another connection's receipts. |
 | `controlAtlas` | `ask_atlas` | Answers an ordinary question in a scoped discussion, using the configured provider and optional web lookup. It creates no campaign or area approval. |
 | `controlAtlas` | `research_with_atlas` | Starts a goal or explicitly resumes the same campaign; retains its objective, approvals, evidence and accounting. |
@@ -149,7 +162,7 @@ decisions, measurements, changed hypotheses and the final recommendation.
 
 A scoped grant belongs to one workspace and one root topic. Its current descendants are the authorized scope. Topic IDs and the `X-Atlas-Workspace` header cannot expand it. Archived workspaces or archived grant roots cannot be accessed until restored. Moving a result outside the allowed subtree removes access to that result. Campaign detail/result reads also verify their research areas against the current grant; moving a previously researched area outside the grant can make the campaign's aggregate result inaccessible. A result with citations that are no longer accessible is withheld instead of exposing their content.
 
-A full-control grant retains that workspace/topic as its default for the focused tools, but its action-catalog authority spans the installation. Catalog calls select their workspace explicitly and still validate that each referenced record belongs to it. Archiving the default workspace or topic does not invalidate full-control authentication, so the delegate can restore it or operate in another workspace. Removing Full Atlas control restores the original scope boundary without rotating the token.
+A full-control grant retains a workspace/topic as its default for the legacy focused tools, but its action-catalog authority spans the installation. Catalog calls validate that each referenced record belongs to the selected workspace. Archiving the default workspace or topic does not invalidate full-control authentication, so the delegate can restore it or operate in another workspace. The owner may change the default while retaining Full Atlas control; changing the browser's workspace never does this automatically. Removing Full Atlas control retains the currently displayed saved location as the scoped boundary without rotating the token. A scoped connection cannot move its boundary through a default-location edit, including during a permission upgrade or downgrade.
 
 For scoped knowledge tools, an explicit evidence link can make an individual finding or source from another branch in the **same workspace** accessible through a granted topic. That link shares only the linked evidence and its citation records; it does not expose the other branch's topics, conversation, or other findings. Cross-workspace access through those tools is rejected.
 
