@@ -188,7 +188,7 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
     private async Task ExecuteClaimAsync(CampaignClaim claim, CancellationToken stoppingToken)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        cancellation.CancelAfter(TimeSpan.FromSeconds(Math.Max(0.1, Math.Min(limits.TimeoutSeconds, claim.RemainingSeconds))));
+        limits.ApplyTimeout(cancellation, claim.RemainingSeconds);
         campaignRuntime.Register(claim.LeaseId, claim.CampaignId, cancellation);
         var acquired = false;
         var stage = "claimPreparation";

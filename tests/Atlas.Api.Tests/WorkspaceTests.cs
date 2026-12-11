@@ -375,7 +375,7 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
-    public async Task Chat_waiting_on_same_scope_rejects_a_changed_provider_before_saving_or_spending()
+    public async Task Chat_waiting_on_same_scope_preserves_the_question_but_rejects_a_changed_provider_before_spending()
     {
         using var factory = new AtlasFactory(); using var client = factory.CreateClient(); var root = await factory.SetupAsync(client);
         var node = await AtlasFactory.CreateAsync(client, root, "Waiting chat");
@@ -394,12 +394,22 @@ public sealed class WorkspaceTests
         try
         {
             await captured.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            (await client.PostAsJsonAsync("/api/provider/config", new { mode = "demo", model = "different-model" })).EnsureSuccessStatusCode();
+            for (var i = 0; i < 200; i++)
+            {
+                using var check = factory.Services.CreateScope();
+                if (await check.ServiceProvider.GetRequiredService<AtlasDb>().Set<Atlas.Api.Conversations.ConversationExecution>().AnyAsync()) break;
+                await Task.Delay(10);
+            }
+            Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/provider/config", new { mode = "demo", model = "different-model" })).StatusCode);
+            // Simulate an external provider-setting replacement after acceptance.
+            // The normal settings endpoint correctly refuses this while queued.
+            settings.Update("demo", "different-model");
         }
         finally { gate.Release(); }
         Assert.Equal(HttpStatusCode.Conflict, (await message).StatusCode);
         Assert.Null(factory.Engine.LastChat);
-        Assert.Equal(0, (await client.GetFromJsonAsync<JsonElement>($"/api/nodes/{node}/messages")).GetArrayLength());
+        var saved = Assert.Single((await client.GetFromJsonAsync<ChatMessage[]>($"/api/nodes/{node}/messages"))!);
+        Assert.Equal("Submitted under original model", saved.Content); Assert.Equal("failed", saved.ResponseStatus);
         using var scope = factory.Services.CreateScope();
         Assert.Equal(0, await scope.ServiceProvider.GetRequiredService<AtlasDb>().Calls.CountAsync());
     }

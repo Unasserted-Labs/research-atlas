@@ -28,6 +28,8 @@ public sealed class ProviderControl(ProviderSettings settings, IResearchEngine e
         var slots = 0;
         try
         {
+            if (await db.Set<Atlas.Api.Conversations.ConversationExecution>().AnyAsync(e => e.Status == "queued" || e.Status == "running", ct))
+                throw new ProviderException("Finish or stop active conversation responses before changing provider settings.", 409);
             if (await db.Set<ResearchCampaign>().AnyAsync(c => c.Status == "queued" || c.Status == "running", ct))
                 throw new ProviderException("Pause or finish active research campaigns before changing provider settings.", 409);
             if (await db.Jobs.AnyAsync(x => x.Status == "queued" || x.Status == "running", ct))

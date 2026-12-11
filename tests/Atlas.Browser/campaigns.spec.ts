@@ -26,6 +26,9 @@ test('run an approved research area to an experiment brief and reuse the same ca
   const card=page.locator('.chat-pane .campaign-card');
   await expect(card).toContainText('1 area needs approval',{timeout:15000});
   await expect(page.locator('.chat-message.user')).toHaveCount(1);
+  await page.locator('.chat-message.assistant').getByLabel('Message actions', { exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Regenerate response', exact: true })).toHaveCount(0);
+  await page.locator('.chat-message.assistant').getByLabel('Message actions', { exact: true }).click();
   const originalConversation=campaign.conversationId;
   await card.getByRole('button',{name:'Why this area?'}).click();
   let review=page.getByRole('dialog');

@@ -25,7 +25,7 @@ Each workspace has its own root, instructions, topics, evidence, conversations, 
 
 Existing node-based chat histories are preserved as named conversations during the additive migration. Workspace backups preserve conversation identities, scopes, messages, and causal research references; older backup formats remain supported.
 
-See [conversations](docs/conversations.md), [workspace layout controls](docs/workspace-layout.md), and [research workflow](docs/research-workflow.md).
+See [conversations](docs/conversations.md), [long responses and recovery](docs/conversational-reliability.md), [workspace layout controls](docs/workspace-layout.md), and [research workflow](docs/research-workflow.md).
 
 **On first launch, the provider is Demo.** It makes no AI or web requests. It demonstrates the actual persistent application workflow with explicitly illustrative responses. Select a live provider to conduct research; later launches restore your saved provider choice.
 
@@ -227,7 +227,7 @@ Operational preferences are saved globally under the application's data director
 | Setting | Default |
 | --- | ---: |
 | Concurrent model executions | 2 |
-| Research timeout | 180 seconds |
+| Optional response deadline (`Research:TimeoutSeconds`) | None; an explicit positive configuration value remains enforced |
 | Maximum research depth, workspace root = 0 | 8 |
 | Maximum nodes per workspace | 200 |
 | Legacy one-shot research and assessment runs charged to each original root-topic budget | 20 |
@@ -262,7 +262,7 @@ This is a modular monolith: one API/worker process and one application database.
 - `Atlas.Api/Ingestion`: durable Markdown imports, concept taxonomy, gap proposals, provenance, and reviewed application.
 - `Atlas.Api/Workspaces`: explicit workspace selection, tree edits, archive, evidence associations, and audit/undo.
 - `Atlas.Api/Organization`: durable previews for reorganizing existing knowledge without duplicating its evidence.
-- `Atlas.Api/Backups`: format-1–7 validation, complete exports, and isolated restoration with remapped IDs.
+- `Atlas.Api/Backups`: format-1–11 validation, complete exports, and isolated restoration with remapped IDs.
 - `Atlas.Api/Integrations`: revocable scoped or full-control grants, the isolated local agent API, delegated workbench actions, and reviewable submissions.
 - `Atlas.Api/Mcp`: official SDK stdio tools that call only the isolated agent API.
 - `Atlas.Api/Hosting`: single-executable startup, data paths, and embedded frontend serving.
@@ -271,7 +271,7 @@ This is a modular monolith: one API/worker process and one application database.
 - `tests/Atlas.Api.Tests`: actual HTTP/SQLite tests plus fake-transport provider tests.
 - `tests/Atlas.Browser`: a real browser workflow against the .NET API and Vite.
 
-`GET /api/state` provides the workspace view. The UI polls for changes every three seconds. Per-node conversation requests return once the answer has completed; token-by-token chat streaming is not exposed in V0.
+`GET /api/state` provides the workspace view. The UI polls that view every three seconds. Conversations use saved server-owned response attempts with streamed activity and provisional answer text; reopening a chat reattaches to its current attempt. Legacy blocking message routes remain available. See [conversation execution and recovery](docs/conversational-reliability.md) for API contracts, explicit Stop/Retry controls, and restart behavior.
 
 ## Build and test
 

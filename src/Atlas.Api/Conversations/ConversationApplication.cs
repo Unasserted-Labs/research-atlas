@@ -78,16 +78,13 @@ public sealed partial class ConversationApplication(AtlasDb db, WorkspaceScope s
 
     public async Task<Conversation> UpdateAsync(string id, UpdateConversationRequest request, CancellationToken ct)
     {
-        var initial = await RequireAsync(id, ct, true);
-        var chatGate = runtime.ChatGate(initial.LegacyNodeId ?? "conversation:" + id);
-        await chatGate.WaitAsync(ct);
+        await runtime.Writes.WaitAsync(ct);
         try
         {
-            await runtime.Writes.WaitAsync(ct);
-            try
-            {
                 var conversation = await RequireAsync(id, ct, true);
                 await selection.RequireAsync(ct);
+                if (request.ScopeNodeIds is not null || request.Mode is not null || request.Archived == true || request.ContextProfile is not null)
+                    await ConversationExecutionApplication.EnsureIdleUnderGateAsync(db, id, ct);
                 await ConversationCampaignContext.GuardChangesAsync(db, conversation, request.ScopeNodeIds, request.Archived == true, ct);
                 if (request.ContextProfile is not null) conversation.ContextProfile = contextPolicy.RequireProfile(request.ContextProfile).Id;
                 if (request.Title is not null) conversation.Title = InputRules.Text(request.Title, "Conversation title", 200);
@@ -113,10 +110,8 @@ public sealed partial class ConversationApplication(AtlasDb db, WorkspaceScope s
                 }
                 if (request.Archived.HasValue) conversation.ArchivedAt = request.Archived.Value ? DateTime.UtcNow : null;
                 conversation.UpdatedAt = DateTime.UtcNow; await db.SaveChangesAsync(ct); return conversation;
-            }
-            finally { runtime.Writes.Release(); }
         }
-        finally { chatGate.Release(); }
+        finally { runtime.Writes.Release(); }
     }
 
     public async Task<string[]> ValidateScopeAsync(string[]? requested, CancellationToken ct)
@@ -226,14 +221,33 @@ public sealed partial class ConversationApplication(AtlasDb db, WorkspaceScope s
             var campaignScopeIds = messages.SelectMany(m => m.CampaignScopeIds).Distinct().ToArray();
             var campaignScopes = await db.Set<CampaignScope>().AsNoTracking().Where(s => campaignScopeIds.Contains(s.Id)
                 && db.Set<ResearchCampaign>().Any(c => c.Id == s.CampaignId && c.WorkspaceId == conversation.WorkspaceId)).ToListAsync(ct);
+            var executions = await db.Set<ConversationExecution>().AsNoTracking().Where(e => e.ConversationId == id)
+                .OrderBy(e => e.CreatedAt).ThenBy(e => e.AttemptNumber).ToListAsync(ct);
             var exportedAt = DateTime.UtcNow;
-            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 3, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Attachments = attachments, ConversationMemory = memory, ShareReceipts = shareReceipts, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
+            if (format == "json") return Results.File(JsonSerializer.SerializeToUtf8Bytes(new { FormatVersion = 4, ExportedAt = exportedAt, Conversation = conversation, Messages = messages, Executions = executions, Attachments = attachments, ConversationMemory = memory, ShareReceipts = shareReceipts, Activities = activities, Sources = sources, Proposals = proposals, CampaignScopes = campaignScopes }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new TranscriptUtcConverter() } }), "application/json", $"atlas-chat-{conversation.Id}.json");
             var markdown = new StringBuilder($"# {conversation.Title.Replace('\n', ' ')}\n\nMode: {conversation.Mode}\n\nExported: {exportedAt:O}\n\n");
             if (conversation.ParentConversationId is not null)
                 markdown.AppendLine($"Parent conversation: {conversation.ParentConversationId}\n\nOriginal parent message: {conversation.OriginMessageId ?? "none"}\n");
             foreach (var message in messages)
             {
                 markdown.AppendLine($"## {(message.Role == "user" ? "You" : "Atlas")} — {AsUtc(message.CreatedAt):O}\n").AppendLine(message.Content).AppendLine();
+                if (message.Role == "user")
+                {
+                    markdown.AppendLine($"Response status: {message.ResponseStatus}\n");
+                    foreach (var execution in executions.Where(e => e.UserMessageId == message.Id))
+                    {
+                        markdown.AppendLine($"### Response attempt {execution.AttemptNumber}: {execution.Status}\n")
+                            .AppendLine($"Started: {(execution.StartedAt is { } started ? AsUtc(started).ToString("O") : "not started")}\n")
+                            .AppendLine($"Last activity: {execution.Activity}\n");
+                        if (execution.CompletedAt is { } finished) markdown.AppendLine($"Finished: {AsUtc(finished):O}\n");
+                        if (execution.Error is not null) markdown.AppendLine($"Failure: {execution.Error}\n");
+                        if (execution.FailureStage is not null) markdown.AppendLine($"Failure stage: {execution.FailureStage}\n");
+                        if (execution.ProviderResponseId is not null) markdown.AppendLine($"Provider response ID: {execution.ProviderResponseId}\n");
+                        if (execution.Usage is { } usage) markdown.AppendLine($"Reported usage: input={usage.InputTokens?.ToString() ?? "unknown"}, output={usage.OutputTokens?.ToString() ?? "unknown"}, searches={usage.SearchCalls?.ToString() ?? "unknown"}.\n");
+                        if (execution.Status != "completed" && execution.PartialContent.Length > 0)
+                            markdown.AppendLine("#### Saved draft — incomplete and unverified\n").AppendLine(execution.PartialContent).AppendLine();
+                    }
+                }
                 foreach (var attachment in attachments.Where(a => a.MessageId == message.Id))
                     markdown.AppendLine($"### Attached document: {attachment.FileName}\n\nID: {attachment.Id}; SHA-256: {attachment.Sha256}\n\nOriginal text begins below.\n").AppendLine(attachment.Content).AppendLine("\nEnd of original attached document.\n");
                 if (message.Citations.Length > 0) markdown.AppendLine("Source IDs: " + string.Join(", ", message.Citations)).AppendLine();
@@ -282,10 +296,19 @@ public sealed partial class ConversationApplication(AtlasDb db, WorkspaceScope s
 public static class ConversationEndpoints
 {
     public static IServiceCollection AddConversations(this IServiceCollection services) => services.AddScoped<ConversationApplication>()
-        .AddSingleton<ContextPolicy>().AddScoped<AdaptiveContextBuilder>().AddScoped<ConversationMemoryService>();
+        .AddSingleton<ContextPolicy>().AddScoped<AdaptiveContextBuilder>().AddScoped<ConversationMemoryService>()
+        .AddSingleton<ConversationExecutionSignals>().AddScoped<ConversationExecutionApplication>().AddHostedService<ConversationExecutionWorker>();
     public static void MapConversationEndpoints(this WebApplication app)
     {
         app.MapAdaptiveContextEndpoints();
+        app.MapPost("/api/conversations/{id}/executions", async (string id, MessageRequest request, ConversationExecutionApplication service, CancellationToken ct) =>
+            Results.Accepted($"/api/conversations/{id}/executions", await service.StartAsync(id, request, ct)));
+        app.MapGet("/api/conversations/{id}/executions", (string id, ConversationExecutionApplication service, CancellationToken ct) => service.ListAsync(id, ct));
+        app.MapGet("/api/conversations/{id}/executions/{executionId}", (string id, string executionId, ConversationExecutionApplication service, CancellationToken ct) => service.SnapshotAsync(id, executionId, ct));
+        app.MapGet("/api/conversations/{id}/executions/{executionId}/events", (string id, string executionId, ConversationExecutionApplication service, HttpResponse response, CancellationToken ct) => service.EventsAsync(id, executionId, response, ct));
+        app.MapPost("/api/conversations/{id}/executions/{executionId}/stop", (string id, string executionId, ConversationExecutionApplication service, CancellationToken ct) => service.StopAsync(id, executionId, ct));
+        app.MapPost("/api/conversations/{id}/messages/{messageId}/retry", async (string id, string messageId, RetryConversationRequest request, ConversationExecutionApplication service, CancellationToken ct) =>
+            Results.Accepted($"/api/conversations/{id}/executions", await service.RetryAsync(id, messageId, request, ct)));
         app.MapGet("/api/conversations", (bool? includeArchived, ConversationApplication service, CancellationToken ct) => service.ListAsync(includeArchived ?? false, ct));
         app.MapPost("/api/conversations", (CreateConversationRequest request, ConversationApplication service, CancellationToken ct) => service.CreateAsync(request, ct));
         app.MapPost("/api/conversations/{id}/branches", (string id, BranchConversationRequest request, ConversationApplication service, CancellationToken ct) => service.BranchAsync(id, request, ct));

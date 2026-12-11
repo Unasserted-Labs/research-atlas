@@ -151,8 +151,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await KnowledgeSummarySchema.ApplyAsync(db);
     // A saved user message is not a promise to replay a paid call after a process crash.
     // Run this before accepting HTTP requests, while there can be no active conversations.
-    await db.Messages.Where(m => m.ResponseStatus == "pending")
-        .ExecuteUpdateAsync(setters => setters.SetProperty(m => m.ResponseStatus, "failed"));
+    await ConversationExecutionWorker.RecoverAsync(db);
     if (db.Database.IsSqlite()) await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
 }
 await app.RunAsync();

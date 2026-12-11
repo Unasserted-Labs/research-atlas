@@ -95,6 +95,7 @@ test('create workspace, research, approve a branch, narrow chat, and restore per
   const beforeChatProposal = await (await scopedGet('/api/state')).json();
   await page.getByRole('textbox', { name: `Ask about ${state.workspace.name}` }).fill('Explain evidence retrieval in agentic systems');
   await page.getByRole('button', { name: 'Send message' }).click();
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
   await expect.poll(async () => {
     const current = await (await scopedGet('/api/state')).json();
     return current.proposals.filter((proposal: any) => proposal.parentNodeId === state.workspace.rootNodeId).length;

@@ -24,7 +24,7 @@ test('explore an idea in chat, keep the draft, save evidence, and explicitly inv
   await page.locator('#chat-input').fill(draft);
   await concept.getByRole('button', { name: 'Explain', exact: true }).click();
   await expect(page.locator('.chat-message.assistant')).toHaveCount(2);
-  await expect(page.locator('.assistant-thinking')).toHaveCount(0);
+  await expect(page.getByLabel('Response in progress')).toHaveCount(0);
   await expect(page.locator('#chat-input')).toHaveValue(draft);
   expect((await state()).nodes).toHaveLength(1); expect(await campaigns()).toHaveLength(0);
 
@@ -70,10 +70,12 @@ test('inspect and copy conversation source provenance from a recorded response w
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { (window as any).copiedDiscovery = text; } } });
   }, workspace.id);
   await page.route('**/api/conversations/*/messages', async route => {
-    if (route.request().method() !== 'POST') return route.continue();
+    if (route.request().method() !== 'GET') return route.continue();
     const response = await route.fetch(); const result = await response.json();
-    result.assistant.discovery = {
-      originConversationId: result.assistant.conversationId, originMessageId: result.assistant.id, answerKind: 'webSupported',
+    const assistant = result.find((message: any) => message.role === 'assistant');
+    if (!assistant) return route.fulfill({ response, json: result });
+    assistant.discovery = {
+      originConversationId: assistant.conversationId, originMessageId: assistant.id, answerKind: 'webSupported',
       concepts: [], notices: ['Recorded response used to test source presentation.'], sources: [
         { id: 'recorded-prov', title: 'W3C PROV overview', url: 'https://www.w3.org/TR/prov-overview/', excerpt: 'Recorded citation fixture for inspecting a provenance reference.', retrievedAt: '2026-01-01T12:00:00Z', provenance: 'webSearch' },
         { id: 'unsafe-fixture', title: 'Unsafe source fixture', url: 'javascript:alert(1)', excerpt: '', retrievedAt: '2026-01-01T12:00:00Z', provenance: 'webSearch' },

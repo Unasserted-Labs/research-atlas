@@ -38,7 +38,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             await CampaignLifecycleLedger.PopulateLineageAsync(db, reviews, ct);
             return new
             {
-                FormatVersion = 10, ExportedAt = DateTime.UtcNow,
+                FormatVersion = 11, ExportedAt = DateTime.UtcNow,
                 State = new
                 {
                     Workspace = workspace, Nodes = nodes,
@@ -47,6 +47,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
                     Provider = engine.Info
                 },
                 Conversations = await db.Conversations.AsNoTracking().Where(c => c.WorkspaceId == workspace.Id).OrderBy(c => c.CreatedAt).ToListAsync(ct),
+                ConversationExecutions = await db.Set<ConversationExecution>().AsNoTracking().Where(e => e.WorkspaceId == workspace.Id).OrderBy(e => e.CreatedAt).ThenBy(e => e.Id).ToListAsync(ct),
                 ConversationShares = await db.Set<ConversationShare>().AsNoTracking().Where(s => s.WorkspaceId == workspace.Id).OrderBy(s => s.CreatedAt).ToListAsync(ct),
                 ChatAttachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.WorkspaceId == workspace.Id).OrderBy(a => a.CreatedAt).ToListAsync(ct),
                 ConversationMemories = await db.Set<ConversationMemory>().AsNoTracking().Where(m => m.WorkspaceId == workspace.Id).ToListAsync(ct),
@@ -98,7 +99,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             .Concat(snapshot.Imports.Select(i => i.Id)).Concat(snapshot.Calls.Select(c => c.Id)).Concat(snapshot.Relations.Select(r => r.Id))
             .Concat(snapshot.EvidenceLinks.Select(l => l.Id)).Concat(snapshot.TreeChanges.Select(h => h.Id)).Concat(snapshot.OrganizationPreviews.Select(p => p.Id))
             .Concat(snapshot.Goals.Select(g => g.Id)).Concat(snapshot.Activities.Select(a => a.Id)).Concat(snapshot.GoalLinks.Select(l => l.Id)).Concat(snapshot.Conversations.Select(c => c.Id))
-            .Concat(CampaignBackupValidation.Ids(snapshot)).Concat(ContextBackupValidation.Ids(snapshot)).Concat(snapshot.ConversationShares.Select(s => s.Id))) Register(id);
+            .Concat(CampaignBackupValidation.Ids(snapshot)).Concat(ContextBackupValidation.Ids(snapshot)).Concat(snapshot.ConversationShares.Select(s => s.Id)).Concat(snapshot.ConversationExecutions.Select(e => e.Id))) Register(id);
         string Map(string id) => ids.TryGetValue(id, out var mapped) ? mapped : throw AtlasProblem.Invalid("The backup contains an unresolved internal reference.");
         string? Maybe(string? id) => id is null ? null : Map(id);
 
@@ -161,12 +162,15 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
             conversation.LegacyNodeId = Maybe(conversation.LegacyNodeId); conversation.ProposalId = Maybe(conversation.ProposalId);
             conversation.ParentConversationId = Maybe(conversation.ParentConversationId); conversation.OriginMessageId = Maybe(conversation.OriginMessageId);
         }
+        var answeredQuestions = snapshot.Messages.Where(m => m.Role == "assistant" && m.ResponseStatus == "completed" && m.ReplyToMessageId is not null)
+            .Select(m => m.ReplyToMessageId!).ToHashSet(StringComparer.Ordinal);
         foreach (var message in snapshot.Messages)
         {
+            var hasSavedAnswer = answeredQuestions.Contains(message.Id);
             message.ConversationId = Maybe(message.ConversationId); message.ProposalIds = message.ProposalIds.Select(Map).ToArray();
             message.Id = Map(message.Id); message.NodeId = Map(message.NodeId); message.GoalId = Maybe(message.GoalId);
             message.ReplyToMessageId = Maybe(message.ReplyToMessageId);
-            if (message.ResponseStatus == "pending") message.ResponseStatus = "failed";
+            if (message.ResponseStatus == "pending") message.ResponseStatus = hasSavedAnswer ? "completed" : "failed";
             message.Citations = message.Citations.Select(Map).ToArray(); message.ScopeNodeIds = message.ScopeNodeIds.Select(Map).ToArray();
         }
         foreach (var goal in snapshot.Goals)
@@ -231,6 +235,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
         }
         CampaignBackupValidation.Remap(snapshot, Map);
         ContextBackupValidation.Remap(snapshot, Map);
+        ConversationExecutionBackup.Remap(snapshot, Map);
         foreach (var share in snapshot.ConversationShares)
         {
             share.Id = Map(share.Id); share.WorkspaceId = workspace.Id;
@@ -243,6 +248,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
         {
             db.Workspaces.Add(workspace); db.Nodes.AddRange(snapshot.Nodes); db.Conversations.AddRange(snapshot.Conversations);
             db.AddRange(snapshot.ConversationShares);
+            db.AddRange(snapshot.ConversationExecutions);
             db.AddRange(CampaignBackupValidation.Records(snapshot));
             db.AddRange(ContextBackupValidation.Records(snapshot));
             db.Proposals.AddRange(snapshot.Proposals); db.Jobs.AddRange(snapshot.Jobs); db.Messages.AddRange(snapshot.Messages);
@@ -287,6 +293,7 @@ public sealed class BackupService(AtlasDb db, WorkRuntime runtime, ResearchLimit
         records.AddRange(snapshot.Proposals); records.AddRange(snapshot.Jobs); records.AddRange(snapshot.Messages); records.AddRange(snapshot.Imports);
         records.AddRange(snapshot.Conversations); records.AddRange(snapshot.Goals); records.AddRange(snapshot.Activities); records.AddRange(snapshot.GoalLinks);
         records.AddRange(snapshot.ConversationShares);
+        records.AddRange(snapshot.ConversationExecutions);
         records.AddRange(CampaignBackupValidation.Records(snapshot));
         records.AddRange(ContextBackupValidation.Records(snapshot));
         records.AddRange(snapshot.Calls); records.AddRange(snapshot.Relations); records.AddRange(snapshot.EvidenceLinks); records.AddRange(snapshot.TreeChanges); records.AddRange(snapshot.OrganizationPreviews);

@@ -4,7 +4,7 @@ A workspace can contain multiple independent conversations. Each chooses one to 
 
 ## Ask questions and direct research in the same chat
 
-Ordinary answers explain saved research, compare alternatives, and discuss proposed directions without web-search tools. A model's answer cannot approve an area or execute research by itself.
+Ordinary answers explain saved research, compare alternatives, and discuss proposed directions. Hosted web lookups follow the global **Allow web lookups in conversations** setting. A model's answer cannot approve an area or execute research by itself.
 
 Explicit commands direct work:
 
@@ -39,6 +39,8 @@ Normal chats use the global automatic context policy and automatic conversation 
 
 ## Progress and typed references
 
+Conversation replies use saved server-owned attempts, with observed activity and provisional answer streaming. Leaving or reloading the browser reconnects to the same attempt. Stop, Retry, and Regenerate are explicit controls; a server restart interrupts active attempts without automatically replaying them. See [long responses and recovery](conversational-reliability.md) for duration defaults, attempt history, and execution APIs.
+
 Requests, approvals, jobs, and result receipts retain their `originConversationId`. The legacy `originConversationNodeId` records the original knowledge scope. `ResearchActivity.conversationId` is the delivery destination. Multiple objectives can reuse saved evidence and receive results in their originating threads without broadcasting private conversation turns.
 
 Messages carry validated `proposalIds` and `campaignScopeIds` as navigation references. Only IDs supplied in local context and still allowed by the workspace, chat association, and knowledge scope are accepted. Proposal waiting age uses `reviewRequestedAt`; decision changes use `statusChangedAt`. Unknown historical timestamps remain unknown rather than being fabricated.
@@ -57,7 +59,7 @@ Historical node chats migrate into named conversations with their message IDs, t
 
 Chat JSON exports use **format 3**. Markdown and JSON exports include saved messages, citations, proposals/area references, activity, complete attachments, conversation memory, parent links, shared-answer provenance, and research-action state. A chat export is a handoff; use a workspace export for a restorable backup.
 
-Workspace backups use **format 7**, accepting formats 1–7. Restore remaps parent/child, message, share, evidence, proposal, and campaign references together. Pending actions are dismissed, pending replies become failed historical records, and active investigations are paused or failed. Restore does not execute them. Derived memories require regeneration against restored IDs, and the installation's global automatic maintenance policy applies to the restored workspace. Credentials and global preferences remain outside these exports.
+Workspace backups use **format 11**, accepting formats 1–11. Conversation execution history and provisional drafts are included; restored active attempts become interrupted historical records. Restore remaps parent/child, message, share, evidence, proposal, and campaign references together. Pending actions are dismissed, pending replies become failed historical records, and active investigations are paused or failed. Restore does not execute them. Derived memories require regeneration against restored IDs, and the installation's global automatic maintenance policy applies to the restored workspace. Credentials and global preferences remain outside these exports.
 
 ## API
 
@@ -78,7 +80,7 @@ Conversation routes use the existing `X-Atlas-Workspace` selection rules.
 | `GET /api/conversations/{id}/activity` | Latest 200 deliveries in chronological order. |
 | `GET /api/conversations/{id}/export?format=md` | Complete Markdown handoff; `format=json` returns format-3 records. |
 
-Request IDs are idempotent within a conversation. Reusing one with different content is a conflict; different conversations may use the same client-generated ID. A completed retry returns its original answer without another automatic compaction or model call. A pending/failed request requires a new intentional request ID to retry. The title `New chat` is replaced by a bounded first-message title without an extra model call.
+Request IDs are idempotent within a conversation. Reusing one with different content is a conflict; different conversations may use the same client-generated ID. A completed retry returns its original answer without another automatic compaction or model call. Repeated accepted request IDs observe the same saved attempt, including pending or failed attempts. Use the execution retry endpoint with a new intentional request ID to retry the original question without duplicating it. The title `New chat` is replaced by a bounded first-message title without an extra model call.
 
 ### Compatibility fields
 

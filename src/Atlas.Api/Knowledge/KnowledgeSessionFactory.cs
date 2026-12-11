@@ -9,7 +9,8 @@ namespace Atlas.Api.Knowledge;
 /// model callbacks outside the application request's tracked write transaction.</summary>
 public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRuntime runtime, ResearchLimits limits)
 {
-    public async Task<ReadOnlyKnowledgeSession> ForConversationAsync(Conversation conversation, ScopeContext context, CancellationToken ct)
+    public async Task<ReadOnlyKnowledgeSession> ForConversationAsync(Conversation conversation, ScopeContext context, CancellationToken ct,
+        ChatMessage? currentQuestion = null)
     {
         var roots = conversation.ScopeNodeIds.ToArray(); var initialIds = context.NodeIds.ToHashSet();
         var workspaceId = conversation.WorkspaceId; var conversationId = conversation.Id;
@@ -32,7 +33,7 @@ public sealed class KnowledgeSessionFactory(IServiceScopeFactory scopes, WorkRun
                     && (main.Contains(r.FromNodeId) || main.Contains(r.ToNodeId))).ToListAsync(token);
                 allowed.UnionWith(links.SelectMany(r => new[] { r.FromNodeId, r.ToNodeId }).Where(initialIds.Contains));
                 allowed.IntersectWith(initialIds);
-                return await scope.ServiceProvider.GetRequiredService<KnowledgeReader>().ReadAsync(workspaceId, allowed, roots, tool, args, token, conversationId);
+                return await scope.ServiceProvider.GetRequiredService<KnowledgeReader>().ReadAsync(workspaceId, allowed, roots, tool, args, token, conversationId, currentQuestion);
             }
             finally { runtime.Writes.Release(); }
         }, async token =>

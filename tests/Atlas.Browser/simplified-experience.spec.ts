@@ -69,10 +69,12 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   expect(await(await request.get('/api/campaigns',{headers})).json()).toHaveLength(0);
   await expect(page.locator('.conversation-branch .conversation-branch .conversation-link')).toHaveCount(1);
   const parentBefore=await(await request.get(`/api/conversations/${original.id}/messages`,{headers})).json();
+  const previousAnswers = await page.locator('.chat-message.assistant').count();
   await page.locator('#chat-input').fill('Explain the difference between an imported citation and verified evidence.');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.locator('.chat-message.user').last()).toContainText('Explain the difference');
-  await expect(page.locator('.assistant-thinking')).toHaveCount(0);
+  await expect(page.locator('.chat-message.assistant')).toHaveCount(previousAnswers + 1);
+  await expect(page.getByLabel('Response in progress')).toHaveCount(0);
   const answers=await(await request.get(`/api/conversations/${child.id}/messages`,{headers})).json();
   const answer=answers.filter((message:any)=>message.role==='assistant').at(-1);
   const answerText=await page.locator('.chat-message.assistant').last().locator('.message-body').innerText();

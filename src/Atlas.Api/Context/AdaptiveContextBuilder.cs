@@ -14,7 +14,7 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
     ConversationMemoryService memories, ContextPolicy policy, ResearchLimits researchLimits)
 {
     public async Task<PreparedChatContext> PrepareAsync(Conversation conversation, Workspace workspace,
-        MessageRequest request, IReadOnlyList<ChatAttachment> attachments, CancellationToken ct)
+        MessageRequest request, IReadOnlyList<ChatAttachment> attachments, CancellationToken ct, ChatMessage? currentQuestion = null)
     {
         var profile = policy.RequireProfile(request.ContextProfile ?? conversation.ContextProfile);
         var notices = new List<string> { ContextPolicy.EstimateNotice };
@@ -27,9 +27,20 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
         var knowledgeAllowance = Math.Min(researchLimits.ContextCharacters, Math.Max(256, (available - historyAllowance) * 3 / 2));
         var scope = await conversations.BuildContextAsync(conversation, request.IncludeRelated, ct, request.Content, knowledgeAllowance);
         var allowed = scope.NodeIds.ToHashSet(StringComparer.Ordinal);
-        var history = await CandidatesAsync(conversation.Id, request.Content, ct);
-        var eligible = history.Where(m => m.ScopeNodeIds.All(allowed.Contains) && m.ResponseStatus != "pending").ToList();
+        var history = await CandidatesAsync(conversation.Id, request.Content, ct, currentQuestion?.CreatedAt);
+        var eligible = history.Where(m => m.ScopeNodeIds.All(allowed.Contains) && m.ResponseStatus != "pending"
+            && (currentQuestion is null || m.Id != currentQuestion.Id && m.ReplyToMessageId != currentQuestion.Id && m.CreatedAt < currentQuestion.CreatedAt)).ToList();
+        // Keep all variants in the transcript; only the latest completed answer to an
+        // earlier question enters subsequent model context.
+        var latestReplies = eligible.Where(m => m.Role == "assistant" && m.ReplyToMessageId is not null)
+            .GroupBy(m => m.ReplyToMessageId).ToDictionary(g => g.Key!, g => g.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).First().Id);
+        eligible = eligible.Where(m => m.Role != "assistant" || m.ReplyToMessageId is null || latestReplies[m.ReplyToMessageId] == m.Id).ToList();
         var memory = await memories.FindFreshAsync(conversation, allowed, ct);
+        if (memory is not null && currentQuestion is not null)
+        {
+            var coveredIds = memory.CoveredIds();
+            if (await db.Messages.AnyAsync(m => coveredIds.Contains(m.Id) && m.ConversationId == conversation.Id && m.CreatedAt >= currentQuestion.CreatedAt, ct)) memory = null;
+        }
         var additional = new StringBuilder();
         var memoryTokens = 0;
         if (memory is not null)
@@ -65,7 +76,9 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
             selected.AddRange(group.Group); used += tokens;
         }
         selected = selected.DistinctBy(m => m.Id).OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).ToList();
-        var totalHistory = await db.Messages.CountAsync(m => m.ConversationId == conversation.Id, ct);
+        var historyCount = db.Messages.Where(m => m.ConversationId == conversation.Id);
+        if (currentQuestion is not null) historyCount = historyCount.Where(m => m.CreatedAt < currentQuestion.CreatedAt);
+        var totalHistory = await historyCount.CountAsync(ct);
         var omittedHistory = Math.Max(0, totalHistory - selected.Count);
         if (omittedHistory > 0) notices.Add($"{omittedHistory:N0} older or out-of-scope messages are not included verbatim. { (memoryTokens > 0 ? "A saved conversation summary is included; " : "") }the complete transcript is retained.");
         if (scope.Truncated) notices.Add("Research context contains selected saved evidence. Other records may exist; the agent can retrieve relevant details.");
@@ -91,10 +104,10 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
             coverage.Add(new(attachment.Id, attachment.FileName, attachment.ByteCount, attachment.CharacterCount, included, truncated));
             if (truncated) notices.Add($"“{attachment.FileName}”: {included:N0} of {attachment.CharacterCount:N0} characters are in the initial context. Its original is saved; relevant passages can be retrieved. This is not a full-document review.");
         }
-        var previousAttachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.ConversationId == conversation.Id
-                && db.Messages.Any(m => m.Id == a.MessageId && m.ConversationId == conversation.Id))
-            .OrderByDescending(a => a.CreatedAt).Take(20).ToListAsync(ct);
         var allowedHistoryIds = eligible.Select(m => m.Id).ToHashSet();
+        var previousAttachments = await db.Set<ChatAttachment>().AsNoTracking().Where(a => a.ConversationId == conversation.Id
+                && allowedHistoryIds.Contains(a.MessageId))
+            .OrderByDescending(a => a.CreatedAt).Take(20).ToListAsync(ct);
         foreach (var attachment in previousAttachments.Where(a => allowedHistoryIds.Contains(a.MessageId)))
         {
             var entry = $"SAVED CHAT DOCUMENT [{attachment.Id}] {attachment.FileName}; {attachment.CharacterCount} characters. Original is available by ID; its full content is not included here.\n";
@@ -116,20 +129,20 @@ public sealed class AdaptiveContextBuilder(AtlasDb db, ConversationApplication c
         }, attachments, policy.ModelContextTokens);
     }
 
-    private async Task<List<ChatMessage>> CandidatesAsync(string conversationId, string question, CancellationToken ct)
+    private async Task<List<ChatMessage>> CandidatesAsync(string conversationId, string question, CancellationToken ct, DateTime? before = null)
     {
-        var result = await db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId)
-            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).Take(120).ToListAsync(ct);
+        var candidates = db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId);
+        if (before is { } cutoff) candidates = candidates.Where(m => m.CreatedAt < cutoff);
+        var result = await candidates.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).Take(120).ToListAsync(ct);
         foreach (var term in Terms(question).Take(6))
         {
             var lower = term.ToLowerInvariant();
-            result.AddRange(await db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId && m.Content.ToLower().Contains(lower))
+            result.AddRange(await candidates.Where(m => m.Content.ToLower().Contains(lower))
                 .OrderByDescending(m => m.CreatedAt).Take(12).ToListAsync(ct));
         }
         var originals = result.Where(m => m.ReplyToMessageId != null).Select(m => m.ReplyToMessageId!).Distinct().ToArray();
         var users = result.Where(m => m.Role == "user").Select(m => m.Id).Distinct().ToArray();
-        result.AddRange(await db.Messages.AsNoTracking().Where(m => m.ConversationId == conversationId
-            && (originals.Contains(m.Id) || (m.ReplyToMessageId != null && users.Contains(m.ReplyToMessageId)))).ToListAsync(ct));
+        result.AddRange(await candidates.Where(m => originals.Contains(m.Id) || (m.ReplyToMessageId != null && users.Contains(m.ReplyToMessageId))).ToListAsync(ct));
         return result.DistinctBy(m => m.Id).OrderBy(m => m.CreatedAt).ThenBy(m => m.Id).ToList();
     }
 

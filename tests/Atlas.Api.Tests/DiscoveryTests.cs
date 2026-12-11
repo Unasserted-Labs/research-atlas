@@ -265,7 +265,7 @@ public sealed class DiscoveryTests
             application = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
                 services.AddScoped<DiscoveryApplication>();
-                foreach (var service in services.Where(s => s.ServiceType == typeof(IHostedService) && s.ImplementationType?.Assembly == typeof(AtlasApplication).Assembly).ToArray()) services.Remove(service);
+                foreach (var service in services.Where(s => s.ServiceType == typeof(IHostedService) && s.ImplementationType?.Assembly == typeof(AtlasApplication).Assembly && s.ImplementationType != typeof(Atlas.Api.Conversations.ConversationExecutionWorker)).ToArray()) services.Remove(service);
             }));
             Client = application.CreateClient();
         }

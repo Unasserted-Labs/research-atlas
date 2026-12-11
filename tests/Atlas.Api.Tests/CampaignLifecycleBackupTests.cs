@@ -23,7 +23,7 @@ public sealed class CampaignLifecycleBackupTests
         using var host = new CampaignHost(); using var owner = host.CreateClient(); var setup = await host.Setup(owner);
         var original = await Seed(host, owner, setup, "primary");
         var backup = (await owner.GetFromJsonAsync<JsonObject>("/api/export"))!;
-        Assert.Equal(10, backup["formatVersion"]!.GetValue<int>());
+        Assert.Equal(11, backup["formatVersion"]!.GetValue<int>());
         foreach (var name in LifecycleArrays) Assert.NotEmpty(backup[name]!.AsArray());
         await Good<JsonElement>(await owner.PostAsJsonAsync("/api/workspaces/restore/validate", new { backup }));
         var restored = await Good<JsonElement>(await owner.PostAsJsonAsync("/api/workspaces/restore", new { backup }));

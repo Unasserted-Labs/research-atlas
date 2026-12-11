@@ -162,7 +162,7 @@ public sealed class ResearchWorkflowTests
         factory.Engine.ChatHandler = (_, _) => { calls++; return Task.FromResult(new ChatOutput("", [])); };
         var request = new MessageRequest("Research this", RequestId: "invalid-answer");
         Assert.Equal(HttpStatusCode.BadGateway, (await client.PostAsJsonAsync($"/api/nodes/{root}/messages", request)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync($"/api/nodes/{root}/messages", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, (await client.PostAsJsonAsync($"/api/nodes/{root}/messages", request)).StatusCode);
         using var scope = factory.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
         Assert.Equal("failed", (await db.Messages.SingleAsync()).ResponseStatus); Assert.Equal(1, calls);
         Assert.Empty(await db.Proposals.ToListAsync()); Assert.Empty(await db.ResearchGoals.ToListAsync()); Assert.Empty(await db.Findings.ToListAsync());
@@ -348,7 +348,7 @@ public sealed class ResearchWorkflowTests
     }
 
     [Fact]
-    public async Task Cancelled_chat_after_model_returns_cannot_leave_a_pending_message_or_partial_proposals()
+    public async Task Disconnected_chat_wait_does_not_cancel_the_saved_attempt_or_its_valid_final_result()
     {
         using var factory = new AtlasFactory(); using var client = factory.CreateClient(); var root = await factory.SetupAsync(client);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -365,12 +365,15 @@ public sealed class ResearchWorkflowTests
         for (var attempt = 0; attempt < 200; attempt++)
         {
             using var check = factory.Services.CreateScope(); var database = check.ServiceProvider.GetRequiredService<AtlasDb>();
-            if (await database.Messages.AnyAsync(m => m.ResponseStatus == "failed")) break;
+            if (await database.Messages.AnyAsync(m => m.Role == "assistant") && factory.Services.GetRequiredService<WorkRuntime>().ActiveChats.IsEmpty) break;
             await Task.Delay(20);
         }
         using var scope = factory.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AtlasDb>();
-        Assert.Equal("failed", (await db.Messages.SingleAsync()).ResponseStatus);
-        Assert.Empty(await db.ResearchGoals.ToListAsync()); Assert.Empty(await db.Proposals.ToListAsync()); Assert.Empty(await db.ResearchActivities.ToListAsync());
+        Assert.Equal("completed", (await db.Messages.SingleAsync(m => m.Role == "user")).ResponseStatus);
+        Assert.Equal("Late response", (await db.Messages.SingleAsync(m => m.Role == "assistant")).Content);
+        Assert.Single(await db.ResearchGoals.ToListAsync()); Assert.Single(await db.Proposals.ToListAsync());
+        Assert.Equal("completed", (await db.Set<Atlas.Api.Conversations.ConversationExecution>().SingleAsync()).Status);
+        Assert.Single(await db.Calls.ToListAsync());
         Assert.Empty(factory.Services.GetRequiredService<WorkRuntime>().ActiveChats);
     }
 
@@ -414,7 +417,7 @@ public sealed class ResearchWorkflowTests
     }
 
     [Fact]
-    public async Task Internally_timed_out_chat_rejects_a_provider_that_returns_after_ignoring_cancellation()
+    public async Task Explicit_owner_time_limit_rejects_a_provider_that_returns_after_ignoring_cancellation()
     {
         using var factory = new AtlasFactory(); factory.Configuration["Research:TimeoutSeconds"] = "10";
         using var client = factory.CreateClient(); var root = await factory.SetupAsync(client);

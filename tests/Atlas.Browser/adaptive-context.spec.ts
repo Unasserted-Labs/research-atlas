@@ -28,7 +28,7 @@ test('preserve oversized research documents, disclose reply context, and retain 
   await page.getByRole('button', { name: 'Keep full text as an attachment', exact: true }).click();
   await expect(input).toHaveValue('');
   await input.fill('Explain the uncertainty in the attached handoff.');
-  const sent = page.waitForRequest(request => request.url().endsWith('/messages') && request.method() === 'POST');
+  const sent = page.waitForRequest(request => request.url().endsWith('/executions') && request.method() === 'POST');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({ unified: true, contextProfile: 'auto' });
   await expect(page.locator('.chat-message.assistant')).toHaveCount(1);

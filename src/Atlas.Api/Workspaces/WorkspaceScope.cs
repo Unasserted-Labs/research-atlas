@@ -58,6 +58,7 @@ public sealed class WorkspaceActivity(AtlasDb db, WorkRuntime runtime)
     {
         var ids = db.Nodes.Where(n => n.WorkspaceId == workspaceId).Select(n => n.Id);
         if (runtime.ActiveChats.Any(c => c.Value == workspaceId)
+            || await db.Set<Atlas.Api.Conversations.ConversationExecution>().AnyAsync(e => e.WorkspaceId == workspaceId && (e.Status == "queued" || e.Status == "running"), ct)
             || await db.Set<ResearchCampaign>().AnyAsync(c => c.WorkspaceId == workspaceId && (c.Status == "queued" || c.Status == "running"), ct)
             || await db.Jobs.AnyAsync(j => ids.Contains(j.NodeId) && (j.Status == "queued" || j.Status == "running"), ct)
             || await db.Imports.AnyAsync(i => ids.Contains(i.TargetNodeId) && (i.Status == "queued" || i.Status == "analyzing"), ct)

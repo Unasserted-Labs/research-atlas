@@ -63,7 +63,7 @@ public sealed class OrganizationWorker(IServiceScopeFactory scopes, WorkRuntime 
     private async Task AnalyzeAsync(string id, CancellationToken stoppingToken)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        cancellation.CancelAfter(TimeSpan.FromSeconds(limits.TimeoutSeconds));
+        limits.ApplyTimeout(cancellation);
         runtime.Running[ExecutionKey(id)] = cancellation; var acquired = false;
         try
         {
