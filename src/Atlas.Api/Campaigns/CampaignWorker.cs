@@ -226,10 +226,12 @@ public sealed class CampaignWorker(IServiceScopeFactory scopes, WorkRuntime runt
                 var tasks = await db.Set<CampaignTask>().AsNoTracking().Where(t => t.CampaignId == campaign.Id && t.ObjectiveVersion == claim.Version).ToListAsync(cancellation.Token);
                 await PrepareReviewReceiptAsync(claim, campaign, tasks, packet, lifecycle.CurrentMilestoneId, cancellation.Token);
                 var knowledge = await knowledgeSessions.ForCampaignAsync(campaign, null, context, cancellation.Token, claim.LeaseId, claim.InvocationId);
+                stage = "leadReview";
                 var review = await scope.ServiceProvider.GetRequiredService<ICampaignReasoner>().ReviewCampaignAsync(new(campaign, workspace.Instructions, context, areas, tasks)
                 { Knowledge = knowledge, AcceptedEvidence = packet, Lifecycle = lifecycle, InputTokenBudget = profile.InputTokenBudget, ModelContextTokens = policy.ModelContextTokens, OutputReserveTokens = policy.OutputReserveTokens }, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 context = context with { AllowedSourceIds = context.AllowedSourceIds.Concat(knowledge.AllowedSourceIds).Distinct().ToArray(), Truncated = context.Truncated || knowledge.Notices.Count > 0 };
+                stage = "reviewPersistence";
                 await CompleteReviewAsync(claim, review, context, packet, knowledge.FullyReadFindingIds, lifecycle.CurrentMilestoneId, cancellation.Token);
             }
             else

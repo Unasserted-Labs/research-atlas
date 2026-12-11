@@ -47,7 +47,7 @@ public static class CampaignAccountingLedger
     {
         foreach (var invocation in (await db.Set<CampaignInvocation>().Where(i => i.CampaignId == campaignId && (i.Outcome == "reserved" || i.Outcome == "running")).ToListAsync(ct)).Where(i => i.Outcome is "reserved" or "running"))
         { invocation.Outcome = outcome; invocation.CompletedAt = DateTime.UtcNow; }
-        foreach (var review in await db.Set<CampaignReviewReceipt>().Where(r => r.CampaignId == campaignId && (r.Status == "preparing" || r.Status == "running")).ToListAsync(ct))
+        foreach (var review in (await db.Set<CampaignReviewReceipt>().Where(r => r.CampaignId == campaignId && (r.Status == "preparing" || r.Status == "running")).ToListAsync(ct)).Where(r => r.Status is "preparing" or "running"))
         { review.Status = outcome; review.CompletedAt = DateTime.UtcNow; }
     }
 
