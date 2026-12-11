@@ -4,6 +4,8 @@ A connection with **Full Atlas control** can ask questions, investigate a goal, 
 
 These six MCP tools wrap the existing application services and durable action receipts. The older knowledge and action tools remain available. Configure the connection in [local coding-agent connections](local-agent-tools.md). Use IDs returned by your own Atlas installation in the examples below.
 
+Atlas owns research methodology within the caller's authorized boundaries. The caller owns engineering decisions and execution. See [autonomous research collaboration](autonomous-research-collaboration.md) for upfront authorization, focused recovery, and the acceptance story. Discovery, comparison and evidence discussion can stay conversational; they do not require a campaign.
+
 ## Begin with a question or an existing goal
 
 `ask_atlas` is ordinary discussion. It can explain, compare and use web lookup according to global conversation settings. It saves a discussion chat but creates no campaign, topic or approval request. A quoted `/research` command is still discussion through this tool.
@@ -43,6 +45,32 @@ For a new goal, call `research_with_atlas` with `objective` and optionally the d
 
 Retain `result.campaignId`. Repeating the same objective in the same conversation reuses its existing goal. A concluded goal needs new accepted evidence for reassessment, or an explicit next milestone; repeating its objective does not create a duplicate. If the conversation follows several goals, supply the campaign ID. An incompatible objective or scope produces a conflict rather than replacing the old goal. Use `campaign.control` with `action: "redirect"` only when the overarching objective actually changes; use `campaign.milestone` for the next testable question within that same objective.
 
+### Authorize bounded research in the initial request
+
+For a new goal, a full-control caller may include `authorizedScope` and `budget` in `research_with_atlas`:
+
+```json
+{
+  "objective": "Compare archive representations that retain evidence identity across export and restore.",
+  "authorizedScope": {
+    "boundaries": "Compare data representations, identifier mapping and recovery mechanisms. Exclude model training, deployment changes and unrelated storage products.",
+    "successCriteria": "Identify the leading alternatives, their supporting and conflicting evidence, and either an answer or one small experiment that distinguishes them.",
+    "maxTasks": 3
+  },
+  "budget": { "maxModelCalls": 8, "maxResearchCalls": 4, "maxTasks": 4, "maxDurationMinutes": 20 },
+  "idempotencyKey": "archive-delegation-1",
+  "workspaceId": "<workspace-id>"
+}
+```
+
+The approved area and stopping criteria are saved before the first review. Atlas chooses task questions and follows useful leads within that area without another approval for routine work. The model cannot approve its own newly proposed areas. Its recommendations do not adopt a production architecture.
+
+If `authorizedScope` is present and `budget` is omitted, the finite default is 12 model calls, 6 research calls, 8 logical tasks and 30 active minutes; the area defaults to 3 logical tasks. Owner ceilings may further reduce those limits. The effective limits and policy source are visible in status. Explicit allowances remain cumulative through resume and experiment feedback. Use `campaign.budget` to deliberately revise a campaign allowance; an agent cannot raise or disable an existing global owner ceiling.
+
+To authorize more distinct questions inside an already approved area, use `campaign.decide` with `decision: "approve"` and an explicit increased `maxTasks`, within the campaign allowance. This saves the new area cap without starting work or replaying initial questions. Resume separately when intended. Changing global settings or merely resuming does not enlarge an approved area's task count.
+
+These two creation arguments are rejected on an existing campaign rather than silently replacing its authority. Existing goals keep their approved areas. Omit `authorizedScope` for the ordinary plan-and-review experience, or use `ask_atlas` for discovery alone.
+
 ## Let Atlas identify the next useful action
 
 Call `get_atlas_status` or `get_research_brief` with:
@@ -70,7 +98,7 @@ Follow `nextAction`:
 | `implement` | Read the supporting evidence and limitations before implementing the recommended approach. |
 | `reconsider` | Inspect conflicting evidence and competing hypotheses before choosing another approach. |
 | `reassessEvidence` | Resume the same goal because new accepted measurements have not yet informed a decision. |
-| `ownerCeiling` | Inspect policy and usage. Only the owner can raise or disable an existing global ceiling. |
+| `budgetExhausted` | Read the unresolved question and policy source. A caller allowance needs an explicit budget revision; only the owner can raise or disable an existing global ceiling. |
 | `stopped` | The goal is cancelled. Its records remain readable; an ordinary resume cannot restart it. |
 | `readConclusion` | Read the conclusion and uncertainty. Set a new milestone only when further work is intended. |
 
@@ -149,6 +177,31 @@ Poll the current evidence state with `get_atlas_status`:
 `received` means saved. `accepted` means admitted as externally reported, unverified evidence. `evaluated` means a recorded review assessed it. `applied` means that review recorded how it affected the research decision. Read the assessment and evidence omissions before claiming the experiment changed Atlas's conclusion.
 
 ## Retries and spending
+
+### Retry one failed investigation
+
+Read `get_atlas_status` or `get_research_brief`. Their `handoff` separates approved boundaries, queued work, completed tasks with saved findings and sources, failed attempts, the latest assessment, proposed experiments and received/evaluated results. A plan, source count, research-enabled call or completed synthesis alone is not completed source research. Demo evidence remains labeled illustrative.
+
+For a failed task in an existing approved area, call:
+
+```json
+{
+  "campaignId": "<existing-campaign-id>",
+  "expectedVersion": 1,
+  "retryScopeId": "<approved-area-id>",
+  "retryTaskId": "<failed-task-id>",
+  "idempotencyKey": "retry-failed-archive-question-once",
+  "workspaceId": "<workspace-id>"
+}
+```
+
+`retryTaskId` can be omitted only when the area has exactly one eligible failed or interrupted task. Atlas runs that task and at most one assessment, preserving unrelated queued work, completed findings and failed-attempt diagnostics. The retry consumes cumulative call and time allowance; it does not create a new logical research question or replenish any allowance. The active selection survives restart and backup/restore. A successful retry does not authorize its own follow-up loop: additional work is returned as a proposal for the caller to consider.
+
+The owner UI exposes **Retry this investigation** beside eligible failed tasks. The action catalog also exposes `campaign.retry` with `{ "id": "<campaign-id>", "request": { "expectedVersion": 1, "scopeId": "<area-id>", "taskId": "<task-id>" } }`.
+
+If that bounded attempt fails and you decide to continue from existing evidence, end its inactive restriction with **End focused retry** or `campaign.retry.stop`, using `{ "id": "<campaign-id>", "request": { "expectedVersion": 1, "retryId": "<retry-history-id>" } }`. This preserves the failure and leaves the campaign paused; it starts no work. You can then deliberately resume the parent campaign or return an experiment report. An interrupted retry must not quietly turn into a general resume.
+
+Do not use ordinary resume when the intent is to retry only one failed scope: resume can continue other already queued work. A new deliberate retry needs a new action key; repeating the same key after a timeout retrieves the original receipt and does not dispatch another attempt.
 
 Mutation tools require a stable `idempotencyKey`. Retry an uncertain call using the exact same key, payload and workspace. The original action receipt is returned, so its embedded result is a snapshot; `get_atlas_status` gives the latest campaign/report state. Changed content under the same key conflicts instead of silently resubmitting. Interrupted operations remain inspectable through `get_atlas_action`.
 

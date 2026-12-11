@@ -92,6 +92,7 @@ internal static class BackupReader
                 ConversationMemories = Records<ConversationMemory>(Array(value, "conversationMemories")),
                 Campaigns = Records<ResearchCampaign>(Array(value, "campaigns")), CampaignScopes = Records<CampaignScope>(Array(value, "campaignScopes")),
                 CampaignTasks = Records<CampaignTask>(Array(value, "campaignTasks")), CampaignEvents = Records<CampaignEvent>(Array(value, "campaignEvents")),
+                CampaignRetries = Records<CampaignRetrySelection>(Array(value, "campaignRetries")),
                 CampaignConversations = Records<CampaignConversationLink>(Array(value, "campaignConversations")),
                 CampaignInvocations = Records<CampaignInvocation>(Array(value, "campaignInvocations")),
                 CampaignEvidenceReceipts = Records<CampaignEvidenceReceipt>(Array(value, "campaignEvidenceReceipts")),

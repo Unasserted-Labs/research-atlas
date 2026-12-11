@@ -173,6 +173,11 @@
 .campaign-policy-summary dl { display:grid; gap:8px; }
 .campaign-policy-summary dl > div { display:flex; align-items:baseline; justify-content:space-between; gap:14px; }
 .campaign-policy-summary dd { margin:0; }
+.campaign-task-retry { margin-top:14px; }
+.campaign-focused-retry { margin-top:14px; padding:12px; border:1px solid var(--line); border-radius:7px; }
+.campaign-previous-attempts { margin-top:18px; padding-top:14px; border-top:1px solid var(--line-soft); }
+.campaign-previous-attempts h5 { margin:0 0 8px; font-size:14px; }
+.campaign-previous-attempts article + article { border-top:1px solid var(--line-soft); margin-top:12px; padding-top:12px; }
 @media(max-width:760px){.campaign-evidence-table{min-width:500px}}
 .campaign-experiment-reports > article { border:1px solid var(--line); border-radius:7px; padding:13px; margin-top:12px; overflow-wrap:anywhere; }
 .campaign-report-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; }

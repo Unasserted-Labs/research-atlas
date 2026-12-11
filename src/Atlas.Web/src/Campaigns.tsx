@@ -7,7 +7,7 @@ import { errorMessage, nodeScope, serverDate } from './api';
 import { WaitingAge } from './Conversations';
 import { ResearchResults } from './ResearchActivity';
 import { campaignLabels, campaignsApi } from './campaignsApi';
-import type { CampaignDetail, CampaignScope, ResearchCampaign } from './campaignsApi';
+import type { CampaignDetail, CampaignScope, CampaignTask, ResearchCampaign } from './campaignsApi';
 import type { Conversation } from './conversationsApi';
 import type { ResearchNode, Source } from './types';
 import type { SourceSelection } from './ImportResearch';
@@ -52,6 +52,8 @@ export function CampaignCard({detail,nodes,compact=false,readOnly,onScope,onCont
   const currentScopes=scopes.filter(scope=>scope.objectiveVersion===campaign.version);
   const working=['queued','running','awaitingApproval'].includes(campaign.status);
   const resumable=['paused','failed','budgetExhausted','needsExperiment','noProgress'].includes(campaign.status);
+  const retryAllowed=!working&&!['cancelled','concluded'].includes(campaign.status)&&!tasks.some(task=>task.status==='running');
+  const activeRetry=detail.retries?.find(retry=>!retry.completedAt);
   const sources=nodes.flatMap(node=>node.sources);
   const [expanded,setExpanded]=useState(!compact), [decisionBusy,setDecisionBusy]=useState(''), [decisionError,setDecisionError]=useState('');
   async function decide(scope: CampaignScope, decision: 'approve'|'reject'|'defer') {
@@ -66,6 +68,19 @@ export function CampaignCard({detail,nodes,compact=false,readOnly,onScope,onCont
     catch(reason) { setDecisionError(errorMessage(reason)); }
     finally { setDecisionBusy(''); }
   }
+  async function retry(task: CampaignTask) {
+    setDecisionBusy(task.id);setDecisionError('');
+    try { onChanged(await campaignsApi.retry(campaign, task)); }
+    catch(reason) { setDecisionError(errorMessage(reason)); }
+    finally { setDecisionBusy(''); }
+  }
+  async function stopRetry() {
+    if(!activeRetry)return;
+    setDecisionBusy(activeRetry.id);setDecisionError('');
+    try { onChanged(await campaignsApi.stopRetry(campaign, activeRetry.id)); }
+    catch(reason) { setDecisionError(errorMessage(reason)); }
+    finally { setDecisionBusy(''); }
+  }
   useEffect(()=>{if(!compact)setExpanded(true);},[compact]);
   return <section className={`campaign-card ${compact?'compact-campaign':''}`} aria-label="Research activity" data-campaign-id={campaign.id}>
     <div className="campaign-heading"><span className={`campaign-status ${campaign.status}`}>{['queued','running'].includes(campaign.status)?<LoaderCircle size={16} className="spin"/>:campaign.status==='concluded'?<CheckCircle2 size={16}/>:campaign.status==='needsExperiment'?<FlaskConical size={16}/>:<Target size={16}/>}<strong>{campaignLabels[campaign.status]}</strong></span><time dateTime={campaign.updatedAt} title={serverDate(campaign.updatedAt).toLocaleString()}>{serverDate(campaign.updatedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</time></div>
@@ -76,9 +91,16 @@ export function CampaignCard({detail,nodes,compact=false,readOnly,onScope,onCont
     {campaign.status==='needsExperiment'&&!detail.evidenceReceipts?.some(receipt=>receipt.status==='accepted')&&<div className="campaign-next-step"><FlaskConical size={20}/><p>Further progress needs an experiment or external measurement. Add your observations to the relevant topic in the map, then resume research to assess what they mean.</p></div>}
     <PendingEvidenceNotice detail={detail}/>
     {campaign.error&&<div className="inline-error" role="alert">{campaign.error}</div>}
+    {activeRetry&&<section className="campaign-focused-retry" aria-label="Focused investigation retry">
+      <p className="field-hint" role="status">This campaign is restricted to one investigation and its assessment. Other investigations remain stopped.</p>
+      {retryAllowed&&activeRetry.objectiveVersion===campaign.version&&<>
+        <p className="field-hint">Ending the focused retry keeps this campaign paused. You can then choose ordinary continuation using the saved evidence.</p>
+        <button className="button secondary small" disabled={readOnly||!!decisionBusy} onClick={()=>void stopRetry()}>{decisionBusy===activeRetry.id?<LoaderCircle size={14} className="spin"/>:<Square size={14}/>}End focused retry</button>
+      </>}
+    </section>}
     {pending.length>0&&<div className="campaign-approval-list"><div className="campaign-section-label"><Inbox size={15}/><strong>{pending.length} {pending.length===1?'area needs':'areas need'} approval</strong></div>{pending.map(scope=><article key={scope.id} className="inline-research-approval"><button className="approval-title text-button" onClick={()=>onScope(scope)}><strong>{scope.title}</strong><ArrowUpRight size={14}/></button><p>{scope.expectedOutcome||scope.question}</p><WaitingAge proposal={{status:'pending',createdAt:scope.createdAt}}/><div className="inline-approval-actions"><button className="button primary small" disabled={readOnly||!!decisionBusy} onClick={()=>void decide(scope,'approve')}><Check size={14}/>Approve</button><button className="button secondary small" disabled={readOnly||!!decisionBusy} onClick={()=>void discuss(scope)}><MessageSquare size={14}/>Discuss</button><button className="text-button" disabled={readOnly||!!decisionBusy} onClick={()=>void decide(scope,'defer')}>Later</button><button className="text-button" disabled={readOnly||!!decisionBusy} onClick={()=>void decide(scope,'reject')}>Reject</button><button className="text-button" onClick={()=>onScope(scope)}>Why this area?</button></div></article>)}</div>}
     {decisionError&&<div className="inline-error" role="alert">{decisionError}</div>}
-    <div className="campaign-controls">{working&&<button className="button secondary small" disabled={readOnly} onClick={()=>onControl('pause')}><Pause size={14}/>Pause</button>}{resumable&&<button className="button primary small" disabled={readOnly} onClick={()=>onControl('resume')}><Play size={14}/>Resume research</button>}<button className="button subtle-button small" disabled={readOnly} onClick={()=>onControl('redirect')}><RotateCcw size={14}/>Change direction</button>{!['cancelled','concluded'].includes(campaign.status)&&<button className="button subtle-button small" disabled={readOnly} onClick={()=>onControl('cancel')}><Square size={13}/>Stop research</button>}</div>
+    <div className="campaign-controls">{working&&<button className="button secondary small" disabled={readOnly||!!decisionBusy} onClick={()=>onControl('pause')}><Pause size={14}/>Pause</button>}{resumable&&<button className="button primary small" disabled={readOnly||!!decisionBusy} onClick={()=>onControl('resume')}><Play size={14}/>Resume research</button>}<button className="button subtle-button small" disabled={readOnly||!!decisionBusy} onClick={()=>onControl('redirect')}><RotateCcw size={14}/>Change direction</button>{!['cancelled','concluded'].includes(campaign.status)&&<button className="button subtle-button small" disabled={readOnly||!!decisionBusy} onClick={()=>onControl('cancel')}><Square size={13}/>Stop research</button>}</div>
     {compact&&<button className="campaign-expand text-button" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{expanded?'Hide research details':'Show what Atlas did'}<ChevronDown size={15}/></button>}
     {expanded&&<div className="campaign-expanded">
       <CampaignBriefBasis detail={detail} onSelect={onSelect}/>
@@ -87,7 +109,35 @@ export function CampaignCard({detail,nodes,compact=false,readOnly,onScope,onCont
       {!!campaign.openQuestions.length&&<section><h4>Remaining questions</h4><ul className="campaign-open-questions">{campaign.openQuestions.map((question,index)=><li key={index}>{question}</li>)}</ul></section>}
       {!!campaign.citedSourceIds.length&&<div className="campaign-citations">{campaign.citedSourceIds.map(id=>{const source=sources.find(item=>item.id===id);return source&&<button className="reference-chip" key={id} onClick={()=>onInspectSource(source)}><BookOpen size={14}/>{source.title}</button>;})}</div>}
       {currentScopes.some(scope=>scope.status!=='pending'||stopped)&&<section><h4>Research areas</h4><div className="campaign-scope-list">{currentScopes.filter(scope=>scope.status!=='pending'||stopped).map(scope=><button key={scope.id} onClick={()=>onScope(scope)}><span>{scope.title}</span><span className="outline-pill">{scope.status==='deferred'?'Saved for later':scope.status==='approved'?'Approved':scope.status}</span><ArrowUpRight size={14}/></button>)}</div></section>}
-      {!!tasks.length&&<section><h4>Investigations</h4><div className="campaign-tasks">{tasks.map(task=><details key={task.id} className="campaign-task"><summary><span className={`task-state ${task.status}`}>{task.status==='running'?<LoaderCircle size={15} className="spin"/>:task.status==='completed'?<CheckCircle2 size={15}/>:<Clock3 size={15}/>}</span><span><strong>{task.question}</strong><small>{task.status}{task.objectiveVersion!==campaign.version?' · earlier objective':''}</small></span><ChevronDown size={15}/></summary><div className="campaign-task-content">{task.summary&&<div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{task.summary}</ReactMarkdown></div>}{task.error&&<p className="inline-error">{task.error}</p>}<ResearchResults findingIds={task.findingIds} sourceIds={task.sourceIds} nodes={nodes} onSelect={onSelect} onSource={onSource}/>{(task.reusedFindingIds?.length||task.reusedSourceIds?.length)>0&&<p className="field-hint">Reused {task.reusedFindingIds.length} existing findings and {task.reusedSourceIds.length} existing sources.</p>}{task.contextTruncated&&<p className="field-hint">This investigation used a bounded selection of saved knowledge.</p>}</div></details>)}</div></section>}
+      {!!tasks.length&&<section><h4>Investigations</h4><div className="campaign-tasks">{tasks.map(task=>{
+        const previousAttempts=detail.retries?.filter(retry=>retry.taskId===task.id)||[];
+        const canRetry=retryAllowed&&task.objectiveVersion===campaign.version
+          &&(task.status==='failed'||task.status==='cancelled'&&task.startedAt!==null)
+          &&currentScopes.some(scope=>scope.id===task.scopeId&&scope.status==='approved'&&scope.nodeId===task.nodeId);
+        return <details key={task.id} className="campaign-task" data-task-id={task.id}>
+          <summary><span className={`task-state ${task.status}`}>{task.status==='running'?<LoaderCircle size={15} className="spin"/>:task.status==='completed'?<CheckCircle2 size={15}/>:<Clock3 size={15}/>}</span><span><strong>{task.question}</strong><small>{task.status}{task.objectiveVersion!==campaign.version?' · earlier objective':''}{activeRetry?.taskId===task.id?' · selected retry':''}</small></span><ChevronDown size={15}/></summary>
+          <div className="campaign-task-content">
+            {task.summary&&<div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{task.summary}</ReactMarkdown></div>}
+            {task.error&&<p className="inline-error">{task.error}</p>}
+            <ResearchResults findingIds={task.findingIds} sourceIds={task.sourceIds} nodes={nodes} onSelect={onSelect} onSource={onSource}/>
+            {(task.reusedFindingIds?.length||task.reusedSourceIds?.length)>0&&<p className="field-hint">Reused {task.reusedFindingIds.length} existing findings and {task.reusedSourceIds.length} existing sources.</p>}
+            {task.contextTruncated&&<p className="field-hint">This investigation used a bounded selection of saved knowledge.</p>}
+            {canRetry&&<div className="campaign-task-retry">
+              <p className="field-hint">Run this investigation once, then assess its result. This uses the remaining research allowance and leaves other investigations stopped.</p>
+              <button className="button secondary small" disabled={readOnly||!!decisionBusy} onClick={()=>void retry(task)}>{decisionBusy===task.id?<LoaderCircle size={14} className="spin"/>:<RotateCcw size={14}/>}Retry this investigation</button>
+            </div>}
+            {!!previousAttempts.length&&<section className="campaign-previous-attempts" aria-label="Previous investigation attempts"><h5>Previous attempts</h5>
+              {previousAttempts.map(attempt=><article key={attempt.id}>
+                <p className="field-hint">{attempt.previousStatus} · Before retry requested <time dateTime={attempt.createdAt}>{serverDate(attempt.createdAt).toLocaleString()}</time></p>
+                {attempt.previousError&&<p className="inline-error">{attempt.previousError}</p>}
+                {attempt.previousSummary&&<div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{attempt.previousSummary}</ReactMarkdown></div>}
+                <ResearchResults findingIds={attempt.previousFindingIds} sourceIds={attempt.previousSourceIds} nodes={nodes} onSelect={onSelect} onSource={onSource}/>
+                {attempt.followUpProposal&&<p className="field-hint">Proposed follow-up: {attempt.followUpProposal}</p>}
+              </article>)}
+            </section>}
+          </div>
+        </details>;
+      })}</div></section>}
       <CampaignAccounting detail={detail} onSelect={onSelect}/>
       <details className="campaign-history"><summary>Research history<ChevronDown size={15}/></summary><ol>{events.map(event=><li key={event.id}><time dateTime={event.createdAt} title={serverDate(event.createdAt).toLocaleString()}>{serverDate(event.createdAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</time><span>{event.summary}</span></li>)}</ol>{detail.accounting&&detail.accounting.totalEvents>detail.accounting.returnedEvents?<p className="field-hint">Showing {detail.accounting.returnedEvents.toLocaleString()} of {detail.accounting.totalEvents.toLocaleString()} saved events. Usage totals above cover the full history.</p>:events.length>=200&&<p className="field-hint">Showing the latest 200 events. A workspace backup includes the complete saved history.</p>}</details>
       {campaign.contextTruncated&&<p className="field-hint">This research used a selection of saved knowledge. Its conclusion may omit relevant saved material.</p>}

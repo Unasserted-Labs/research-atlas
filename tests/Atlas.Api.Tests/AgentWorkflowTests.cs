@@ -387,12 +387,20 @@ public sealed class AgentWorkflowTests
         var asked = await Call("ask_atlas", new() { ["question"] = "What approaches preserve citation identity?", ["idempotencyKey"] = "mcp-ask", ["nodeId"] = root });
         var conversation = asked.GetProperty("result").GetProperty("conversationId").GetString()!;
         using (var scope = host.Services.CreateScope()) Assert.Empty(await scope.ServiceProvider.GetRequiredService<AtlasDb>().Set<ResearchCampaign>().ToListAsync());
-        var started = await Call("research_with_atlas", new() { ["objective"] = "Find a simple durable citation archive.", ["conversationId"] = conversation, ["idempotencyKey"] = "mcp-research" });
+        var started = await Call("research_with_atlas", new() { ["objective"] = "Find a simple durable citation archive.", ["conversationId"] = conversation, ["idempotencyKey"] = "mcp-research",
+            ["authorizedScope"] = new { boundaries = "Compare evidence identity and archive recovery. Exclude model training.", successCriteria = "A supported comparison or one discriminating experiment.", maxTasks = 2 },
+            ["budget"] = new { maxModelCalls = 8, maxResearchCalls = 4, maxTasks = 4, maxDurationMinutes = 20 } });
         var id = started.GetProperty("result").GetProperty("campaignId").GetString()!;
         ResearchCampaign campaign;
         using (var scope = host.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AtlasDb>(); campaign = await db.Set<ResearchCampaign>().SingleAsync();
+            var approved = Assert.Single(await db.Set<CampaignScope>().ToListAsync()); Assert.Equal("approved", approved.Status); Assert.Equal(2, approved.MaxTasks);
+            Assert.Equal("explicit", (await db.Set<CampaignPolicyState>().SingleAsync()).Source);
+            Assert.Equal(8, campaign.MaxModelCalls);
+            // This fixture now advances from the explicitly delegated question to
+            // the saved experiment used by the rest of the protocol round trip.
+            foreach (var milestone in await db.Set<CampaignMilestone>().ToListAsync()) milestone.Status = "superseded";
             campaign.Status = "needsExperiment"; campaign.Phase = "synthesizing"; await db.SaveChangesAsync();
         }
         var fixture = await Lifecycle(host, campaign, root, false);

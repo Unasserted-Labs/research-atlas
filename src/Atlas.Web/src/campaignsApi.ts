@@ -21,6 +21,16 @@ export interface CampaignTask {
   summary: string; findingIds: string[]; sourceIds: string[]; reusedFindingIds: string[]; reusedSourceIds: string[]; contextTruncated: boolean;
   createdAt: string; startedAt: string | null; completedAt: string | null; error: string | null;
 }
+export interface CampaignRetrySelection {
+  id: string; campaignId: string; scopeId: string; taskId: string; objectiveVersion: number; status: string;
+  previousStatus: string; previousSummary: string; previousError: string | null;
+  previousStartedAt: string | null; previousCompletedAt: string | null;
+  previousInputTokens: number | null; previousOutputTokens: number | null; previousObservedSearchCalls: number | null;
+  previousContextTruncated: boolean; previousFindingIds: string[]; previousSourceIds: string[];
+  previousReusedFindingIds: string[]; previousReusedSourceIds: string[];
+  investigationOperationId: string | null; reviewId: string | null; followUpProposal: string;
+  createdAt: string; completedAt: string | null;
+}
 export interface CampaignEvent { id: string; campaignId: string; objectiveVersion: number; kind: string; summary: string; scopeId: string | null; taskId: string | null; createdAt: string }
 export interface CampaignInvocation {
   id: string; purpose: string; operation: string; researchEnabled: boolean; outcome: string; taskId?: string | null; reviewId?: string | null;
@@ -65,7 +75,7 @@ export interface CampaignLifecycle { milestones: CampaignMilestone[]; hypotheses
 export interface CampaignDetail {
   campaign: ResearchCampaign; scopes: CampaignScope[]; tasks: CampaignTask[]; events: CampaignEvent[];
   conversations?: { id: string; campaignId: string; conversationId: string; createdAt: string }[];
-  accounting?: CampaignAccounting; evidenceReceipts?: CampaignEvidenceReceipt[]; reviews?: CampaignReview[]; policy?: CampaignPolicy; lifecycle?: CampaignLifecycle;
+  accounting?: CampaignAccounting; evidenceReceipts?: CampaignEvidenceReceipt[]; reviews?: CampaignReview[]; policy?: CampaignPolicy; lifecycle?: CampaignLifecycle; retries?: CampaignRetrySelection[];
 }
 export const defaultCampaignBudget: CampaignBudget = { maxModelCalls:12, maxResearchCalls:6, maxTasks:8, maxDurationMinutes:30 };
 export const campaignLabels: Record<CampaignStatus, string> = {queued:'Preparing research',running:'Research in progress',awaitingApproval:'Needs your approval',paused:'Paused',concluded:'Conclusion reached',needsExperiment:'An experiment is needed',budgetExhausted:'Budget reached',noProgress:'Needs a new direction',failed:'Needs attention',cancelled:'Cancelled'};
@@ -75,6 +85,8 @@ export const campaignsApi = {
   scope: (id: string, signal?: AbortSignal) => request<CampaignDetail>(`/campaigns/scopes/${id}`,{signal}),
   create: (conversationId: string, scopeNodeId: string, objective: string, budget: CampaignBudget, requestId: string) => request<CampaignDetail>('/campaigns',{method:'POST',body:JSON.stringify({conversationId,scopeNodeId,objective,budget,requestId})}),
   control: (campaign: ResearchCampaign, action: 'pause'|'resume'|'cancel'|'redirect', objective?: string, contextProfile?: ContextProfile) => request<CampaignDetail>(`/campaigns/${campaign.id}/control`,{method:'POST',body:JSON.stringify({action,expectedVersion:campaign.version,objective,contextProfile,useGlobalSettings:action==='resume'||action==='redirect'})}),
+  retry: (campaign: ResearchCampaign, task: CampaignTask) => request<CampaignDetail>(`/campaigns/${campaign.id}/retry`, { method: 'POST', body: JSON.stringify({ expectedVersion: campaign.version, scopeId: task.scopeId, taskId: task.id }) }),
+  stopRetry: (campaign: ResearchCampaign, retryId: string) => request<CampaignDetail>(`/campaigns/${campaign.id}/retry/stop`, { method: 'POST', body: JSON.stringify({ expectedVersion: campaign.version, retryId }) }),
   decide: (campaignId: string, scopeId: string, decision: 'approve'|'reject'|'defer', maxTasks?: number) => request<CampaignDetail>(`/campaigns/${campaignId}/scopes/${scopeId}/decision`,{method:'POST',body:JSON.stringify({decision,maxTasks})}),
   budget: (campaign: ResearchCampaign, budget: CampaignBudget, contextProfile?: ContextProfile) => request<CampaignDetail>(`/campaigns/${campaign.id}/budget`,{method:'POST',body:JSON.stringify({expectedVersion:campaign.version,...budget,contextProfile})}),
   discuss: (campaignId: string, scopeId: string) => request<Conversation>(`/campaigns/${campaignId}/scopes/${scopeId}/discussion`,{method:'POST',body:'{}'}),

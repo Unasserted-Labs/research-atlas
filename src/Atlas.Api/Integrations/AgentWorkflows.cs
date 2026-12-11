@@ -11,7 +11,8 @@ namespace Atlas.Api.Integrations;
 
 public record AskAtlasRequest(string Question, string? NodeId = null, string? ConversationId = null);
 public record ResearchWithAtlasRequest(string? Objective = null, string? NodeId = null, string? ConversationId = null,
-    string? CampaignId = null, int? ExpectedVersion = null);
+    string? CampaignId = null, int? ExpectedVersion = null, AuthorizedResearchScopeRequest? AuthorizedScope = null,
+    CampaignBudgetRequest? Budget = null, string? RetryScopeId = null, string? RetryTaskId = null);
 public record AtlasBriefRequest(string CampaignId);
 public record ReportAtlasExperimentRequest(AgentExperimentRequest Experiment, bool ContinueResearch = true);
 public record AtlasWorkflowStatusRequest(string? CampaignId = null, string? ReportId = null);
@@ -56,9 +57,15 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
 
     public async Task<object> ResearchAsync(ResearchWithAtlasRequest request, CancellationToken ct)
     {
+        if (request.RetryTaskId is not null && request.RetryScopeId is null)
+            throw AtlasProblem.Invalid("A focused retry requires retryScopeId and the original campaignId.");
+        if (request.RetryScopeId is not null && (request.CampaignId is null || request.ExpectedVersion is null))
+            throw AtlasProblem.Invalid("A focused retry requires campaignId, expectedVersion and retryScopeId. Read the failure before retrying it.");
         if (request.CampaignId is not null)
         {
             await RequireCurrentAsync(ct);
+            if (request.AuthorizedScope is not null || request.Budget is not null)
+                throw AtlasProblem.Conflict("Existing campaigns retain their approved boundaries and allowance. Use campaign.decide or campaign.budget for an explicit change; resume never expands them.");
             var detail = await campaigns.DetailAsync(request.CampaignId, ct);
             if (request.Objective is not null && request.Objective.Trim() != detail.Campaign.Objective)
                 throw AtlasProblem.Conflict("The supplied objective differs from the existing goal. Use campaign.control with action=redirect to revise it, preserving its history.");
@@ -69,7 +76,9 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
             if (request.ConversationId is not null && request.ConversationId != detail.Campaign.ConversationId
                 && !(detail.Conversations ?? []).Any(link => link.ConversationId == request.ConversationId))
                 throw AtlasProblem.Conflict("That conversation does not follow this campaign. Link the existing goal explicitly before resuming from another chat.");
-            if (detail.Campaign.Status is not ("running" or "queued"))
+            if (request.RetryScopeId is not null)
+                await campaigns.RetryAsync(detail.Campaign.Id, new(request.ExpectedVersion!.Value, request.RetryScopeId, request.RetryTaskId), ct);
+            else if (detail.Campaign.Status is not ("running" or "queued"))
                 await campaigns.ControlAsync(detail.Campaign.Id, new("resume", detail.Campaign.Version, UseGlobalSettings: true), ct);
             return await StatusAsync(new(detail.Campaign.Id), ct);
         }
@@ -100,6 +109,8 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
             ResearchCampaign campaign;
             if (existing.SingleOrDefault() is { } current)
             {
+                if (request.AuthorizedScope is not null || request.Budget is not null)
+                    throw AtlasProblem.Conflict("This discussion already has a goal. Resume it by campaignId; use explicit area and budget actions to revise its authorization.");
                 if (request.ExpectedVersion is not null && request.ExpectedVersion != current.Version)
                     throw AtlasProblem.Conflict("The research objective changed. Read its current brief before resuming.");
                 if (current.Objective != objective || current.ScopeNodeId != node.Id)
@@ -107,8 +118,16 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
                 campaign = current.Status is "running" or "queued" or "awaitingApproval" ? current
                     : await campaigns.StageControlUnderGateAsync(current.Id, new("resume", current.Version, UseGlobalSettings: true), ct);
             }
-            else campaign = await campaigns.StageCreateUnderGateAsync(new(conversation.Id, node.Id, objective,
-                RequestId: "workflow:" + actor.ActionId), ct, fromChat: true);
+            else
+            {
+                // A caller's explicit scope is authority; model-generated proposals
+                // are not. Delegated autonomy always starts with finite allowances.
+                var budget = request.Budget ?? (request.AuthorizedScope is null ? null : new CampaignBudgetRequest());
+                campaign = await campaigns.StageCreateUnderGateAsync(new(conversation.Id, node.Id, objective,
+                    Budget: budget, RequestId: "workflow:" + actor.ActionId), ct, fromChat: true);
+                if (request.AuthorizedScope is not null)
+                    CampaignDelegation.Stage(db, campaign, request.AuthorizedScope, actor.Actor);
+            }
             await db.SaveChangesAsync(ct); id = campaign.Id;
         }
         finally { runtime.Writes.Release(); }
@@ -176,7 +195,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
             Summary = view.Text("summary", c.Summary, 2400), Conclusion = view.Text("conclusion", c.Conclusion, 2400),
             PrototypeBrief = view.Text("prototypeBrief", c.PrototypeBrief, 1600),
             OpenQuestions = view.Rows("openQuestions", c.OpenQuestions.Select((q, i) => view.Text($"openQuestions[{i}]", q, 400)), 8, 2000),
-            Basis = Basis(view, detail), Lifecycle = Lifecycle(view, detail),
+            Basis = Basis(view, detail), Lifecycle = Lifecycle(view, detail), Handoff = Handoff(view, detail),
             Evidence = view.Rows("evidence", accepted.Select(r => new { r.Id, r.RequestId, r.FindingId, r.Title, r.Status,
                 r.AcceptedAt, r.EvaluatedAt, r.AppliedAt, Assessment = view.Text($"evidence[{r.Id}].assessment", r.Assessment, 600),
                 OriginalFinding = r.FindingId is null ? null : new { Tool = "perform_atlas_action", Action = "knowledge.read", WorkspaceId = c.WorkspaceId, Arguments = new { Tool = "get_finding",
@@ -186,7 +205,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
             SourceReferenceCount = c.CitedSourceIds.Length, SourceRecordsNotLoaded = Math.Max(0, c.CitedSourceIds.Length - sources.Count),
             PendingEvaluation = accepted.Count(r => r.EvaluatedAt is null),
             Usage = CompactUsage(detail.Accounting), Policy = detail.Policy, NextAction = next,
-            Notice = "This is a compact recorded research brief. The latest decision explains whether Atlas reused evidence, commissioned investigation or needs an experiment. Web/source use is not proof of new research. Read originals when detail matters; accepted external measurements remain unverified, and omitted reports are not inspected reports." };
+            Notice = "This is a compact recorded research brief. Atlas recommends research and experiments; the caller owns engineering decisions. A completed investigation can leave its question unresolved. Read the handoff and original evidence when detail matters; accepted external measurements remain unverified, and omitted reports are not inspected reports." };
         return view.Finish(projection, new { CampaignId = c.Id, c.ConversationId, c.Status, c.Phase, ObjectiveVersion = c.Version,
             PendingEvaluation = accepted.Count(r => r.EvaluatedAt is null), NextAction = next });
     }
@@ -249,7 +268,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
             Objective = view.Text("objective", detail.Campaign.Objective, 1800), ObjectiveVersion = detail.Campaign.Version,
             detail.Campaign.Status, detail.Campaign.Phase, detail.Campaign.UpdatedAt, Usage = CompactUsage(detail.Accounting), Policy = detail.Policy,
             CurrentMilestone = CurrentMilestone(view, lifecycle),
-            ResearchDecision = lifecycle.NextAction is null ? null : Decision(view, lifecycle.NextAction), Basis = Basis(view, detail),
+            ResearchDecision = lifecycle.NextAction is null ? null : Decision(view, lifecycle.NextAction), Basis = Basis(view, detail), Handoff = Handoff(view, detail),
             PendingAreaCount = pending.Length,
             PendingAreas = view.Rows("pendingAreas", pending.Select(s => new { s.Id, s.Title,
                 Description = view.Text($"pendingAreas[{s.Id}].description", s.Description, 500),
@@ -283,17 +302,26 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
         if (c.Status == "cancelled")
             return new("stopped", "This campaign was cancelled. Its records remain readable, but resume does not restart it. Start or explicitly redirect a goal only when you intend new work.",
                 "get_research_brief", Arguments: new { campaignId = c.Id, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
+        var activeRetry = detail.Retries.FirstOrDefault(r => r.CompletedAt is null);
+        if (activeRetry is not null && c.Status is not ("running" or "queued")
+            && detail.Tasks.Any(t => t.Id == activeRetry.TaskId && t.Status is "failed" or "cancelled"))
+            return new("resolveFocusedRetry", "The focused attempt has no completed result. Inspect its retained failure before deliberately retrying, or end the focused restriction to continue from saved evidence. Newly accepted evidence is retained; ordinary resume cannot bypass this restriction.",
+                "get_research_brief", Arguments: new { campaignId = c.Id, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
         if (c.Status == "budgetExhausted")
-            return new("ownerCeiling", "A configured ceiling stopped execution. Read policy and usage; only the owner can raise or disable an existing global ceiling.", "get_research_brief", Arguments: new { campaignId = c.Id, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
+            return new("budgetExhausted", "The authorized allowance stopped execution; the question may remain unresolved. Read the conclusion and remaining uncertainty before requesting an explicit budget change. Resume does not enlarge a caller's allowance; an existing global ceiling remains owner-controlled.", "get_research_brief", Arguments: new { campaignId = c.Id, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
         if (c.Status is "concluded" or "needsExperiment" or "paused" or "noProgress"
             && detail.EvidenceReceipts.Any(r => r.AcceptedAt is not null && r.EvaluatedAt is null && r.RejectedAt is null))
             return new("reassessEvidence", "New accepted evidence has not informed a decision. Resume this same goal to reconsider it before repeating a proposed experiment or applying the previous conclusion.",
                 "research_with_atlas", Arguments: new { campaignId = c.Id, expectedVersion = c.Version, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
+        var latestRetry = detail.Retries.OrderByDescending(r => r.CreatedAt).FirstOrDefault();
+        if (c.Status == "paused" && latestRetry?.Status == "completed" && latestRetry.CompletedAt >= c.UpdatedAt)
+            return new("reviewRetryResult", "The selected investigation and its single assessment finished. Read the result and any unexecuted follow-up proposal before deciding whether the question is answered, an experiment is needed, or general research should continue.",
+                "get_research_brief", Arguments: new { campaignId = c.Id, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
         if (c.Status == "needsExperiment" && detail.Lifecycle?.NextAction?.Action is ("implement" or "reconsider"))
         {
             var decision = detail.Lifecycle.NextAction;
             return new(decision.Action, decision.Action == "implement"
-                ? "The recorded decision recommends implementing the supported approach. Read its evidence, limitations and current milestone before coding, then report measured behavior."
+                ? "Atlas recommends a bounded implementation. The caller must decide whether to adopt it and record why; this recommendation is not an architecture decision. Read its evidence and limitations, then report measured behavior."
                 : "The recorded decision calls for reconsidering the approach. Inspect conflicting evidence and competing hypotheses before choosing another experiment.",
                 "get_research_brief", Arguments: new { campaignId = c.Id, workspaceId = c.WorkspaceId }, WorkspaceId: c.WorkspaceId);
         }
@@ -320,6 +348,78 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
         usage.ReceivedExperiments, usage.AcceptedExperiments, usage.EvaluatedExperiments, usage.AppliedExperiments,
         Notice = "Research-enabled calls are included in model calls. External experiment execution is not an Atlas model call. Unknown provider usage is not zero."
     };
+
+    private static object Handoff(AgentWorkflowView view, CampaignDetail detail)
+    {
+        var c = detail.Campaign;
+        var tasks = detail.Tasks.Where(t => t.ObjectiveVersion == c.Version).ToArray();
+        var approved = detail.Scopes.Where(s => s.ObjectiveVersion == c.Version && s.Status == "approved").ToArray();
+        var failed = tasks.Where(t => t.Status is "failed" or "cancelled").OrderByDescending(t => t.CompletedAt).ToArray();
+        var review = detail.Reviews.Where(r => r.ObjectiveVersion == c.Version)
+            .OrderByDescending(r => r.CreatedAt).FirstOrDefault();
+        var lifecycle = detail.Lifecycle ?? CampaignLifecycle.Empty;
+        return new
+        {
+            Authority = "researchRecommendationsOnly",
+            QuestionState = c.Status == "concluded" ? "answeredByRecordedAssessment"
+                : c.Status == "needsExperiment" ? "awaitingExternalValidation" : "unresolved",
+            ExecutionStopped = c.Status is not ("running" or "queued"), StopReason = c.Status,
+            AuthorizedAreas = view.Rows("handoff.authorizedAreas", approved.Select(s => new
+            {
+                s.Id, s.Title, Boundaries = view.Text($"handoff.authorizedAreas[{s.Id}].boundaries", s.Boundaries, 800),
+                s.MaxTasks, s.TasksStarted, RemainingNewTasks = Math.Max(0, s.MaxTasks - s.TasksStarted),
+                Method = detail.Events.Any(e => e.Kind == "scopeAuthorized" && e.ScopeId == s.Id) ? "callerDelegated" : "recordedApproval"
+            }), 4, 5200),
+            Investigations = new
+            {
+                Queued = tasks.Count(t => t.Status == "queued"), Running = tasks.Count(t => t.Status == "running"),
+                CompletedWithStoredFindingsAndSources = tasks.Count(t => t.Status == "completed"
+                    && t.FindingIds.Concat(t.ReusedFindingIds).Any() && t.SourceIds.Concat(t.ReusedSourceIds).Any()),
+                CompletedWithNewFindings = tasks.Count(t => t.Status == "completed" && t.FindingIds.Length > 0),
+                ReusedSavedEvidence = tasks.Count(t => t.Status == "completed" && t.FindingIds.Length == 0 && t.ReusedFindingIds.Length > 0),
+                Failed = tasks.Count(t => t.Status == "failed"), Cancelled = tasks.Count(t => t.Status == "cancelled"),
+                EvidenceMode = c.Provider == "demo" ? "illustrativeDemo" : "recordedProviderEvidence",
+                Notice = "These are saved task outcomes, not call counts or proof that a claim is correct. A completed investigation can still leave a question unresolved."
+            },
+            LatestReview = review is null ? null : new { review.Id, review.Phase, review.Status, review.CompletedAt },
+            Experiments = new
+            {
+                Proposed = lifecycle.Experiments.Count(e => e.Status == "awaitingResult"), Reported = lifecycle.Results.Count,
+                Accepted = detail.EvidenceReceipts.Count(r => r.AcceptedAt is not null),
+                Evaluated = detail.EvidenceReceipts.Count(r => r.EvaluatedAt is not null), Applied = detail.EvidenceReceipts.Count(r => r.AppliedAt is not null)
+            },
+            Failures = view.Rows("handoff.failures", failed.Select(t => new
+            {
+                TaskId = t.Id, t.ScopeId, t.Status,
+                Question = view.Text($"handoff.failures[{t.Id}].question", t.Question, 600),
+                Error = view.Text($"handoff.failures[{t.Id}].error", t.Error, 1000), t.StartedAt, t.CompletedAt,
+                Retry = c.Status is not ("failed" or "paused" or "budgetExhausted" or "needsExperiment" or "noProgress")
+                    || t.Status == "cancelled" && t.StartedAt is null || !approved.Any(s => s.Id == t.ScopeId) ? null
+                    : new { Tool = "research_with_atlas", WorkspaceId = c.WorkspaceId,
+                        Arguments = new { campaignId = c.Id, expectedVersion = c.Version, retryScopeId = t.ScopeId, retryTaskId = t.Id, workspaceId = c.WorkspaceId },
+                        Notice = "Inspect the failure, then explicitly authorize one attempt with a new stable idempotencyKey. Remaining call/time allowance is checked; other queued work stays untouched." }
+            }), 4, 6000),
+            RecentProviderFailures = view.Rows("handoff.recentProviderFailures", (detail.Accounting?.RecentInvocations ?? [])
+                .Where(i => i.Outcome is "failed" or "interrupted").Select(i => new { i.Id, i.Operation, i.TaskId, i.ReviewId, i.Outcome, i.ProviderResponseId }), 4, 1500),
+            RetryHistory = view.Rows("handoff.retryHistory", detail.Retries.OrderByDescending(r => r.CreatedAt).Select(r => new
+            {
+                r.Id, r.ScopeId, r.TaskId, r.Status, r.PreviousStatus,
+                PreviousError = view.Text($"handoff.retryHistory[{r.Id}].previousError", r.PreviousError, 700),
+                r.InvestigationOperationId, r.ReviewId, r.CreatedAt, r.CompletedAt,
+                FollowUpProposal = view.Text($"handoff.retryHistory[{r.Id}].followUpProposal", r.FollowUpProposal, 1200),
+                RestrictedToSelectedTask = r.CompletedAt is null,
+                EndRestriction = r.CompletedAt is not null || c.Status is "queued" or "running" ? null : new
+                {
+                    Tool = "perform_atlas_action", Action = "campaign.retry.stop", WorkspaceId = c.WorkspaceId,
+                    Arguments = new { id = c.Id, request = new { expectedVersion = c.Version, retryId = r.Id } },
+                    Notice = "Explicitly end this inactive retry before choosing general continuation or a fallback. No work starts; the campaign stays paused and failure history is retained."
+                }
+            }), 3, 4400),
+            RemainingUncertainty = view.Rows("handoff.remainingUncertainty", c.OpenQuestions.Select((q, i) => view.Text($"handoff.remainingUncertainty[{i}]", q, 500)), 4, 1800),
+            DecisionRecording = new { Tool = "perform_atlas_action", Action = "note.add", WorkspaceId = c.WorkspaceId,
+                Notice = "Only the caller records an engineering decision after considering the recommendation. Read note.add's schema and retain the supporting sources, rejected alternatives and limitations." }
+        };
+    }
 
     private AgentWorkflowView View(string? campaignId, string workspaceId) => new(configuration.GetValue("Integrations:ContextCharacters", 32000), campaignId, workspaceId);
 
@@ -420,7 +520,7 @@ public sealed class AgentWorkflows(AtlasDb db, WorkRuntime runtime, WorkspaceSco
 
     private static object Decision(AgentWorkflowView view, CampaignResearchDecision d) => new
     {
-        d.Id, d.MilestoneId, d.ReviewId, d.Action, d.CreatedAt,
+        d.Id, d.MilestoneId, d.ReviewId, d.Action, d.CreatedAt, Authority = "researchRecommendation", DecisionOwner = "caller",
         Question = view.Text($"decisions[{d.Id}].question", d.Question, 500),
         Rationale = view.Text($"decisions[{d.Id}].rationale", d.Rationale, 1000),
         EvidenceReceiptIds = view.Ids($"decisions[{d.Id}].evidenceReceiptIds", d.EvidenceReceiptIds),
@@ -442,7 +542,7 @@ public static class AgentWorkflowRegistration
     {
         services.AddScoped<AgentWorkflows>();
         Add<AskAtlasRequest>("workflow.ask", "Ask a scoped research question in a discussion conversation. May use model/web lookup; never starts a research campaign.", true, true, (s, a, ct) => s.AskAsync(a, ct));
-        Add<ResearchWithAtlasRequest>("workflow.research", "Start a goal or resume the same campaign. New research areas retain the existing approval policy; global owner ceilings remain enforced.", true, true, (s, a, ct) => s.ResearchAsync(a, ct));
+        Add<ResearchWithAtlasRequest>("workflow.research", "Start a goal, optionally with explicit authorizedScope and finite budget for autonomous research within its boundaries; or resume the same campaign. Supply retryScopeId and expectedVersion to retry only one failed task plus its assessment. New areas and budget expansions still require explicit authority.", true, true, (s, a, ct) => s.ResearchAsync(a, ct));
         Add<AtlasBriefRequest>("workflow.brief", "Get a compact implementation brief with evidence coverage, uncertainty, call purposes and the next useful action.", false, false, (s, a, ct) => s.BriefAsync(a, ct));
         Add<AtlasBriefRequest>("workflow.nextExperiment", "Read the proposed next experiment and its acceptance criteria before running code in your coding environment.", false, false, (s, a, ct) => s.NextExperimentAsync(a, ct));
         Add<ReportAtlasExperimentRequest>("workflow.reportExperiment", "Submit and accept an external experiment, optionally queueing reassessment of its original campaign. Returns received/accepted/evaluated/applied and continuation states separately.", true, true, (s, a, ct) => s.ReportExperimentAsync(a, ct));

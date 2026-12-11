@@ -31,6 +31,7 @@ internal sealed class BackupSnapshot
     public List<ResearchCampaign> Campaigns { get; init; } = [];
     public List<CampaignScope> CampaignScopes { get; init; } = [];
     public List<CampaignTask> CampaignTasks { get; init; } = [];
+    public List<CampaignRetrySelection> CampaignRetries { get; init; } = [];
     public List<CampaignEvent> CampaignEvents { get; init; } = [];
     public List<CampaignConversationLink> CampaignConversations { get; init; } = [];
     public List<CampaignInvocation> CampaignInvocations { get; init; } = [];
