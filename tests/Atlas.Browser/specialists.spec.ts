@@ -7,8 +7,10 @@ test('specialist preview learns, remembers, inspects ancestry and chats from a h
   await page.getByLabel('Specialist name').fill('Browser granular simulation fixture');
   await page.getByLabel('Your question').fill('Investigate granular simulation in the controlled demo');
   await page.getByRole('button', { name: 'Learn', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Inspect published revision 1', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Inspect published revision 1', exact: true }).click();
+  const investigation = page.getByRole('article').filter({hasText: 'Investigate granular simulation in the controlled demo'});
+  const published = investigation.getByRole('button', { name: 'Inspect published revision 1', exact: true });
+  await expect(published).toBeVisible();
+  await published.click();
   await expect(page.getByRole('heading', { name: 'Browser granular simulation fixture · revision 1' })).toBeVisible();
   await page.getByRole('button', { name: 'Remember a finding', exact: true }).click();
   await page.getByLabel('Finding', { exact: true }).fill('BROWSER_FIXTURE: rejected chunk border implementation');
