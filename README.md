@@ -2,7 +2,7 @@
 
 Open Atlas and ask a question. **Chat** retrieves prior expertise without changing it. Start a message with “Research” to investigate a subject or “Remember” to save an observation. **Specialists** shows the evidence, inherited knowledge and revision history. **Activity** reopens a session or stops a running investigation.
 
-Start in [demo mode or with your configured provider](docs/specialists.md), [run a single executable](docs/standalone.md), or [connect Codex or Claude Code](docs/specialist-mcp.md). See [the storage and execution design](docs/specialist-design.md). The library is shared across projects on this installation. It has a separate backup from the existing workspace exports.
+Download the [Windows or Linux desktop app](docs/desktop.md) to open Atlas in its own window. Start in [demo mode or with your configured provider](docs/specialists.md), [run a single executable](docs/standalone.md), or [connect Codex or Claude Code](docs/specialist-mcp.md). See [the storage and execution design](docs/specialist-design.md). The library is shared across projects on this installation. It has a separate backup from the existing workspace exports.
 
 ## Existing research workspaces · V0.4
 
@@ -36,6 +36,10 @@ Existing node-based chat histories are preserved as named conversations during t
 See [conversations](docs/conversations.md), [long responses and recovery](docs/conversational-reliability.md), [workspace layout controls](docs/workspace-layout.md), and [research workflow](docs/research-workflow.md).
 
 **On first launch, the provider is Demo.** It makes no AI or web requests. It demonstrates the actual persistent application workflow with explicitly illustrative responses. Select a live provider to conduct research; later launches restore your saved provider choice.
+
+## Run the desktop app
+
+In the **Standalone executable** GitHub Actions run, download **AtlasDesktop-win-x64** or **AtlasDesktop-linux-x64**. Extract the entire package, including the Linux tar archive if applicable. Launch `AtlasDesktop.exe` or `./AtlasDesktop`. Electron displays the existing React interface. The bundled .NET 10 executable manages your data, providers and agent connections. Closing the window shuts down that service. See [desktop setup and packaging](docs/desktop.md).
 
 ## Run a standalone executable
 

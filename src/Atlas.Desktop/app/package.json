@@ -1,0 +1,7 @@
+{
+  "name": "research-atlas-desktop",
+  "productName": "Research Atlas",
+  "version": "0.4.0",
+  "private": true,
+  "main": "main.cjs"
+}

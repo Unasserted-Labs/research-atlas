@@ -5,17 +5,18 @@ using Microsoft.AspNetCore.StaticFiles;
 
 namespace Atlas.Api.Hosting;
 
-public sealed record LocalLaunchOptions(string[] FrameworkArguments, bool Standalone, bool Service, int Port, string? DataDirectory, bool ShowHelp)
+public sealed record LocalLaunchOptions(string[] FrameworkArguments, bool Standalone, bool Service, int Port, string? DataDirectory, bool ShowHelp, bool DesktopHost = false)
 {
     public static LocalLaunchOptions Parse(string[] arguments)
     {
         var remaining = new List<string>(); var standalone = LocalAppHost.HasEmbeddedUi;
-        var service = false; var port = 5188; string? data = null; var help = false;
+        var desktopHost = false; var service = false; var port = 5188; string? data = null; var help = false;
         for (var i = 0; i < arguments.Length; i++)
         {
             switch (arguments[i])
             {
                 case "--service": case "--no-browser": service = true; standalone = true; break;
+                case "--desktop-host": desktopHost = service = standalone = true; break;
                 case "--standalone": standalone = true; break;
                 case "--port":
                     if (++i >= arguments.Length || !int.TryParse(arguments[i], out port) || port is < 1 or > 65535)
@@ -28,7 +29,7 @@ public sealed record LocalLaunchOptions(string[] FrameworkArguments, bool Standa
                 default: remaining.Add(arguments[i]); break;
             }
         }
-        return new(remaining.ToArray(), standalone, service, port, data, help);
+        return new(remaining.ToArray(), standalone, service, port, data, help, desktopHost);
     }
 }
 
@@ -55,6 +56,13 @@ public static class LocalAppHost
     public static void ConfigureLocalHost(this WebApplicationBuilder builder, LocalLaunchOptions options)
     {
         if (!options.Standalone) return;
+        if (options.DesktopHost)
+        {
+            if (!HasEmbeddedUi || !Console.IsInputRedirected || !Console.IsOutputRedirected)
+                throw new ArgumentException("The desktop host requires the packaged UI and its launcher.");
+            // The private stdout pipe carries one startup signal. Never forward backend logs to the UI.
+            builder.Logging.ClearProviders();
+        }
         var data = options.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ResearchAtlas");
         Directory.CreateDirectory(data);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(data, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -73,6 +81,20 @@ public static class LocalAppHost
             // Configuration cannot add remote endpoints alongside the explicit loopback listener.
             kestrel.Configure(new ConfigurationBuilder().Build(), reloadOnChange: false);
             kestrel.Listen(IPAddress.Loopback, options.Port); kestrel.AddServerHeader = false;
+        });
+    }
+
+    public static void BindDesktopLifetime(this WebApplication app)
+    {
+        // A response on a fixed HTTP port is not proof that our own server started.
+        app.Lifetime.ApplicationStarted.Register(() => Console.WriteLine("ATLAS_DESKTOP_READY"));
+        var lifetime = app.Lifetime;
+        _ = Task.Run(() =>
+        {
+            // The OS closes the pipe even when the desktop process crashes.
+            try { Console.ReadLine(); }
+            catch (IOException) { }
+            lifetime.StopApplication();
         });
     }
 
