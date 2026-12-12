@@ -21,6 +21,7 @@ export default function SpecialistHome({workspaces, activeId}: {workspaces: Work
   const [activity, setActivity] = useState<Activity[]>([]);
   const [offset, setOffset] = useState(0);
   const [settings, setSettings] = useState<AppState | null>(null);
+  const [connectChatGpt, setConnectChatGpt] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -102,6 +103,14 @@ export default function SpecialistHome({workspaces, activeId}: {workspaces: Work
   useEffect(() => {
     const url = new URL(window.location.href);
     const auth = url.searchParams.get('auth');
+    if (url.searchParams.get('connect') === 'chatgpt') {
+      // Begin OAuth only on an explicit click in the browser that will receive the callback cookie.
+      url.searchParams.delete('connect');
+      window.history.replaceState({}, '', url);
+      setConnectChatGpt(true);
+      void run(showSettings);
+      return;
+    }
     if (!auth) return;
     setNotice(auth === 'connected' ? 'ChatGPT connected. Choose a model in Settings.' : 'Could not sign in. Check your provider settings.');
     url.searchParams.delete('auth');
@@ -207,9 +216,9 @@ export default function SpecialistHome({workspaces, activeId}: {workspaces: Work
         </div>
       </div></div>}
     </main>
-    {settings && <GlobalSettings specialists workspace={settings.workspace} nodes={settings.nodes.filter(n => !n.archivedAt)}
+    {settings && <GlobalSettings specialists connectChatGpt={connectChatGpt} workspace={settings.workspace} nodes={settings.nodes.filter(n => !n.archivedAt)}
       selectedId={settings.workspace?.rootNodeId || ''} provider={library?.provider ?? settings.provider} initialTab="model"
-      onClose={() => setSettings(null)} onSaved={() => void run(refresh)}
+      onClose={() => {setSettings(null); setConnectChatGpt(false);}} onSaved={() => void run(refresh)}
       onOpenRequest={() => location.assign('/research')} onDataAction={() => location.assign('/research')}/>}
   </div>;
 }

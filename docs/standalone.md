@@ -1,5 +1,7 @@
 # Run Atlas as one executable
 
+Prefer a dedicated window? The [desktop package](desktop.md) bundles this same executable with Electron. The original single-file builds below continue to run in the browser or as a background service.
+
 The standalone build packages the .NET server, .NET runtime, React production UI, and SQLite native dependencies into `ResearchAtlas.exe` on Windows or `ResearchAtlas` on Linux. Running the packaged app does not require Node, the .NET SDK, Aspire, a separately started frontend, or PostgreSQL. Aspire remains the development environment.
 
 ## Build

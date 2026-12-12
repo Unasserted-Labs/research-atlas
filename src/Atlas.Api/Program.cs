@@ -76,6 +76,12 @@ if (!builder.Configuration.GetValue("Research:DisableWorker", false)) builder.Se
 if (!builder.Configuration.GetValue("Imports:DisableWorker", builder.Configuration.GetValue("Research:DisableWorker", false))) builder.Services.AddHostedService<ImportWorker>();
 
 var app = builder.Build();
+if (launch.DesktopHost)
+{
+    // Acquire the shared library lease before touching recovery records in an existing installation.
+    _ = app.Services.GetRequiredService<SpecialistStore>();
+    app.BindDesktopLifetime();
+}
 app.RejectAgentAuthorization();
 app.Use(async (context, next) =>
 {

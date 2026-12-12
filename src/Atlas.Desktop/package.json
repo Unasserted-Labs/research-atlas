@@ -1,0 +1,13 @@
+{
+  "name": "atlas-desktop-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "package": "node package.mjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "@electron/packager": "20.3.1"
+  }
+}

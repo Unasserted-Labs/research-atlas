@@ -1,6 +1,6 @@
 # Use Atlas from Codex or Claude Code
 
-Run the local Atlas app. In **Settings → Connections**, create a connection. The existing connection system requires one active legacy workspace as a default location. Create one in **Research workspaces** if needed. This step is only needed for the integration. For a read-only specialist client, select **Read specialist library** and deselect the other permissions.
+Run the local Atlas app. For the [desktop edition](desktop.md), keep the window open and use the bundled `resources/ResearchAtlas.exe` or `resources/ResearchAtlas` as the MCP command. The Settings example uses that path automatically. In **Settings → Connections**, create a connection. The existing connection system requires one active legacy workspace as a default location. Create one in **Research workspaces** if needed. This step is only needed for the integration. For a read-only specialist client, select **Read specialist library** and deselect the other permissions.
 
 A library reader can see all specialists, including imports and history. Existing scoped **Read saved research** alone grants no library access. **Full Atlas control** also authorizes paid work, immediate publication and existing cross-workspace operator capabilities. Only delegate it to trusted clients. The compact tool list is a discovery aid, never a permission boundary. Disabling Full Atlas control in the UI clears library read access unless explicitly selected again.
 

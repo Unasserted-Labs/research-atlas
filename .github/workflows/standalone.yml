@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/standalone.yml'
       - 'src/Atlas.Api/**'
+      - 'src/Atlas.Desktop/**'
+      - 'tests/Atlas.Browser/desktop-smoke.mjs'
+      - 'tests/Atlas.Browser/package*.json'
       - 'src/Atlas.ServiceDefaults/**'
       - 'src/Atlas.Web/**'
       - 'scripts/publish-standalone.*'
@@ -16,6 +19,9 @@ on:
     paths:
       - '.github/workflows/standalone.yml'
       - 'src/Atlas.Api/**'
+      - 'src/Atlas.Desktop/**'
+      - 'tests/Atlas.Browser/desktop-smoke.mjs'
+      - 'tests/Atlas.Browser/package*.json'
       - 'src/Atlas.ServiceDefaults/**'
       - 'src/Atlas.Web/**'
       - 'scripts/publish-standalone.*'
@@ -65,5 +71,24 @@ jobs:
         with:
           name: ResearchAtlas-${{ matrix.runtime }}
           path: artifacts/standalone/${{ matrix.runtime }}/${{ matrix.executable }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Check and package the Electron desktop app
+        run: |
+          npm --prefix src/Atlas.Desktop ci --ignore-scripts
+          npm --prefix src/Atlas.Desktop test
+          npm --prefix src/Atlas.Desktop run package
+          npm --prefix tests/Atlas.Browser ci --ignore-scripts
+      - name: Exercise the packaged desktop window
+        timeout-minutes: 4
+        run: node --test tests/Atlas.Browser/desktop-smoke.mjs
+      - name: Preserve Linux executable permissions
+        if: runner.os == 'Linux'
+        run: tar -C artifacts/desktop -czf artifacts/AtlasDesktop-linux-x64.tar.gz AtlasDesktop-linux-x64
+      - name: Upload desktop app
+        uses: actions/upload-artifact@v4
+        with:
+          name: AtlasDesktop-${{ matrix.runtime }}
+          path: ${{ runner.os == 'Linux' && 'artifacts/AtlasDesktop-linux-x64.tar.gz' || 'artifacts/desktop/AtlasDesktop-win32-x64/' }}
           if-no-files-found: error
           retention-days: 14
