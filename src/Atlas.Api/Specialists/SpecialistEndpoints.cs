@@ -11,7 +11,7 @@ public static class SpecialistEndpoints
 {
     public static IServiceCollection AddSpecialists(this IServiceCollection services)
     {
-        services.AddSingleton(sp => new SpecialistStore(Path.Combine(sp.GetRequiredService<ProviderSettings>().DataDirectory, "specialists-v1")));
+        services.AddSingleton(sp => new SpecialistStore(Path.Combine(sp.GetRequiredService<IConfiguration>()["Research:DataPath"] ?? sp.GetRequiredService<ProviderSettings>().DataDirectory, "specialists-v1")));
         services.AddSingleton<SpecialistExecution>();
         return services;
     }
@@ -20,6 +20,7 @@ public static class SpecialistEndpoints
     {
         var group = routes.MapGroup("/api/specialists");
         group.MapGet("/", (SpecialistStore store) => store.List());
+        group.MapGet("/provider", (IResearchEngine engine) => engine.Info);
         group.MapGet("/history/{id}", (string id, int? offset, int? limit, SpecialistStore store) => store.History(id, offset ?? 0, limit ?? 30));
         group.MapGet("/snapshot/{id}", (string id, SpecialistStore store) => store.Snapshot(id));
         group.MapGet("/artifact/{id}", (string id, SpecialistStore store) => store.Artifact(id));

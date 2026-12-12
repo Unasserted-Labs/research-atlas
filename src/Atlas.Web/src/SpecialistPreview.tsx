@@ -44,7 +44,7 @@ export default function SpecialistPreview() {
     try { const [library, activity] = await Promise.all([read<Head[]>('/'), read<Run[]>('/activity')]); setHeads(library); setRuns(activity); }
     catch (e) { setError(errorMessage(e)); }
   }
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(); void read<{ mode: string; model: string }>('/provider').then(info => { setProvider(info.mode); setModel(info.model); }).catch(e => setError(errorMessage(e))); }, []);
   function newChat(snapshotIds?: string[]) {
     setSession(null); setPins(snapshotIds); setMode('chat'); setInherit(false); setTab('chat'); setQuestion(''); setError('');
   }

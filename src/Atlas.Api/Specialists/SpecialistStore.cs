@@ -98,7 +98,7 @@ public sealed class SpecialistStore : IDisposable
     {
         text = text?.Trim() ?? "";
         if ((required && text.Length == 0) || text.Length > maximum) throw AtlasProblem.Invalid(label + " must fit within " + maximum + " characters.");
-        if (Secret.IsMatch(text)) throw AtlasProblem.Invalid("Remove credential-like material before storing specialist knowledge or conversations.");
+        if (Secret.IsMatch(text) || Regex.IsMatch(text, @"(?i)[?&](?:access_token|api_key|token|client_secret)=[^&#\s]+")) throw AtlasProblem.Invalid("Remove credential-like material before storing specialist knowledge or conversations.");
         return text;
     }
     private static string RunId(string actor, string key) => Hash(Serialize(new[] { actor, Check(key, 128, "Idempotency key") }));
@@ -285,7 +285,7 @@ public sealed class SpecialistStore : IDisposable
                 foreach (var p in parents) _ = Get<SpecialistRevision>("snapshots", p);
                 if (head is not null && parents.Length > 0 && !parents.SequenceEqual(Get<SpecialistRevision>("snapshots", head.SnapshotId).Parents))
                     throw AtlasProblem.Conflict("Existing specialist inheritance cannot be changed by learning.");
-                var preferred = (head is null ? Array.Empty<string>() : new[] { head.SnapshotId }).Concat(parents).Concat(pins ?? []).Distinct().ToArray();
+                var preferred = (pins ?? (head is null ? Array.Empty<string>() : new[] { head.SnapshotId })).Concat(parents).Distinct().ToArray();
                 if (preferred.Length > 4) throw AtlasProblem.Invalid("Select at most four combined context snapshots.");
                 if (preferred.Length > 0) pins = preferred;
             }
