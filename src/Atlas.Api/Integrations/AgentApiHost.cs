@@ -1,6 +1,7 @@
 using System.Net;
 using Atlas.Api.Data;
 using Atlas.Api.Research;
+using Atlas.Api.Specialists;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
@@ -62,6 +63,7 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
                         && context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodyLimit)
                         bodyLimit.MaxRequestBodySize = AgentActionApplication.MaxRequestBytes;
                     context.Items[typeof(IntegrationGrant)] = grant;
+                    context.Items[typeof(SpecialistEndpoints)] = requestScope.ServiceProvider;
                     context.Items[typeof(AgentApplication)] = requestScope.ServiceProvider.GetRequiredService<AgentApplication>();
                     context.Items[typeof(AgentActionApplication)] = requestScope.ServiceProvider.GetRequiredService<AgentActionApplication>();
                     context.Items[typeof(Atlas.Api.Knowledge.KnowledgeReader)] = requestScope.ServiceProvider.GetRequiredService<Atlas.Api.Knowledge.KnowledgeReader>();
@@ -85,6 +87,7 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
                     if (!context.Response.HasStarted) await Results.Problem(statusCode: 500, title: "Agent request failed", detail: "The local request could not be completed. Inspect its status or retry with the same idempotency key.").ExecuteAsync(context);
                 }
             });
+            next.MapAgentSpecialistEndpoints();
             next.MapGet("/agent/v1/info", (HttpContext context, CancellationToken token) => Operator(context).ConnectionAsync(Grant(context), token));
             next.MapGet("/agent/v1/actions", (string? action, string? category, HttpContext context, CancellationToken token) =>
                 Operator(context).ListAsync(Grant(context), token, action, category));

@@ -313,3 +313,8 @@ The V0.4 stack builds on the existing layout and workflow PRs. Review independen
 The adaptive-context PR adds long-input preservation, conversation memory, maintained research summaries, and progressive evidence retrieval. The simplified-experience PR stacks on it, bringing Chat and Map navigation, side discussions, direct chat research controls, and one global Settings surface with automatic memory defaults.
 
 See [V0.4 verification](docs/verification-v0.4.md) for automated checks and their practical limits. Earlier [verification results](docs/verification.md) retain the V0.3 baseline. Live-provider research quality is not implied by Demo or controlled test workflows.
+
+
+## Experimental persistent specialists
+
+The stacked specialist preview adds an independent, local expertise library without changing existing workspace data. Open the Specialists preview link (or `/?specialists=1`). See [usage and agent integration](docs/using-specialists.md) and [architecture and limitations](docs/persistent-specialists.md). This is an experimental draft, not a replacement for legacy research.

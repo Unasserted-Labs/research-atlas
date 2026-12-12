@@ -17,7 +17,7 @@ public sealed record ContributionRequest(string IdempotencyKey, string Name, str
     string Provenance = "", string Constraints = "", string? SpecialistId = null, string[]? ParentSnapshotIds = null,
     string? Description = null, string? Instructions = null);
 public sealed record ContextRequest(string Task, string[]? SnapshotIds = null, int MaxCharacters = 6000);
-public sealed record SpecialistContext(string Task, string[] SnapshotIds, string Brief, string[] ArtifactIds, bool Truncated);
+public sealed record SpecialistContext(string[] SnapshotIds, string Brief, string[] ArtifactIds, bool Truncated);
 public sealed record Publication(string SnapshotId, string SpecialistId, int Revision);
 public sealed record PublicationReceipt(string Fingerprint, Publication Result);
 public sealed record SpecialistManifest(Dictionary<string, string> Heads, Dictionary<string, PublicationReceipt> Receipts);
@@ -158,7 +158,7 @@ public sealed class SpecialistStore : IDisposable
             if (!Kinds.Contains(item.Kind)) throw AtlasProblem.Invalid("Unknown knowledge kind.");
             if (item.Sources.Length > 12) throw AtlasProblem.Invalid("Too many sources.");
             foreach (var source in item.Sources) { Check(source.Title, 500, "Source title"); Check(source.Url, 2000, "Source URL"); Check(source.Excerpt, 3500, "Source excerpt", false); }
-            return item with { Text = Check(item.Text, 20000, "Knowledge"), Provenance = Check(item.Provenance, 2000, "Provenance"), Constraints = Check(item.Constraints, 2000, "Constraints", false) };
+            return item with { Text = Check(item.Text, 20000, "Knowledge"), Provenance = Check(item.Provenance, 2000, "Provenance"), Constraints = Check(item.Constraints, 6000, "Constraints", false) };
         }).ToArray();
         var receiptId = RunId(actor, key);
         lock (gate)
@@ -246,7 +246,7 @@ public sealed class SpecialistStore : IDisposable
                     || a.Item.Sources.Any(s => s.Title.Length > 160 || s.Url.Length > 400);
             }
             if (ids.Length == 0) brief.Append("No matching specialist was found. This does not establish that the subject has no research.");
-            return new(task, ids, brief.ToString(), included.ToArray(), truncated);
+            return new(ids, brief.ToString(), included.ToArray(), truncated);
         }
     }
     private static string Clip(string text, int max)
