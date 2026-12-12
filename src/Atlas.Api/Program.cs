@@ -16,6 +16,7 @@ using Atlas.Api.Context;
 using Atlas.Api.KnowledgeSummaries;
 using Atlas.Api.Settings;
 using Atlas.Api.Discovery;
+using Atlas.Api.Specialists;
 using Microsoft.EntityFrameworkCore;
 
 if (args.Contains("--mcp", StringComparer.Ordinal))
@@ -45,6 +46,7 @@ builder.Services.AddBackups();
 builder.Services.AddConversations();
 builder.Services.AddLocalIntegrations();
 builder.Services.AddResearchEngine(builder.Configuration);
+builder.Services.AddSpecialists();
 builder.Services.AddGlobalSettings();
 builder.Services.AddOperatorSettingsActions();
 builder.Services.AddScoped<DiscoveryApplication>();
@@ -110,6 +112,7 @@ app.Use(async (context, next) =>
 
 app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
+app.MapSpecialistEndpoints();
 app.MapGlobalSettingsEndpoints();
 app.MapKnowledgeGraphEndpoints();
 app.MapKnowledgeEndpoints();

@@ -20,6 +20,7 @@ public record ResearchOutput(string Summary, IReadOnlyList<EvidenceSource> Sourc
 public record ChatInput(string Question, string Instructions, string Context, IReadOnlyList<ChatTurn> History, string Mode = "research")
 {
     public bool Unified { get; init; }
+    public bool? AllowWebSearch { get; init; }
     public int InputTokenBudget { get; init; } = 32_768;
     public int? ModelContextTokens { get; init; }
     public int OutputReserveTokens { get; init; } = 8192;

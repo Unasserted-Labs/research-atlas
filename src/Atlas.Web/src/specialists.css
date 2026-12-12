@@ -1,0 +1,18 @@
+.specialist-shell{display:grid;grid-template-columns:minmax(200px,255px) minmax(0,1fr);min-height:100vh;height:100vh;overflow:hidden;background:var(--background,Canvas);color:var(--text,CanvasText)}
+.specialist-sidebar{display:flex;flex-direction:column;gap:14px;padding:20px;border-right:1px solid var(--border,#9996);overflow:auto}
+.specialist-sidebar nav,.specialist-side-list{display:flex;flex-direction:column;gap:6px}
+.specialist-sidebar nav button,.specialist-side-list button{display:flex;align-items:center;gap:10px;text-align:left;padding:9px;border:1px solid transparent;background:transparent;color:inherit;border-radius:7px;cursor:pointer}
+.specialist-sidebar nav button[aria-current="page"]{border-color:currentColor}
+.specialist-side-list button{display:flex;flex-direction:column;align-items:flex-start;border-color:#9994}
+.specialist-sidebar a{color:inherit;display:flex;gap:7px;align-items:center}
+.specialist-main{width:min(100%,900px);margin:0 auto;padding:28px 32px 48px;overflow-y:auto;min-width:0}
+.specialist-main header{margin-bottom:24px}.specialist-main h1{font-size:26px;margin:0 0 8px}.specialist-main h2{font-size:19px}.specialist-main h3{font-size:15px}
+.specialist-card{border:1px solid var(--border,#9996);border-radius:10px;margin:12px 0;padding:16px;min-width:0}
+.specialist-card label{display:flex;flex-direction:column;gap:5px;margin:12px 0}
+.specialist-card input,.specialist-card select,.specialist-card textarea{width:100%;background:transparent;color:inherit;border:1px solid #9998;border-radius:6px;padding:8px;font:inherit}
+.specialist-card input[type="checkbox"]{width:auto;align-self:flex-start}.specialist-card textarea{min-height:100px;resize:vertical}
+.specialist-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.specialist-text,.specialist-id{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.specialist-card pre{max-height:360px;overflow:auto}
+.specialist-preview-link{display:inline-flex;align-items:center;padding:8px 12px;font-size:13px;color:inherit;text-decoration:underline}
+@media(max-width:700px){.specialist-shell{display:flex;flex-direction:column}.specialist-sidebar{padding:10px;border-right:0;border-bottom:1px solid #9996;flex:none;max-height:35vh}.specialist-sidebar nav{flex-direction:row;flex-wrap:wrap}.specialist-side-list{display:none}.specialist-main{padding:16px;flex:1}}

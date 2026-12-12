@@ -1,0 +1,31 @@
+import { expect, test } from '@playwright/test';
+
+test('specialist preview learns, remembers, inspects ancestry and chats from a historical revision', async ({ page }) => {
+  await page.goto('/?specialists=1');
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible();
+  await page.getByLabel('Request type').selectOption('learn');
+  await page.getByLabel('Specialist name').fill('Browser granular simulation fixture');
+  await page.getByLabel('Your question').fill('Investigate granular simulation in the controlled demo');
+  await page.getByRole('button', { name: 'Learn', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Inspect published revision 1', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Inspect published revision 1', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Browser granular simulation fixture · revision 1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remember a finding', exact: true }).click();
+  await page.getByLabel('Finding', { exact: true }).fill('BROWSER_FIXTURE: rejected chunk border implementation');
+  await page.getByLabel('Provenance').fill('Simulated benchmark');
+  await page.getByRole('button', { name: 'Publish contribution' }).click();
+  await expect(page.getByRole('heading', { name: 'Browser granular simulation fixture · revision 2' })).toBeVisible();
+  await page.getByRole('button', { name: 'Inspect accumulated context' }).click();
+  await expect(page.getByText(/BROWSER_FIXTURE: rejected chunk border implementation/)).toBeVisible();
+  await page.getByRole('button', { name: 'Revision 1', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Browser granular simulation fixture · revision 1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Inspect accumulated context' }).click();
+  await expect(page.getByRole('heading', { name: /Bounded context/ })).toBeVisible();
+  await expect(page.getByText(/BROWSER_FIXTURE: rejected chunk border implementation/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Chat from this snapshot' }).click();
+  await page.getByLabel('Your question').fill('What did we know then?');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('Atlas · completed', { exact: true })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Specialist navigation' }).getByRole('button', { name: 'Specialists' }).click();
+  await expect(page.getByRole('button', { name: /Browser granular simulation fixture Revision 2/ })).toBeVisible();
+});

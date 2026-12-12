@@ -103,7 +103,7 @@ def check_mcp(executable, environment, grant, workspace, base, output):
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         tools = call(2, "tools/list", {})["tools"]
         names = {tool["name"] for tool in tools}
-        assert {"get_research", "get_citation", "request_investigation", "get_request"} <= names
+        assert {"get_research", "get_citation", "request_investigation", "get_request", "atlas_consult", "atlas_context", "atlas_learn", "atlas_remember"} <= names
         assert not any("approve" in name or "provider" in name or "grant" in name for name in names)
         research = call(3, "tools/call", {"name": "get_research", "arguments": {}})
         assert not research.get("isError") and workspace["rootNodeId"] in json.dumps(research)
@@ -111,6 +111,8 @@ def check_mcp(executable, environment, grant, workspace, base, output):
             "idempotencyKey": "packaged-read-only", "title": "Evidence quality",
             "question": "How should source provenance be recorded?", "rationale": "Exercise the read-only grant boundary."}})
         assert denied.get("isError"), "A read-only MCP grant submitted research."
+        specialist_denied = call(6, "tools/call", {"name": "atlas_context", "arguments": {"task": "private expertise"}})
+        assert specialist_denied.get("isError"), "A workspace-scoped MCP grant obtained installation-wide specialist data."
         request(base, f'/api/integrations/grants/{grant["grant"]["id"]}/revoke', data={}, workspace=workspace["id"])
         revoked = call(5, "tools/call", {"name": "get_research", "arguments": {}})
         assert revoked.get("isError"), "The MCP adapter used a revoked grant."
