@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 test('create workspace, research, approve a branch, narrow chat, and restore persisted history', async ({ page, request }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/research');
   const setup = page.getByRole('button', { name: 'Create workspace', exact: true });
   await expect(setup.or(page.getByRole('button', { name: 'Switch workspace', exact: true }))).toBeVisible();
   if (await setup.isVisible()) {
@@ -158,7 +158,7 @@ test('import a Markdown handoff, review associations, apply once, and resume a s
   ].join('\n');
   state = await (await scopedGet('/api/state')).json();
   const beforeNodes = state.nodes.length, beforeJobs = state.jobs.length;
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await dataAction(page, 'Import research');
   await page.getByLabel('Choose research document').setInputFiles({ name: 'research-handoff.md', mimeType: 'text/markdown', buffer: Buffer.from(markdown) });
@@ -244,7 +244,7 @@ test('use readable themes, zoom the map, and manage isolated workspaces and inta
   page.on('pageerror', error => errors.push(error.message));
   const workspaces = await (await request.get('/api/workspaces')).json();
   const original = workspaces[0] || await (await request.post('/api/workspaces', { data: { name: 'Original research', seedExample: false } })).json();
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Appearance', exact: true }).click();
   await page.getByRole('button', { name: /Dark Dark canvas/ }).click();
@@ -376,7 +376,7 @@ test('review organization, undo it, and restore an exported workspace through th
   const architecture = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Research architecture', question: 'Compare orchestration boundaries.', runResearch: false } })).json();
   await request.post('/api/nodes/' + scheduling.id + '/notes', { headers, data: { kind: 'decision', text: 'ORIGINAL_EVIDENCE: keep the scheduler configurable.' } });
   const before = await state();
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: 'Organization review' }).click();
   await dataAction(page, 'Organize the map');
@@ -436,7 +436,7 @@ test('collapse navigation, resize chat accessibly, and expand compact scope deta
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const question = 'Which retrieval strategies improve a research assistant’s answers while preserving useful source context?';
   await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Retrieval strategies', question, runResearch: false } });
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: 'Layout research' }).click();
   await browseTopic(page, 'Retrieval strategies');
@@ -514,7 +514,7 @@ test('focus chat preserves its scope, draft, history, reading position, and mobi
     const response = await request.post(`/api/nodes/${topic.id}/messages`, { headers, data: { content } });
     expect(response.ok()).toBeTruthy();
   }
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: 'Focused reading' }).click();
   await browseTopic(page, 'Evidence quality');
@@ -575,7 +575,7 @@ test('trace a legacy conversation proposal through approval, results, and reopen
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const state = async () => (await request.get('/api/state', { headers })).json();
   await request.post(`/api/nodes/${workspace.rootNodeId}/messages`, {headers,data:{content:'Research source provenance for an agentic research assistant.'}});
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: workspace.name }).click();
   await page.getByRole('button', {name:`Open chat: ${workspace.name}`,exact:true}).click();
@@ -621,7 +621,7 @@ test('preserve separate import instructions and reanalyze a ready draft with a v
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Guided research imports', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const markdown = '# Agent research handoff\n\n## Provenance tracking\n\nDecision: retain the original citation pointer.\n\nOpen question: how should retrieved sources be checked?\n';
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: workspace.name }).click();
   await page.getByRole('button', { name: 'Map', exact: true }).click();
@@ -667,7 +667,7 @@ test('create scoped agent connections and review evidence and import submissions
   const headers = { 'X-Atlas-Workspace': workspace.id };
   const topic = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Source quality', question: 'How should a research assistant preserve provenance?', runResearch: false } })).json();
   const state = async () => (await request.get('/api/state', { headers })).json();
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
   await page.locator('.workspace-list-select').filter({ hasText: workspace.name }).click();
   await browseTopic(page, topic.title);

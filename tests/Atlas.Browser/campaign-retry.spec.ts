@@ -72,7 +72,7 @@ test('retry one eligible investigation and retain its earlier failure while othe
     localStorage.setItem('atlas.workspace', workspaceId);
     localStorage.setItem(`atlas.conversation.${workspaceId}`, conversationId);
   }, { workspaceId: workspace.id, conversationId: chat.id });
-  await page.goto('/');
+  await page.goto('/research');
   const card = page.locator('.chat-pane .campaign-card');
   await expect(card.locator('.campaign-provider-selection')).toContainText('Resume and retry use selected-model (chatgpt)');
   await expect(card.locator('.campaign-provider-selection')).toContainText('previous execution selected earlier-model');

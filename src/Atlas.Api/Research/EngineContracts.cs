@@ -6,7 +6,10 @@ public record SuggestedTopic(string Title, string Question, string Rationale, st
     string ParentRelevance = "", string ExpectedOutcome = "", string EvidenceGap = "", int Priority = 3, string? ParentNodeId = null);
 public record ResearchInput(string Title, string Question, string Instructions, string Context)
 {
+    public EngineInfo? ExpectedProvider { get; init; }
     public ReadOnlyKnowledgeSession? Knowledge { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<ChatProgress, CancellationToken, Task>? Progress { get; init; }
     public int InputTokenBudget { get; init; } = 65_536;
     public int? ModelContextTokens { get; init; }
     public int OutputReserveTokens { get; init; } = 8192;
@@ -28,6 +31,7 @@ public record ChatInput(string Question, string Instructions, string Context, IR
     public string[] AllowedNodeIds { get; init; } = [];
     public string[]? AllowedSourceIds { get; init; }
     public Context.ContextReport? Report { get; init; }
+    public EngineInfo? ExpectedProvider { get; init; }
     public ReadOnlyKnowledgeSession? Knowledge { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public Func<ChatProgress, CancellationToken, Task>? Progress { get; init; }

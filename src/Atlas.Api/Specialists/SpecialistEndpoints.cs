@@ -34,13 +34,14 @@ public static class SpecialistEndpoints
     }
 
     // The library is installation-wide. A legacy workspace-scoped grant cannot
-    // safely imply library access. Only explicitly owner-enabled full control
-    // can use this experimental surface; no token or hidden provider state is stored.
-    private static async Task<(IServiceProvider Services, IntegrationGrant Grant)> Authorize(HttpContext context, CancellationToken ct)
+    // safely imply library access. Reading requires an explicit library grant.
+    private static async Task<(IServiceProvider Services, IntegrationGrant Grant)> Authorize(HttpContext context, CancellationToken ct,
+        string capability = GrantTokens.ControlCapability)
     {
         var services = (IServiceProvider)context.Items[typeof(SpecialistEndpoints)]!;
         var grant = (IntegrationGrant)context.Items[typeof(IntegrationGrant)]!;
-        var current = await services.GetRequiredService<GrantAuthorization>().RequireCurrentCapabilityAsync(grant, GrantTokens.ControlCapability, ct);
+        var current = await services.GetRequiredService<GrantAuthorization>()
+            .RequireCurrentCapabilityAsync(grant, capability, ct);
         return (services, current);
     }
 
@@ -49,7 +50,7 @@ public static class SpecialistEndpoints
         var group = routes.MapGroup("/agent/v1/specialists");
         group.MapGet("/", async (int? offset, int? limit, HttpContext context, CancellationToken ct) =>
         {
-            var (services, _) = await Authorize(context, ct);
+            var (services, _) = await Authorize(context, ct, "readSpecialists");
             var items = services.GetRequiredService<SpecialistStore>().List();
             var start = Math.Clamp(offset ?? 0, 0, items.Length);
             var count = Math.Clamp(limit ?? 20, 1, 100);
@@ -57,22 +58,22 @@ public static class SpecialistEndpoints
         });
         group.MapGet("/history/{id}", async (string id, int? offset, int? limit, HttpContext context, CancellationToken ct) =>
         {
-            var (services, _) = await Authorize(context, ct);
+            var (services, _) = await Authorize(context, ct, "readSpecialists");
             return services.GetRequiredService<SpecialistStore>().History(id, offset ?? 0, limit ?? 30);
         });
         group.MapGet("/snapshot/{id}", async (string id, HttpContext context, CancellationToken ct) =>
         {
-            var (services, _) = await Authorize(context, ct);
+            var (services, _) = await Authorize(context, ct, "readSpecialists");
             return services.GetRequiredService<SpecialistStore>().Snapshot(id);
         });
         group.MapGet("/artifact/{id}", async (string id, HttpContext context, CancellationToken ct) =>
         {
-            var (services, _) = await Authorize(context, ct);
+            var (services, _) = await Authorize(context, ct, "readSpecialists");
             return services.GetRequiredService<SpecialistStore>().Artifact(id);
         });
         group.MapPost("/context", async (ContextRequest request, HttpContext context, CancellationToken ct) =>
         {
-            var (services, _) = await Authorize(context, ct);
+            var (services, _) = await Authorize(context, ct, "readSpecialists");
             return services.GetRequiredService<SpecialistStore>().Context(request);
         });
         group.MapPost("/remember", async (ContributionRequest request, HttpContext context, CancellationToken ct) =>

@@ -23,7 +23,7 @@ test('manage one instance connection across workspaces and change its default wi
   const agentUrl = connected.configuration.mcpServers.researchAtlas.env.ATLAS_AGENT_URL;
   const agentHeaders = { Authorization: `Bearer ${connected.token}` };
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), additional.id);
-  await page.goto('/');
+  await page.goto('/research');
   await openConnections(page);
   await expect(page.getByRole('heading', { name: 'Connections for this Atlas instance', exact: true })).toBeVisible();
   await expect(page.locator('.agent-boundary-note')).toContainText('Switching workspaces in the browser does not change');

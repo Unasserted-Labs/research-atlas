@@ -19,7 +19,7 @@ test('inspect ranked saved evidence and original provenance before opening a sep
   await request.post(`/api/imports/${original.id}/apply`,{headers,data:{nodes:ready.plan.nodes.map((node:any)=>({key:node.key,included:true,title:node.title,existingNodeId:topic.id}))}});
   const before=await(await request.get('/api/export',{headers})).json();
   await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button',{name:'Map',exact:true}).click();
   const canvas = await page.getByLabel('Research tree canvas',{exact:true}).boundingBox();
   const rootCard = await page.locator('.graph-node.workspace-node').boundingBox();

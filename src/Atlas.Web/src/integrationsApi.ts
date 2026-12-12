@@ -1,6 +1,6 @@
 import { request } from './api';
 import type { ContextProfile } from './contextApi';
-export type AgentCapability = 'read' | 'requestResearch' | 'submitEvidence' | 'submitImport' | 'controlAtlas';
+export type AgentCapability = 'readSpecialists' | 'read' | 'requestResearch' | 'submitEvidence' | 'submitImport' | 'controlAtlas';
 export interface AgentStatus { agentListenerEnabled: boolean; agentUrl: string; executablePath: string; capabilities: AgentCapability[]; listenerError?: string | null }
 export interface AgentGrant { id: string; workspaceId: string; scopeNodeId: string; name: string; capabilities: AgentCapability[]; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; workspaceName: string; scopeNodeTitle: string; workspaceArchived: boolean; scopeArchived: boolean; authorityScope: 'installation' | 'scoped' }
 export interface CreatedAgentGrant { grant: AgentGrant; token: string; configuration: { mcpServers: Record<string, { command: string; args: string[]; env: Record<string,string> }> } }

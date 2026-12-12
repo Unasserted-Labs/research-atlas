@@ -61,7 +61,7 @@ async function executionFixture(page: Page, request: APIRequestContext, name: st
     const result = receipt(attempt(messages.find(message => message.id === userMessageId))); requestReceipts.set(body.requestId, result);
     await route.fulfill({ status: 202, json: result });
   });
-  await page.goto('/');
+  await page.goto('/research');
   await expect(page.locator('#chat-input')).toBeEnabled();
   return { workspace, conversation, messages, executions, submissions, retries, stops, subscriptions, latest, change, complete, disconnect: (value: boolean) => { disconnect = value; } };
 }

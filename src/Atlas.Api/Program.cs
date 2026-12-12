@@ -33,6 +33,9 @@ builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<ResearchLimits>();
 builder.Services.AddSingleton<WorkRuntime>();
+builder.Services.AddSingleton<SpecialistLibrary>();
+builder.Services.AddSingleton<SpecialistWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SpecialistWorker>());
 builder.Services.AddScoped<AtlasApplication>();
 builder.Services.AddScoped<ChatResearchApplication>();
 builder.Services.AddScoped<ContextBuilder>();
@@ -113,6 +116,7 @@ app.Use(async (context, next) =>
 app.MapDefaultEndpoints();
 app.MapProviderEndpoints();
 app.MapSpecialistEndpoints();
+app.MapSpecialists();
 app.MapGlobalSettingsEndpoints();
 app.MapKnowledgeGraphEndpoints();
 app.MapKnowledgeEndpoints();

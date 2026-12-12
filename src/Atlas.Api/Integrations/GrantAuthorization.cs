@@ -10,7 +10,7 @@ public static class GrantTokens
 {
     public const string Prefix = "atlas_agent_";
     public const string ControlCapability = "controlAtlas";
-    public static readonly HashSet<string> Capabilities = ["read", "requestResearch", "submitEvidence", "submitImport", ControlCapability];
+    public static readonly HashSet<string> Capabilities = ["read", "readSpecialists", "requestResearch", "submitEvidence", "submitImport", ControlCapability];
     public static bool HasFullControl(IntegrationGrant grant) => grant.Capabilities.Contains(ControlCapability, StringComparer.Ordinal);
     public static string[] NormalizeCapabilities(IReadOnlyList<string>? capabilities)
     {
@@ -89,6 +89,13 @@ public sealed class GrantAuthorization(AtlasDb db, WorkRuntime runtime)
         if (nodes.All(n => n.Id != workspace.RootNodeId)) throw AtlasProblem.Conflict("The selected workspace root is unavailable.");
         return (workspace, ContextBuilder.Descendants(nodes, workspace.RootNodeId));
     }
+    internal async Task RequireActiveControlAsync(string id, CancellationToken ct)
+    {
+        var current = await db.Set<IntegrationGrant>().AsNoTracking()
+            .SingleOrDefaultAsync(g => g.Id == id && g.RevokedAt == null, ct) ?? throw GrantTokens.Unauthorized();
+        RequireCapability(current, GrantTokens.ControlCapability);
+    }
+
     private async Task<IntegrationGrant> CurrentAsync(IntegrationGrant grant, CancellationToken ct) =>
         await db.Set<IntegrationGrant>().AsNoTracking().SingleOrDefaultAsync(g => g.Id == grant.Id && g.TokenHash == grant.TokenHash && g.RevokedAt == null, ct)
             ?? throw GrantTokens.Unauthorized();

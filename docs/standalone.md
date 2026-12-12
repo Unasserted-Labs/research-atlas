@@ -32,6 +32,8 @@ The **Standalone executable** GitHub Actions workflow publishes and smoke-tests 
 
 ## Launch and data
 
+The experimental build opens specialist chat at `/`. Choose **Research workspaces** at `/research` for the existing interface. See [specialist storage and backups](specialists.md#storage-privacy-and-recovery) before moving data. Workspace exports exclude the separate specialist library and sessions.
+
 Start the executable to run the local application and open its UI in your default browser. The default address is `http://127.0.0.1:5188`. Closing that browser tab does not stop the server; stop the executable when you are finished.
 
 For a server session without opening a browser:

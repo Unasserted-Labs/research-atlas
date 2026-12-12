@@ -1,5 +1,7 @@
 # Persistent specialists — experimental architecture
 
+This document describes the original object store. See [the conversational extension](specialist-design.md) for its shared session checkpoints, recovery and permission model.
+
 The specialist library is an installation-local, additive subsystem. Existing workspace,
 research, campaign, connection, provider and backup schemas remain unchanged. This is a
 draft vertical slice, not a replacement of the legacy application.
@@ -48,9 +50,7 @@ return the original receipt; changed arguments with the same key are rejected.
 Provider work uses one invocation, no delegation/recursion, shared concurrency, finite
 wall-time, and a bounded input. Existing provider web search has a prompted search allowance,
 not a hard per-search ceiling. Cancellation/disconnect records interrupted work and a
-restart never replays it. A crash between knowledge publication and completion receipt can
-leave the execution marked interrupted even though knowledge was published. Inspect before
-issuing a new key. Provider usage is recorded on successful responses only.
+restart never replays it. When the manifest records a matching publication, startup can reconstruct the completed result before answering a retry. Provider usage is recorded on successful responses only.
 
 Never put secrets into prompts or records. Common credential patterns are rejected, but
 this is not a general PII or secret scanner. Storage is local plaintext with private
@@ -59,8 +59,5 @@ execution receives filesystem write access.
 
 ## Deliberately deferred
 
-Semantic ranking, automatic specialist naming and branching, curated synthesis and
-conflict grouping, per-library grants, richer session navigation, streaming/reconnectable
-background execution, globally unified accounting, hard provider search-call ceilings,
-cross-host locking validation, complete backup integration, legacy import, and live
+Semantic ranking, curated synthesis and conflict grouping, globally unified accounting, hard provider search-call ceilings, cross-host locking validation, complete backup integration and live
 quality evaluation remain follow-up work. No claims of token savings or superior answers.

@@ -13,7 +13,7 @@ test('enable full Atlas control on an existing connection and return it to scope
   const grants = async () => (await request.get('/api/integrations/grants', { headers })).json();
   const info = async () => (await request.get(`${agentUrl}/agent/v1/info`, { headers: agentHeaders })).json();
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   async function openConnections() {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('navigation', { name: 'Settings sections', exact: true }).getByRole('button', { name: 'Connections', exact: true }).click();

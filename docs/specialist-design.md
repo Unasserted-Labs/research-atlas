@@ -1,0 +1,18 @@
+# Persistent specialists · experimental design
+
+A default local library spans projects. Chat starts without a workspace. An instance owns one session, whose turns record exactly which revisions were selected. Discussion can use a model but has no search, delegation or publication authority. Explicit research authorizes one bounded investigation and a supported contribution. Remember records a report with attribution. The calling agent still owns the engineering objective.
+
+## Storage decision
+
+Git could represent each contribution as a blob and each revision as a commit with a compare-and-swap ref. Shipping Git, protecting configuration/hooks, anchoring old objects against pruning and reconciling ref changes with a separate durable execution ledger add failure modes to a single-file desktop app. A worktree would give no execution isolation. Retain the [existing JSON object store](persistent-specialists.md) in `specialists-v1` under `Research:DataPath`. Its file lease, immutable objects and atomic reference updates already meet the needs of a single installation. No Git executable, graph server, Postgres migration or new runtime dependency. Provide portable JSON export without conversations.
+
+* Each append stores a JSON delta with identity, exact previous revision, pinned parents and immutable artifact IDs. Chat publications also record the selected input snapshot IDs. Verify SHA-256 addresses when reading snapshots and artifacts. The manifest identifies current versions. A child retains its creation pin. Compositions are ephemeral. Corrections coexist with original observations.
+* A shared lock serializes head selection and append. The atomic manifest replacement publishes the head and idempotency receipt together. On restart, a queued or running checkpoint with a matching publication receipt recovers that result. Other unfinished runs are interrupted. Exact caller/key retries resolve the original receipt even after a restart. Reject changed payloads. Concurrent independent reports append to the latest head while retaining the actual basis used. The provider runs outside the lock. Local disk and one server are required. A power failure can still lose unflushed directory metadata.
+* Keep session turns and statuses separate. Persist acceptance before dispatch. Cancellation and completion race through one terminal transition. One server per data directory as in standalone mode.
+* Retrieve a bounded selection by task terms, version and ancestry. Preserve artifact pointers for progressive inspection. Never send a whole library or transcript. Only the host writes storage. The provider receives strings through IResearchEngine with existing evidence validation, usage and cancellation. No shell, filesystem, agent tools or recursive calls. External harnesses receive data and enforce their own delegation budgets.
+
+## Boundaries
+
+Existing workspace grants cannot implicitly read a cross-project library. Offer explicit library read access for extractive consultation, inspection and task context. Require Full Atlas control to start research, publish or manage a caller's executions over the separate loopback listener. Recheck authority before execution and publication. No grant tokens in receipts. Treat retrieved and imported material as untrusted evidence.
+
+Keep /research and all workspace data and exports intact. Import one selected topic explicitly, retaining IDs and evidence status without synthesizing past conversations. Multiple libraries, semantic indexing, automatic conflict resolution, recursive delegation and directly launching coding agents are deferred.

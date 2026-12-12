@@ -105,7 +105,7 @@ export default function SpecialistPreview() {
         <button aria-current={tab === 'activity' ? 'page' : undefined} onClick={() => { setTab('activity'); void refresh(); }}><History size={16}/>Activity</button>
         <button onClick={() => setSettingsOpen(v => !v)}><Settings2 size={16}/>Settings</button>
       </nav>
-      <a href="/"><ArrowLeft size={15}/>Legacy research</a>
+      <a href="/research"><ArrowLeft size={15}/>Research workspaces</a><a href="/">Specialist chat</a>
       <div className="specialist-side-list">{heads.map(h => <button disabled={busy} key={h.specialistId} onClick={() => void inspect(h.snapshotId)}>{h.name}<small>Revision {h.revision}</small></button>)}</div>
     </aside>
     <main className="specialist-main">
@@ -114,7 +114,7 @@ export default function SpecialistPreview() {
       {settingsOpen && <section className="specialist-card"><h2>Provider settings</h2><p>Existing providers and credentials are shared with legacy Atlas. Changing these preferences changes the installation's provider.</p>
         <label>Provider <select value={provider} onChange={e => setProvider(e.target.value)}><option value="demo">Demo — simulated</option><option value="openai">OpenAI API</option><option value="chatgpt">ChatGPT subscription</option></select></label>
         <label>Model <input value={model} onChange={e => setModel(e.target.value)} placeholder="Keep configured model"/></label><button className="button secondary" disabled={busy} onClick={() => void configure()}>Save provider preferences</button>
-        <p><a href="/">Open existing provider authentication, limits and connection settings</a></p></section>}
+        <p><a href="/research">Open existing provider authentication, limits and connection settings</a></p></section>}
       {tab === 'chat' && <><header><h1>Chat</h1><p>Ask normally. Relevant saved specialists are selected when a new chat starts. Chat never publishes knowledge.</p>
         <p>{pins === undefined ? 'Discover relevant expertise automatically' : pins.length ? 'Pinned snapshots: ' + pins.map(x => x.slice(0,12)).join(', ') : 'No specialist context pinned'}</p></header>
         <div className="specialist-turns">{turns.map(run => <article key={run.id} className="specialist-card"><strong>You</strong><p>{run.question}</p><strong>Atlas · {run.status}</strong><p className="specialist-text">{run.answer || run.error || 'Execution in progress'}</p></article>)}</div>

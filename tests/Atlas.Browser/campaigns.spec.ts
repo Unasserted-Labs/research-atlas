@@ -11,7 +11,7 @@ test('run an approved research area to an experiment brief and reuse the same ca
   const headers={'X-Atlas-Workspace':workspace.id};
   const campaigns=async()=> (await request.get('/api/campaigns',{headers})).json();
   await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await expect(page.getByRole('group',{name:'Conversation mode'})).toHaveCount(0);
   expect(await campaigns()).toHaveLength(0);
   const objective='Establish a practical way to evaluate citation provenance for an assistant.';
@@ -109,7 +109,7 @@ test('pause a campaign, save its limits, redirect with renewed approvals, and ca
   const detail=async()=>(await request.get(`/api/campaigns/${created.campaign.id}`,{headers})).json();
   await expect.poll(async()=>(await detail()).campaign.status).toBe('awaitingApproval');
   await page.addInitScript(({workspaceId,conversationId})=>{localStorage.setItem('atlas.workspace',workspaceId);localStorage.setItem(`atlas.conversation.${workspaceId}`,conversationId);},{workspaceId:workspace.id,conversationId:chat.id});
-  await page.goto('/');
+  await page.goto('/research');
   const card=page.locator('.chat-pane .campaign-card');
   await expect(card).toContainText('Needs your approval',{timeout:15000});
   await expect(card.getByRole('button',{name:'Limits',exact:true})).toHaveCount(0);

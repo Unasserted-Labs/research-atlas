@@ -57,9 +57,14 @@ public sealed class SpecialistExecution(SpecialistStore store, IResearchEngine e
             {
                 if (authorize is not null) await authorize(token);
                 token.ThrowIfCancellationRequested();
-                var publication = store.Publish("learn:" + run.Id, actor, run.Fingerprint, request.SpecialistName!, request.SpecialistId,
+                lock (store.Sync)
+                {
+                    if (store.FindRun(run.Id)?.Status != "running")
+                        return store.FindRun(run.Id)!;
+                    var publication = store.Publish("learn:" + run.Id, actor, run.Fingerprint, request.SpecialistName!, request.SpecialistId,
                     request.ParentSnapshotIds, null, null, knowledge.ToArray(), demo ? "simulated-fixture" : "provider-source-linked-interpretation");
-                return store.Finish(run with { Status = "completed", Answer = output.Summary, Publication = publication, Usage = output.Usage });
+                    return store.Finish(run with { Status = "completed", Answer = output.Summary, Publication = publication, Usage = output.Usage });
+                }
             }
             finally { runtime.Writes.Release(); }
         }
@@ -86,10 +91,15 @@ public sealed class SpecialistExecution(SpecialistStore store, IResearchEngine e
     public SpecialistRun Cancel(string actor, string key)
     {
         var run = store.Status(actor, key);
-        if (active.TryGetValue(run.Id, out var cancellation))
+        CancelActive(run.Id);
+        return store.Status(actor, key);
+    }
+
+    internal void CancelActive(string id)
+    {
+        if (active.TryGetValue(id, out var cancellation))
         {
             try { cancellation.Cancel(); } catch (ObjectDisposedException) { }
         }
-        return store.Status(actor, key);
     }
 }

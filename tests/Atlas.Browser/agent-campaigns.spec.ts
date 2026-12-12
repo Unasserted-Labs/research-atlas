@@ -25,7 +25,7 @@ test('review an agent objective, open its campaign, and retain a failed prototyp
   expect(await (await request.get('/api/conversations', { headers })).json()).toHaveLength(0);
 
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('tab', { name: /^Submissions/ }).click();

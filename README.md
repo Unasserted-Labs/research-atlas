@@ -1,4 +1,12 @@
-# Research Atlas — V0.4
+# Research Atlas · persistent specialists preview
+
+Open Atlas and ask a question. **Chat** retrieves prior expertise without changing it. Start a message with “Research” to investigate a subject or “Remember” to save an observation. **Specialists** shows the evidence, inherited knowledge and revision history. **Activity** reopens a session or stops a running investigation.
+
+Start in [demo mode or with your configured provider](docs/specialists.md), [run a single executable](docs/standalone.md), or [connect Codex or Claude Code](docs/specialist-mcp.md). See [the storage and execution design](docs/specialist-design.md). The library is shared across projects on this installation. It has a separate backup from the existing workspace exports.
+
+## Existing research workspaces · V0.4
+
+Choose **Research workspaces** or visit `/research` for the workflow described below.
 
 A personal, locally hosted research system with multiple independent workspaces, built with **.NET 10, Aspire 17, Microsoft Agent Framework, React, and TypeScript**. Talk with Atlas in **Chat**, then browse the organized knowledge in **Map**. Research grows within the areas you approve, and its findings and decisions return to the conversation that started it.
 
