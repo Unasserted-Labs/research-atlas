@@ -97,7 +97,7 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
     private async Task<ChatOutput> ChatCoreAsync(ProviderSelection selection, ChatInput input, CancellationToken ct)
     {
         if (selection.Mode == "demo") return DemoChat(input, ct);
-        var webSearch = globalSettings?.Current.Conversation.WebSearch ?? true;
+        var webSearch = input.AllowWebSearch != false && (globalSettings?.Current.Conversation.WebSearch ?? true);
         using var chatClient = CreateClient(selection, ChatSchema, webSearch);
         chatClient.ReadTools = input.Knowledge;
         chatClient.InputTokenBudget = input.InputTokenBudget;
