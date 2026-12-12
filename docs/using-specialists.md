@@ -1,5 +1,7 @@
 # Using persistent specialists (preview)
 
+This page describes the compatibility view and default MCP catalog. For conversational research, read [the primary chat guide](specialists.md) and [compact MCP setup](specialist-mcp.md). Both views use the same library.
+
 Open the Specialists preview link in ATLAS, or navigate to /?specialists=1 on
 your local instance. Existing workspaces, legacy chat, and campaign functionality
 remain accessible through Legacy research.
@@ -25,8 +27,7 @@ remain accessible through Legacy research.
 
 Use the existing MCP setup in docs/local-agent-tools.md and the executable's
 --mcp option with ATLAS_AGENT_URL and ATLAS_AGENT_TOKEN. Restart the running
-server and the MCP subprocess after updating. Only an explicitly granted Full
-Atlas control connection can access this installation-wide experimental library.
+server and the MCP subprocess after updating. Full Atlas control permits research and publication. Explicit Read specialist library access permits only knowledge reads.
 Workspace-scoped grants are intentionally denied rather than silently expanded.
 Do not put credentials in project instructions or commit them to Git.
 
@@ -77,8 +78,5 @@ description; do not infer improved output or token savings without a live,
 controlled comparison. Open a conversation from the earlier pinned snapshot and
 confirm it does not contain the newer benchmark or update the specialist.
 
-Existing research exports remain valid and usable in legacy research. There is
-no automated import into the new library yet. Until migration is implemented,
-explicitly remember important original findings with legacy workspace/topic/
-source IDs in provenance; do not fabricate historical specialist conversations.
+Existing research exports remain valid and usable in legacy research. Use **Specialists → Import a topic** in the primary view for an explicit, attributed copy of selected research.
 See persistent-specialists.md for storage, backup, limitations and safety.

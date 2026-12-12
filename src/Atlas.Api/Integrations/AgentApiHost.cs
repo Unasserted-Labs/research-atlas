@@ -88,6 +88,7 @@ public sealed class AgentApiHost(IServiceScopeFactory scopes, IConfiguration con
                 }
             });
             next.MapAgentSpecialistEndpoints();
+            next.MapSpecialistTools(scopes);
             next.MapGet("/agent/v1/info", (HttpContext context, CancellationToken token) => Operator(context).ConnectionAsync(Grant(context), token));
             next.MapGet("/agent/v1/actions", (string? action, string? category, HttpContext context, CancellationToken token) =>
                 Operator(context).ListAsync(Grant(context), token, action, category));

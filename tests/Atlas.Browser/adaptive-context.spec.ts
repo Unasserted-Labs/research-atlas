@@ -13,7 +13,7 @@ test('preserve oversized research documents, disclose reply context, and retain 
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Long research handoffs', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   const input = page.locator('#chat-input');
   await expect(input).toBeEnabled();
   expect(await input.getAttribute('maxlength')).toBeNull();
@@ -64,7 +64,7 @@ test('start a long objective from chat verbatim without truncating oversized dra
   const workspace = await (await request.post('/api/workspaces', { data: { name: 'Objective preservation', seedExample: false } })).json();
   const headers = { 'X-Atlas-Workspace': workspace.id };
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   const objective = 'Identify the simplest useful evidence review process.\n' + 'Compare alternatives without treating untested assumptions as demonstrated results.\n'.repeat(220) + 'OBJECTIVE_END';
   const oversized = '/research ' + objective + 'Retain this additional research note and its unresolved competing interpretations. '.repeat(1300);
   await page.locator('#chat-input').fill(oversized);
@@ -88,7 +88,7 @@ test('maintain summary freshness from global memory settings and keep original e
   const topic = await (await request.post('/api/nodes', { headers, data: { parentId: workspace.rootNodeId, title: 'Source provenance', question: 'What evidence distinguishes an imported claim from a verified finding?', runResearch: false } })).json();
   await request.post(`/api/nodes/${topic.id}/notes`, { headers, data: { kind: 'hypothesis', text: 'Stable source identifiers may reduce accidental citation attribution errors.' } });
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await browseTopic(page, topic.title);
   await page.getByRole('tab', { name: 'Summary & evidence', exact:true }).click();
   const summary = page.getByLabel('AI research summary');

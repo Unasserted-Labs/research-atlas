@@ -22,7 +22,7 @@ test('show a testable brief and advance a milestone without replacing the object
     localStorage.setItem('atlas.workspace', workspaceId); localStorage.setItem(`atlas.conversation.${workspaceId}`, conversationId);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { (window as any).copiedExperiment = text; } } });
   }, { workspaceId: workspace.id, conversationId: conversation.id });
-  await page.goto('/');
+  await page.goto('/research');
   const card = page.locator('.chat-pane .campaign-card');
   await card.getByRole('button', { name: 'Show what Atlas did', exact: true }).click();
   await expect(card.getByRole('region', { name: 'What produced this brief' })).toBeVisible();

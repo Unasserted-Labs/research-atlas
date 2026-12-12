@@ -12,6 +12,7 @@ import './knowledge-inspection.css';
 import './adaptive-context.css';
 import './simplified-experience.css';
 import './discovery.css';
+import './specialists.css';
 import { applyTheme, readTheme } from './theme';
 applyTheme(readTheme());
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (readTheme() === 'system') applyTheme('system'); });

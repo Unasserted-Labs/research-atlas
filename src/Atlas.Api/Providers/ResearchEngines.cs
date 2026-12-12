@@ -55,8 +55,10 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
 
     private async Task<ResearchOutput> ResearchCoreAsync(ProviderSelection selection, ResearchInput input, CancellationToken ct)
     {
+        CheckSelection(selection, input.ExpectedProvider);
         if (selection.Mode == "demo") return await DemoResearchAsync(input, ct);
         using var chatClient = CreateClient(selection, ResearchSchema, true);
+        chatClient.Progress = input.Progress;
         chatClient.ReadTools = input.Knowledge;
         chatClient.InputTokenBudget = input.InputTokenBudget;
         chatClient.ModelContextTokens = input.ModelContextTokens ?? chatClient.ModelContextTokens;
@@ -96,6 +98,7 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
 
     private async Task<ChatOutput> ChatCoreAsync(ProviderSelection selection, ChatInput input, CancellationToken ct)
     {
+        CheckSelection(selection, input.ExpectedProvider);
         if (selection.Mode == "demo") return DemoChat(input, ct);
         var webSearch = input.AllowWebSearch != false && (globalSettings?.Current.Conversation.WebSearch ?? true);
         using var chatClient = CreateClient(selection, ChatSchema, webSearch);
@@ -197,6 +200,13 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
         return output with { CitedSourceIds = (output.CitedSourceIds ?? []).Where(ids.Contains).Distinct().ToArray(), Proposals = ValidateProposals(output.Proposals ?? []) };
     }
 
+    private static void CheckSelection(ProviderSelection selection, EngineInfo? expected)
+    {
+        if (expected is not null && (selection.Mode != expected.Mode ||
+                selection.Mode != "demo" && selection.Model != expected.Model))
+            throw AtlasProblem.Conflict("The provider changed before dispatch.");
+    }
+
     private async Task<T> GuardAsync<T>(Func<ProviderSelection, Task<T>> operation)
     {
         var selection = settings.Current;
@@ -277,6 +287,9 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
     private static async Task<ResearchOutput> DemoResearchAsync(ResearchInput input, CancellationToken ct)
     {
         await Task.Delay(450, ct);
+        if (input.ExpectedProvider is not null)
+            return new($"Simulated investigation of {input.Title}. No model or web search ran.",
+                [], [new("Example only. Compare approaches against the same constraints and record measurements with their setup.", [], "low")], []);
         return new(
             $"Illustrative demo for “{input.Title}”. This run exercised the approval and research workflow without searching the web or calling an AI model. Connect a live provider to investigate the actual question: {input.Question}",
             [],
@@ -299,6 +312,10 @@ public sealed partial class ResearchEngine(ProviderSettings settings, ChatGptAut
     private static ChatOutput DemoChat(ChatInput input, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (input.AllowWebSearch == false && input.ExpectedProvider is not null)
+            return new("**Simulated chat.** Select a live provider in Settings for a generated answer.\n\n" +
+                (string.IsNullOrWhiteSpace(input.Context) ? "No matching specialist knowledge yet." :
+                "Selected specialist evidence\n\n```text\n" + Short(input.Context, 2600).Replace("```", "'''") + "\n```"), []);
         var request = Regex.Match(input.Question.Trim(), @"^(?:please\s+)?(?:research|investigate)(?::|\s)\s*(.+)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         if (input.Unified && (request.Success || Regex.IsMatch(input.Question.TrimStart(), @"^(?:I\s+(?:want|need)\s+to|let['’]?s)\s+(?:research|investigate)\b", RegexOptions.IgnoreCase)))
             return new("**Illustrative demo — no AI call.**\n\nI can turn that request into research in this chat. Use the action below when you want to start; discussion alone has not launched an investigation.", [])

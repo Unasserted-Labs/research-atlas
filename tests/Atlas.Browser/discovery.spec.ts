@@ -8,7 +8,7 @@ test('explore an idea in chat, keep the draft, save evidence, and explicitly inv
   const state = async () => (await request.get('/api/state', { headers })).json();
   const campaigns = async () => (await request.get('/api/campaigns', { headers })).json();
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await page.locator('#chat-input').fill('How can we preserve citation identity when organizing a research archive?');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const answer = page.locator('.chat-message.assistant').first();
@@ -83,7 +83,7 @@ test('inspect and copy conversation source provenance from a recorded response w
     };
     await route.fulfill({ response, json: result });
   });
-  await page.goto('/');
+  await page.goto('/research');
   await page.locator('#chat-input').fill('Explain provenance for a research archive.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const answer = page.locator('.chat-message.assistant').last();

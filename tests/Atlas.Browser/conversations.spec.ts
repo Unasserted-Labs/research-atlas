@@ -48,7 +48,7 @@ test('keep independent Ask chats scoped, editable, copyable, and portable while 
   const headers = {'X-Atlas-Workspace':workspace.id};
   const topic = await (await request.post('/api/nodes',{headers,data:{parentId:workspace.rootNodeId,title:'Source evaluation',question:'How can an assistant assess source quality?',runResearch:false}})).json();
   await page.addInitScript(id => localStorage.setItem('atlas.workspace', id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await expect(page.getByRole('group', { name: 'Conversation mode' })).toHaveCount(0);
   await expect(page.locator('.main-panel')).toBeHidden();
   await expect(page.getByRole('heading',{name:'What are you trying to figure out?',exact:true})).toBeVisible();
@@ -121,7 +121,7 @@ test('inspect persisted approval references and discuss a proposal in Ask mode w
   await request.post(`/api/conversations/${original.id}/messages`,{headers,data:{content:'Research citation provenance for a literature review assistant.'}});
   const proposal = (await (await request.get('/api/state',{headers})).json()).proposals[0];
   await page.addInitScript(id => localStorage.setItem('atlas.workspace',id), workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await page.locator('#chat-input').fill('What needs approval?');
   await sendAndAwaitSavedReply(page, request, workspace.id, 'What needs approval?');
   await expect(page.locator('.chat-message.assistant')).toHaveCount(1);

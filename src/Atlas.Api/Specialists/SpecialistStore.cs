@@ -7,10 +7,11 @@ using Atlas.Api.Research;
 
 namespace Atlas.Api.Specialists;
 
-public sealed record KnowledgeItem(string Kind, string Text, string Provenance, string Constraints, EvidenceSource[] Sources);
+public sealed record KnowledgeItem(string Kind, string Text, string Provenance, string Constraints, EvidenceSource[] Sources,
+    Claim[]? Findings = null, string?[]? OriginalIds = null, string?[]? Origins = null);
 public sealed record KnowledgeArtifact(KnowledgeItem Item, string Origin, string Actor, DateTime CreatedAt);
 public sealed record SpecialistRevision(string SpecialistId, string Name, string Description, string Instructions,
-    string? Previous, string[] Parents, string[] Artifacts, int Revision, DateTime CreatedAt);
+    string? Previous, string[] Parents, string[] Artifacts, int Revision, DateTime CreatedAt, string[]? Basis = null);
 public sealed record SnapshotView(string SnapshotId, SpecialistRevision Snapshot);
 public sealed record SpecialistHead(string SpecialistId, string Name, string Description, string SnapshotId, int Revision);
 public sealed record ContributionRequest(string IdempotencyKey, string Name, string Text, string Kind = "finding",
@@ -26,7 +27,7 @@ public sealed record SpecialistRunRequest(string IdempotencyKey, string Question
     string? SpecialistId = null, string[]? ParentSnapshotIds = null);
 public sealed record SpecialistRun(string Id, string Actor, string Fingerprint, string SessionId, string Mode,
     string Question, string[] SnapshotIds, DateTime CreatedAt, string Status, string? Answer = null,
-    Publication? Publication = null, string? Error = null, ResearchUsage? Usage = null);
+    Publication? Publication = null, string? Error = null, ResearchUsage? Usage = null, Plan? Plan = null);
 
 /// <summary>Single local owner, append-only content-addressed objects and atomic manifest publication.
 /// No execution receives a filesystem capability. The lease prevents concurrent API hosts sharing a library.</summary>
@@ -38,6 +39,7 @@ public sealed class SpecialistStore : IDisposable
     private static readonly HashSet<string> Stop = new(["the", "and", "for", "with", "what", "how", "our", "this", "that", "from", "into", "using", "can", "please", "research", "implement"], StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Kinds = new(["finding", "benchmark", "observation", "rejectedApproach", "hypothesis", "decision", "correction", "procedure", "limitation", "source", "interpretation"], StringComparer.Ordinal);
     private readonly object gate = new();
+    internal object Sync => gate;
     private readonly string root;
     private readonly FileStream lease;
 
@@ -57,7 +59,8 @@ public sealed class SpecialistStore : IDisposable
             foreach (var path in Directory.EnumerateFiles(Dir("runs"), "*.json"))
             {
                 var run = Load<SpecialistRun>(path);
-                if (run.Status == "running") Write(path, run with { Status = "interrupted", Error = "The previous process ended. Publication may have completed; inspect the library before authorizing new work." });
+                if (run.Status is "running" or "queued") Write(path, RecoverPublication(run) ??
+                    run with { Status = "interrupted", Error = "The previous process ended. Inspect usage before authorizing new work." });
             }
         }
         catch { lease.Dispose(); throw; }
@@ -98,10 +101,11 @@ public sealed class SpecialistStore : IDisposable
     {
         text = text?.Trim() ?? "";
         if ((required && text.Length == 0) || text.Length > maximum) throw AtlasProblem.Invalid(label + " must fit within " + maximum + " characters.");
+        LibraryText.Check(text);
         if (Secret.IsMatch(text) || Regex.IsMatch(text, @"(?i)[?&](?:access_token|api_key|token|client_secret)=[^&#\s]+")) throw AtlasProblem.Invalid("Remove credential-like material before storing specialist knowledge or conversations.");
         return text;
     }
-    private static string RunId(string actor, string key) => Hash(Serialize(new[] { actor, Check(key, 128, "Idempotency key") }));
+    internal static string RunId(string actor, string key) => Hash(Serialize(new[] { actor, Check(key, 128, "Idempotency key") }));
     private static string[] Tokens(string text) => Words.Matches(text).Select(x => x.Value.ToLowerInvariant()).Where(x => !Stop.Contains(x)).Distinct().Take(128).ToArray();
     private static int Rank(string[] terms, string text)
     {
@@ -145,7 +149,7 @@ public sealed class SpecialistStore : IDisposable
     }
 
     internal Publication Publish(string key, string actor, string fingerprint, string name, string? specialistId,
-        string[]? parents, string? description, string? instructions, KnowledgeItem[] items, string origin)
+        string[]? parents, string? description, string? instructions, KnowledgeItem[] items, string origin, string[]? basis = null)
     {
         name = Check(name, 160, "Specialist name");
         parents ??= [];
@@ -156,7 +160,7 @@ public sealed class SpecialistStore : IDisposable
         items = items.Select(item =>
         {
             if (!Kinds.Contains(item.Kind)) throw AtlasProblem.Invalid("Unknown knowledge kind.");
-            if (item.Sources.Length > 12) throw AtlasProblem.Invalid("Too many sources.");
+            if (item.Sources.Length > (origin == "imported research" ? 500 : 12)) throw AtlasProblem.Invalid("Too many sources.");
             foreach (var source in item.Sources) { Check(source.Title, 500, "Source title"); Check(source.Url, 2000, "Source URL"); Check(source.Excerpt, 3500, "Source excerpt", false); }
             return item with { Text = Check(item.Text, 20000, "Knowledge"), Provenance = Check(item.Provenance, 2000, "Provenance"), Constraints = Check(item.Constraints, 6000, "Constraints", false) };
         }).ToArray();
@@ -178,7 +182,7 @@ public sealed class SpecialistStore : IDisposable
             var artifacts = items.Select(item => Put("artifacts", new KnowledgeArtifact(item, origin, actor, now))).ToArray();
             var snapshot = new SpecialistRevision(previous?.SpecialistId ?? Guid.NewGuid().ToString(), previous?.Name ?? name,
                 previous?.Description ?? description, previous?.Instructions ?? instructions, match?.SnapshotId,
-                previous?.Parents ?? parents, artifacts, (previous?.Revision ?? 0) + 1, now);
+                previous?.Parents ?? parents, artifacts, (previous?.Revision ?? 0) + 1, now, basis);
             var snapshotId = Put("snapshots", snapshot);
             var result = new Publication(snapshotId, snapshot.SpecialistId, snapshot.Revision);
             manifest.Heads[snapshot.SpecialistId] = snapshotId;
@@ -239,6 +243,9 @@ public sealed class SpecialistStore : IDisposable
             {
                 var a = pair.Value;
                 var line = $"\n[{a.Item.Kind}; {a.Origin}; artifact {pair.Key}]\n{Clip(a.Item.Text, 1500)}\nProvenance: {Clip(a.Item.Provenance, 320)}\nConstraints: {Clip(a.Item.Constraints, 320)}\n";
+                foreach (var finding in (a.Item.Findings ?? []).OrderByDescending(f => Rank(terms, f.Text)).Take(2))
+                    line += $"Finding ({finding.Confidence}): {Clip(finding.Text, 300)}\n";
+                if (a.Item.Findings is { Length: > 2 }) truncated = true;
                 foreach (var source in a.Item.Sources.Take(3)) line += $"Source: {Clip(source.Title, 160)} — {Clip(source.Url, 400)}\n";
                 if (!Fits(line)) { truncated = true; continue; }
                 brief.Append(line); included.Add(pair.Key);
@@ -305,7 +312,38 @@ public sealed class SpecialistStore : IDisposable
         }
     }
 
-    private IEnumerable<SpecialistRun> Runs() => Directory.EnumerateFiles(Dir("runs"), "*.json").Select(Load<SpecialistRun>);
+    internal IEnumerable<SnapshotView> Lineage(string head)
+    {
+        HashSet<string> seen = [];
+        for (string? id = head; id is not null;)
+        {
+            if (!seen.Add(id)) throw new InvalidDataException("Cyclic specialist history.");
+            var view = Snapshot(id);
+            yield return view;
+            id = view.Snapshot.Previous;
+        }
+    }
+
+    internal SpecialistRun? FindRun(string id)
+    {
+        var path = ObjectPath("runs", id);
+        return File.Exists(path) ? Load<SpecialistRun>(path) : null;
+    }
+
+    internal void SaveRun(SpecialistRun run) => Write(ObjectPath("runs", run.Id), run);
+
+    // The manifest can be durable before the session checkpoint. Recover without rerunning a provider.
+    internal SpecialistRun? RecoverPublication(SpecialistRun run)
+    {
+        if (run.Mode is not ("learn" or "remember")) return null;
+        var receiptId = RunId(run.Actor, "learn:" + run.Id);
+        if (!Manifest().Receipts.TryGetValue(receiptId, out var receipt) || receipt.Fingerprint != run.Fingerprint) return null;
+        var revision = Snapshot(receipt.Result.SnapshotId);
+        var item = Artifact(revision.Snapshot.Artifacts[0]);
+        return run with { Status = "completed", Publication = receipt.Result, Answer = item.Item.Text, Error = null };
+    }
+
+    internal IEnumerable<SpecialistRun> Runs() => Directory.EnumerateFiles(Dir("runs"), "*.json").Select(Load<SpecialistRun>);
     public SpecialistRun Status(string actor, string key)
     {
         lock (gate)
@@ -340,7 +378,8 @@ public sealed class SpecialistStore : IDisposable
         lock (gate)
         {
             var path = ObjectPath("runs", run.Id);
-            if (Load<SpecialistRun>(path).Status != "running") throw AtlasProblem.Conflict("Execution is no longer running.");
+            var current = Load<SpecialistRun>(path);
+            if (current.Status != "running") return current;
             Write(path, run);
             return run;
         }

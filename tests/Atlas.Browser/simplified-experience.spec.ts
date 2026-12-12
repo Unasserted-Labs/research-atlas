@@ -13,7 +13,7 @@ test('navigate four map levels backward and forward without changing the active 
     const topic=await(await request.post('/api/nodes',{headers,data:{parentId:parent,title,question:`What should we establish about ${title}?`,runResearch:false}})).json();topics.push(topic);parent=topic.id;
   }
   await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   const nav=page.getByRole('navigation',{name:'Workspace view',exact:true});
   await expect(nav.getByRole('button')).toHaveText(['Chat','Map']);
   await expect(page.getByRole('button',{name:'New objective',exact:true})).toHaveCount(0);
@@ -54,7 +54,7 @@ test('branch a message, discuss independently, and explicitly bring an answer ba
   const headers={'X-Atlas-Workspace':workspace.id};
   const topic=await(await request.post('/api/nodes',{headers,data:{parentId:workspace.rootNodeId,title:'Reference identity',question:'What identifies a source across retrievals?',runResearch:false}})).json();
   await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),workspace.id);
-  await page.goto('/');
+  await page.goto('/research');
   await page.locator('#chat-input').fill('Explain our source provenance research.');
   await page.getByRole('button',{name:'Send message',exact:true}).click();
   await expect(page.locator('.chat-message.assistant')).toHaveCount(1);
@@ -106,7 +106,7 @@ test('persist one global research and memory configuration across isolated works
   const first=await(await request.post('/api/workspaces',{data:{name:'Global defaults first',instructions:'FIRST_PROJECT_INSTRUCTIONS',seedExample:false}})).json();
   const second=await(await request.post('/api/workspaces',{data:{name:'Global defaults second',instructions:'SECOND_PROJECT_INSTRUCTIONS',seedExample:false}})).json();
   await page.addInitScript(id=>localStorage.setItem('atlas.workspace',id),first.id);
-  await page.goto('/');
+  await page.goto('/research');
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   const nav=page.getByRole('navigation',{name:'Settings sections',exact:true});
   await expect(nav.getByRole('button')).toHaveText(['AI provider','Research','Memory & knowledge','Usage & limits','Connections','Appearance','Data']);

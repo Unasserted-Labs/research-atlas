@@ -8,7 +8,8 @@ import type { AgentCapability, AgentGrant, AgentStatus, AgentSubmission, AgentSu
 import type { ResearchNode, Workspace } from './types';
 
 const capabilities: Record<AgentCapability, { title: string; description: string }> = {
-  controlAtlas: { title: 'Full Atlas control', description: 'Use all workspaces, private chats, research, imports, and operational settings. Approve areas, accept reports, and resume research autonomously.' },
+  controlAtlas: { title: 'Full Atlas control', description: 'Use the specialist library, all workspaces, private chats, research, imports, and operational settings. Approve areas, accept reports, and resume research autonomously.' },
+  readSpecialists: { title: 'Read specialist library', description: 'Read all specialist knowledge and history across projects. Excludes private chat sessions and paid work.' },
   read: { title: 'Read saved research', description: 'Read topics, notes, and sources in the selected branch.' },
   requestResearch: { title: 'Suggest research', description: 'Request research objectives and investigations for your approval.' },
   submitEvidence: { title: 'Submit evidence for review', description: 'Offer notes, experiment reports, and source pointers. You decide whether to add them.' },
@@ -16,7 +17,7 @@ const capabilities: Record<AgentCapability, { title: string; description: string
 };
 function CapabilityPicker({ allowed, onChange, disabled, available }: { allowed: AgentCapability[]; onChange: (value: AgentCapability[]) => void; disabled: boolean; available?: AgentCapability[] }) {
   const fullControl = allowed.includes('controlAtlas');
-  return <fieldset className="agent-capabilities"><legend>What can this assistant do?</legend>{(Object.keys(capabilities) as AgentCapability[]).filter(key => !available || available.includes(key)).map(key => <label key={key} className="checkbox-field"><input type="checkbox" aria-label={capabilities[key].title} checked={fullControl || allowed.includes(key)} disabled={disabled || fullControl && key !== 'controlAtlas'} onChange={event => onChange(key === 'controlAtlas' && event.target.checked ? Object.keys(capabilities) as AgentCapability[] : event.target.checked ? [...allowed, key] : allowed.filter(item => item !== key))}/><span><strong>{capabilities[key].title}</strong><small>{capabilities[key].description}</small></span></label>)}</fieldset>;
+  return <fieldset className="agent-capabilities"><legend>What can this assistant do?</legend>{(Object.keys(capabilities) as AgentCapability[]).filter(key => !available || available.includes(key)).map(key => <label key={key} className="checkbox-field"><input type="checkbox" aria-label={capabilities[key].title} checked={fullControl || allowed.includes(key)} disabled={disabled || fullControl && key !== 'controlAtlas'} onChange={event => onChange(key === 'controlAtlas' && event.target.checked ? Object.keys(capabilities) as AgentCapability[] : event.target.checked ? [...allowed, key] : allowed.filter(item => item !== key && !(key === 'controlAtlas' && item === 'readSpecialists')))}/><span><strong>{capabilities[key].title}</strong><small>{capabilities[key].description}</small></span></label>)}</fieldset>;
 }
 function ConnectionLocationPicker({ workspaces, workspaceId, scopeNodeId, onChange, disabled, fullControl, currentWorkspace, currentNodes, savedScopeTitle }: {
   workspaces: Workspace[]; workspaceId: string; scopeNodeId: string; onChange: (workspaceId: string, scopeNodeId: string) => void;
