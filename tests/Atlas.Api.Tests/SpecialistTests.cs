@@ -82,7 +82,8 @@ public sealed class SpecialistTests
         var old = store.Context(new(task, [Published(cells).Id]));
         Assert.DoesNotContain("Parent changed", old.Evidence);
         Assert.DoesNotContain("7 ms", old.Evidence);
-        Assert.Contains(Published(granular).Id, old.ArtifactIds);
+        Assert.Contains(Published(granular).Id, old.EvidenceSnapshotIds);
+        Assert.Contains(Assert.Single(Published(granular).Revision.ArtifactIds), old.ArtifactIds);
         Assert.Equal(before, JsonSerializer.Serialize(store.Inspect(Published(cells).Id).Snapshot));
         Assert.Equal(4, calls);
     }
@@ -299,10 +300,12 @@ public sealed class SpecialistTests
         using (var client = host.CreateClient())
         {
             var old = await client.PostAsJsonAsync("/api/specialists/remember", new ContributionRequest(
-                "original", "Sparse grids", "Controlled original v1 note", Provenance: "legacy fixture"));
+                "original", "Sparse grids", "Controlled original v1 note", Provenance: "legacy fixture", Instructions: "Measure stalls separately."));
             var first = (await old.Content.ReadFromJsonAsync<Publication>())!;
             var library = host.Services.GetRequiredService<SpecialistLibrary>();
-            Assert.Contains("original v1 note", library.Context(new("Sparse grids")).Evidence);
+            var evidence = library.Context(new("Sparse grids")).Evidence;
+            Assert.Contains("original v1 note", evidence);
+            Assert.Contains("Measure stalls separately.", evidence);
             var completed = await Send(client, request);
             var next = Published(completed);
             id = next.Id;
@@ -367,6 +370,11 @@ public sealed class SpecialistTests
         Assert.Equal(receipt.GetProperty("id").GetString(), (await Call("atlas_remember", data)).GetProperty("id").GetString());
         var context = await Call("atlas_context", new { task = "implement granular solver" });
         Assert.Contains("12 ms", context.GetProperty("evidence").GetString());
+        var artifactId = context.GetProperty("artifactIds")[0];
+        Assert.NotEqual(context.GetProperty("snapshotIds")[0].GetString(), artifactId.GetString());
+        var record = await Call("atlas_inspect", new { id = artifactId });
+        Assert.Equal(data.text, record.GetProperty("artifact").GetProperty("item").GetProperty("text").GetString());
+        Assert.Equal(data.provenance, record.GetProperty("artifact").GetProperty("item").GetProperty("provenance").GetString());
         Assert.Contains("mock bench", (await Call("atlas_consult", new { question = "solver" })).GetProperty("answer").GetString());
         Assert.Contains("12 ms", await (await read.PostAsJsonAsync(Agent + "inspect", new { id = context.GetProperty("snapshotIds")[0] })).Content.ReadAsStringAsync());
         var run = await Call("atlas_learn", new { task = "Granular solver", idempotencyKey = "two" });

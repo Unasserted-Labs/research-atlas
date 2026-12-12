@@ -46,6 +46,8 @@ Atlas does not edit client configuration. Omit `ATLAS_SPECIALISTS_ONLY` for the 
 | `atlas_remember` | Supply `text`, `specialist`, `provenance`, `idempotencyKey`, optional `limitations` and `pins`. Full control publishes an external report synchronously. |
 | `atlas_execution` | Full control can poll its own receipt by `id` or set `cancel=true`. Completed learning returns `result.published`, including source-backed findings and the new snapshot ID. |
 
+For progressive retrieval, `snapshotIds` are the selected roots and `evidenceSnapshotIds` include earlier or inherited revisions excerpted in the response. Pass either kind of snapshot ID to `atlas_inspect` for a revision and its history. Pass an ID from `artifactIds` for the original knowledge item and provenance. Inspect a snapshot for its full list of artifacts when a brief is truncated.
+
 Use immutable snapshot IDs for reproducibility. Specialist IDs resolve to the current version at request time. The host pins the exact resolved IDs. A stable key belongs to one connection and one payload. After a lost reply retry the same operation with identical arguments and key. Changed requests conflict. Repeat a failed or interrupted investigation with a new key **only** after renewed authorization. Keep a shared budget for external agents. Atlas cannot enforce a third-party harness's independent requests.
 
 ## Check tool choice

@@ -115,6 +115,10 @@ public sealed class SpecialistStore : IDisposable
 
     public SnapshotView Snapshot(string id) { lock (gate) return new(id, Get<SpecialistRevision>("snapshots", id)); }
     public KnowledgeArtifact Artifact(string id) { lock (gate) return Get<KnowledgeArtifact>("artifacts", id); }
+    internal KnowledgeArtifact? FindArtifact(string id)
+    {
+        lock (gate) return File.Exists(ObjectPath("artifacts", id)) ? Artifact(id) : null;
+    }
     public SpecialistHead[] List()
     {
         lock (gate)

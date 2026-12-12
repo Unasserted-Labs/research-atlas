@@ -78,7 +78,7 @@ public static class LibraryEndpoints
                 {
                     "context" when body.Lookup is not null => library.Context(body.Lookup),
                     "consult" when body.Lookup is not null => library.Consult(body.Lookup),
-                    "inspect" when body.Id is not null => library.Inspect(body.Id),
+                    "inspect" when body.Id is not null => library.InspectRecord(body.Id),
                     "inspect" => library.Heads().Skip(Math.Max(0, body.Offset)).Take(30).ToArray(),
                     "learn" or "remember" when body.Turn is { SessionId: null } turn =>
                         worker.Submit(turn with { Mode = operation }, actor),

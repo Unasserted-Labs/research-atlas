@@ -25,7 +25,7 @@ public sealed record Result(string Answer, Snapshot? Published = null, ResearchU
 public sealed record Execution(string Id, string SessionId, string Actor, DateTime Created, string Status,
     Plan Plan, Result? Result = null, string? Error = null, string? Progress = null);
 public sealed record Lookup(string Task, string[]? Pins = null, int Characters = 6000);
-public sealed record Package(string Task, string[] SnapshotIds, string[] ArtifactIds, string Evidence,
+public sealed record Package(string Task, string[] SnapshotIds, string[] EvidenceSnapshotIds, string[] ArtifactIds, string Evidence,
     string Guidance, string Limitations, bool Truncated);
 public sealed record Change(string Id, int Version, string Kind, string Excerpt);
 public sealed record Inspection(Snapshot Snapshot, Specialist Specialist, string[] Related, string[] History, Change[] Earlier);

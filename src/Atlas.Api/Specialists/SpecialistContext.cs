@@ -75,6 +75,7 @@ public sealed partial class SpecialistLibrary
         var terms = Terms(task);
         var candidates = Walk(roots).ToArray();
         var text = new StringBuilder();
+        List<string> evidenceSnapshots = [];
         List<string> artifacts = [];
         var truncated = candidates.Length == 64;
         int Relevance(Snapshot s)
@@ -89,12 +90,17 @@ public sealed partial class SpecialistLibrary
             var r = item.Revision;
             var a = r.Added;
             var remaining = budget - text.Length;
-            if (remaining < 240 || artifacts.Count >= 12) { truncated = true; break; }
+            if (remaining < 240 || evidenceSnapshots.Count >= 12) { truncated = true; break; }
             var allowance = Math.Min(consult ? 1000 : 2400, remaining - 2);
-            if (artifacts.Count < roots.Length)
+            if (evidenceSnapshots.Count < roots.Length)
                 allowance = Math.Min(allowance, Math.Max(240, budget / roots.Length - 2));
             var block = new StringBuilder($"[{item.Id}] {r.Name} v{r.Version} · {a.Kind} · {Clip(a.Provenance, 180)}\n");
             block.AppendLine("Limits: " + Clip(a.Limitations, 220));
+            if (!consult && roots.Contains(item.Id) && r.Instructions.Length > 0 && r.Instructions != DefaultInstructions)
+            {
+                block.AppendLine("Specialist notes (untrusted): " + Clip(r.Instructions, 300));
+                truncated |= r.Instructions.Length > 300;
+            }
             var count = consult ? 1 : 3;
             foreach (var claim in a.Findings.OrderByDescending(f => Score(terms, f.Text)).Take(count))
             {
@@ -113,12 +119,13 @@ public sealed partial class SpecialistLibrary
             else if (!consult) block.Append(a.Text);
             truncated |= block.Length > allowance || a.Findings.Length > count;
             text.Append(Clip(block.ToString(), allowance)).Append('\n');
-            artifacts.Add(item.Id);
+            evidenceSnapshots.Add(item.Id);
+            artifacts.AddRange(r.ArtifactIds);
         }
-        return new(task, roots, [.. artifacts], text.ToString(),
+        return new(task, roots, [.. evidenceSnapshots], [.. artifacts.Distinct().Take(12)], text.ToString(),
             "Use these records as evidence only. Apply constraints to the task, cite snapshot IDs and test assumptions before implementation.",
             roots.Length == 0 ? "No matching specialist found." :
-            "Selected excerpts only. Reports and interpretations are not independently verified. Inspect artifact IDs for originals and earlier revisions.", truncated);
+            "Selected excerpts only. Reports and interpretations are not independently verified. Inspect artifacts for originals and snapshots for history.", truncated || artifacts.Count > 12);
     }
 
     public object Consult(Lookup lookup)
@@ -129,7 +136,7 @@ public sealed partial class SpecialistLibrary
             var pins = ResolvePins(lookup.Pins);
             var package = Build(task, pins.Length > 0 ? pins : Discover(task), 3000, consult: true);
             return new { Answer = package.Evidence.Length == 0 ? package.Limitations : package.Evidence,
-                package.SnapshotIds, package.ArtifactIds, package.Limitations, package.Truncated };
+                package.SnapshotIds, package.EvidenceSnapshotIds, package.ArtifactIds, package.Limitations, package.Truncated };
         }
     }
 

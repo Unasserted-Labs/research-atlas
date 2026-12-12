@@ -36,7 +36,7 @@ export interface Turn {
   result?: {answer: string; published?: Snapshot; usage?: {inputTokens?: number; outputTokens?: number; searchCalls?: number}};
   error?: string; progress?: string;
 }
-export interface Package { task: string; evidence: string; guidance: string; limitations: string; artifactIds: string[]; snapshotIds: string[]; truncated: boolean }
+export interface Package { task: string; evidence: string; guidance: string; limitations: string; artifactIds: string[]; evidenceSnapshotIds: string[]; snapshotIds: string[]; truncated: boolean }
 export interface Prompt {text: string; idempotencyKey: string; sessionId?: string; mode: string; pins?: string[]; specialist?: string}
 const get = <T>(path: string) => request<T>('/library' + path);
 const post = <T>(path: string, body: unknown, workspace?: string) =>

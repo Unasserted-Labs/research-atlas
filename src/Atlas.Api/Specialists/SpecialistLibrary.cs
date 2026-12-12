@@ -52,6 +52,14 @@ public sealed partial class SpecialistLibrary(SpecialistStore store)
         }).OrderByDescending(x => x.CreatedAt).Select(x => x.Head).ToArray();
     }
 
+    internal object InspectRecord(string id)
+    {
+        id = Required(id, 64);
+        if (!Guid.TryParse(id, out _) && store.FindArtifact(id) is { } artifact)
+            return new { ArtifactId = id, Artifact = artifact };
+        return Inspect(id);
+    }
+
     public Inspection Inspect(string id)
     {
         lock (Gate)
@@ -80,6 +88,9 @@ public sealed partial class SpecialistLibrary(SpecialistStore store)
 
     private static string Key(string name) => name.Trim().ToUpperInvariant();
 
+    private const string DefaultInstructions =
+        "Preserve conflicting evidence and its conditions. Distinguish measurements, inferences and proposed tests.";
+
     private Snapshot Append(string key, string fingerprint, string name, string? parent, string[] basis, string actor, Contribution added)
     {
         Validate(added);
@@ -92,7 +103,7 @@ public sealed partial class SpecialistLibrary(SpecialistStore store)
             added.Sources.Select(s => new EvidenceSource(s.Title, s.Url, s.Excerpt)).ToArray(),
             added.Findings, added.Sources.Select(s => s.OriginalId).ToArray(), added.Sources.Select(s => s.Origin).ToArray());
         var saved = store.Publish(key, actor, fingerprint, name, null, parent is null ? [] : [parent],
-            Clip(added.Text, 260), "Preserve conflicting evidence and its conditions. Distinguish measurements, inferences and proposed tests.",
+            Clip(added.Text, 260), DefaultInstructions,
             [item], added.Kind, basis);
         return Resolve(saved.SnapshotId);
     }
