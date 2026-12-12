@@ -31,7 +31,7 @@ def request(base, path, *, data=None, workspace=None, method=None):
     if data is not None:
         body = json.dumps(data).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    with urllib.request.urlopen(urllib.request.Request(base + path, body, headers), timeout=10) as response:
+    with urllib.request.urlopen(urllib.request.Request(base + path, body, headers, method=method), timeout=10) as response:
         return response.read(), response.headers.get("Content-Type", "")
 
 
