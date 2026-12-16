@@ -2,6 +2,7 @@
 """Exercise the published executable without its publish directory, SDK, or Node."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,7 @@ def request(base, path, *, data=None, method=None):
     if data is not None:
         body = json.dumps(data).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    with urllib.request.urlopen(urllib.request.Request(base + path, body, headers, method=method), timeout=10) as response:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(base + path, body, headers, method=method), timeout=10) as response:
         return response.read(), response.headers.get("Content-Type", "")
 
 
@@ -39,7 +40,7 @@ def wait_ready(process, base):
         if process.poll() is not None:
             raise RuntimeError(f"Standalone executable exited with code {process.returncode} before becoming ready.")
         try:
-            payload, _ = request(base, "/api/library")
+            payload, _ = request(base, "/api/projects")
             json.loads(payload)
             return
         except (OSError, ValueError, urllib.error.URLError):
@@ -58,10 +59,11 @@ def stop(process):
         process.wait(timeout=10)
 
 
-def check_mcp(executable, environment, grant, base, output):
-    """Use the published stdio server and real loopback grant surface."""
-    environment = {**environment, "ATLAS_AGENT_URL": grant["url"], "ATLAS_AGENT_TOKEN": grant["token"]}
-    process = subprocess.Popen([str(executable), "--mcp"], env=environment,
+@contextmanager
+def mcp(executable, environment, grant, output):
+    """Talk to the packaged project MCP server from the matching source checkout."""
+    environment = {**environment, "ATLAS_AGENT_URL": grant["agentUrl"], "ATLAS_PROJECT_TOKEN": grant["token"]}
+    process = subprocess.Popen([str(executable), "--project-mcp"], env=environment, cwd=grant["project"]["root"],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output,
                                text=True, encoding="utf-8", bufsize=1)
     lines = queue.Queue()
@@ -96,19 +98,23 @@ def check_mcp(executable, environment, grant, base, output):
     try:
         initialized = call(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "atlas-packaged-smoke", "version": "1.0"}})
-        assert initialized["serverInfo"]["name"] == "atlas"
+        assert initialized["serverInfo"]["name"] == "atlas-project"
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        tools = call(2, "tools/list", {})["tools"]
-        names = {tool["name"] for tool in tools}
-        assert names == {"atlas_consult", "atlas_context", "atlas_inspect", "atlas_learn", "atlas_remember", "atlas_execution"}
-        context = {"name": "atlas_context", "arguments": {"task": "chunked solver"}}
-        result = call(3, "tools/call", context)
-        assert not result.get("isError") and "synthetic benchmark" in json.dumps(result)
-        denied = call(4, "tools/call", {"name": "atlas_learn", "arguments": {
-            "task": "Investigate chunk boundaries", "idempotencyKey": "read-only"}})
-        assert denied.get("isError"), "A read-only connection started research."
-        request(base, f'/api/connections/{grant["grant"]["id"]}/revoke', data={})
-        assert call(5, "tools/call", context).get("isError"), "The MCP adapter used a revoked connection."
+        names = {tool["name"] for tool in call(2, "tools/list", {})["tools"]}
+        assert names == {"atlas_open", "atlas_find", "atlas_read", "atlas_checkpoint", "atlas_history"}
+        identifier = 2
+
+        def tool(name, denied=False, **arguments):
+            nonlocal identifier
+            identifier += 1
+            result = call(identifier, "tools/call", {"name": name, "arguments": arguments})
+            if denied:
+                assert result.get("isError"), f"Expected the project server to deny {name}."
+                return
+            assert not result.get("isError"), result["content"][0]["text"]
+            return json.loads(result["content"][0]["text"])
+
+        yield tool
     finally:
         process.stdin.close()
         try:
@@ -118,45 +124,29 @@ def check_mcp(executable, environment, grant, base, output):
         process.stdout.close()
 
 
-def check_local_embeddings(base, directory):
-    # Exercise both packaged weights and the MCP evidence boundary without a provider, SDK or Git executable.
-    root = (directory / "project").resolve()
-    (root / ".git" / "objects").mkdir(parents=True)
-    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
-    setup = json.loads(request(base, "/api/projects", data={"name": "Local test", "root": str(root)})[0])
-    owner = "/api/projects/" + setup["project"]["id"]
-
-    def call(action, body):
-        url = setup["agentUrl"] + "/agent/v1/project/" + action
-        headers = {"Authorization": "Bearer " + setup["token"], "Content-Type": "application/json"}
-        req = urllib.request.Request(url, json.dumps(body).encode(), headers)
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as response:
-            return json.load(response)
-
-    def send(session, kind, **args):
-        return call("event", dict(cwd=str(root), sessionId=session, turnId="1", kind=kind, **args))
-
-    try:
-        send("prior", "UserPromptSubmit", prompt="Keep photo resizing.")
-        send("prior", "Stop", answer="Agreed.")
-        assert "potion-base" in json.loads(request(base, owner + "/specialists")[0])["semantic"]
-        selected = send("new", "UserPromptSubmit", prompt="Improve image resize.")
-        assert selected["count"] == 1 and selected["receipt"]
-        evidence = call("recall", {"receipt": selected["receipt"]})["evidence"]
-        assert len(evidence) == 1 and evidence[0]["prompt"] == "Keep photo resizing."
-        assert not send("other", "UserPromptSubmit", prompt="Check server patches.")["count"]
-    finally:
-        request(base, owner + "/delete", data={})
+def git_path(directory):
+    git = shutil.which("git")
+    if not git:
+        raise SystemExit("Git is required for ATLAS.")
+    if os.name == "nt":
+        # Git for Windows needs its cmd launcher in the original installation.
+        return os.path.dirname(git)
+    tools = directory / "tools"
+    tools.mkdir()
+    (tools / "git").symlink_to(git)
+    return str(tools)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("Enable Python assertions to run the smoke test.")
     source = args.executable.resolve(strict=True)
 
     with tempfile.TemporaryDirectory(prefix="atlas-standalone-smoke-") as temporary:
-        directory = Path(temporary)
+        directory = Path(temporary).resolve()
         install = directory / "install"
         install.mkdir()
         executable = install / source.name
@@ -166,9 +156,11 @@ def main():
         data_dir.mkdir()
         original = data_dir / "atlas.db"
         original.write_bytes(b"untouched")
-        older = data_dir / "specialists-v1"
+        older = data_dir / "specialists-v2"
         older.mkdir()
-        (older / "keep.json").write_text("{}")
+        (older / "projects").mkdir()
+        old_registry = older / "projects" / "bindings.json"
+        old_registry.write_text("invalid legacy data must stay untouched")
         log = directory / "host.log"
         port = free_port()
         agent_port = free_port()
@@ -180,15 +172,25 @@ def main():
             if key.upper().startswith(("DOTNET_ROOT", "ASPNETCORE_URLS", "ASPNETCORE_HTTP_PORTS", "ASPNETCORE_HTTPS_PORTS")):
                 environment.pop(key)
         environment.update({
-            "PATH": str(install),
+            "PATH": git_path(directory),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
             "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(directory / "native-cache"),
-            "Research__Provider": "demo",
-            "Research__DataPath": str(data_dir / "provider"),
-            "OpenAI__ApiKey": "",
-            "OPENAI_API_KEY": "",
             "Integrations__AgentPort": str(agent_port),
         })
+
+        assert not any(shutil.which(tool, path=environment["PATH"]) for tool in ("node", "dotnet"))
+
+        def git(cwd, *args):
+            return subprocess.check_output(["git", *args], cwd=cwd, env=environment, text=True, timeout=20).strip()
+
+        root = directory / "source with spaces"
+        git(directory, "init", "-q", "-b", "main", str(root))
+        git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-qm", "start", "--allow-empty")
+        revision = git(root, "rev-parse", "HEAD")
+        (root / "untracked.txt").write_text("Leave this alone.")
+        before = git(root, "status", "--porcelain")
 
         def start(output):
             return subprocess.Popen(
@@ -209,37 +211,56 @@ def main():
                     assert asset, "The document does not reference an embedded JavaScript asset."
                     javascript, asset_type = request(base, asset.group(1))
                     assert javascript and "javascript" in asset_type, "The embedded JavaScript asset was not served."
-                    report = {"text": "synthetic benchmark for a chunked solver", "mode": "remember",
-                              "specialist": "Chunked solver", "idempotencyKey": "packaged-report"}
-                    saved, _ = request(base, "/api/library/turns", data=report)
-                    snapshot = json.loads(saved)["result"]["published"]["id"]
-                    owner = json.loads(saved)["result"]["published"]["revision"]["specialistId"]
-                    payload, _ = request(base, "/api/connections", data={
-                        "name": "Packaged MCP verification", "specialists": [owner]})
-                    check_mcp(executable, environment, json.loads(payload), base, output)
-                    check_local_embeddings(base, directory)
-                    assert json.loads(request(base, "/api/connections")[0])["connections"] == []
-                    for retired in ("/api/workspaces", "/research"):
+                    assert not json.loads(request(base, "/api/projects")[0])["projects"]
+                    setup = json.loads(request(base, "/api/projects", data={"name": "Fixture", "root": str(root)})[0])
+                    owner = "/api/projects/" + setup["project"]["id"]
+                    failure = dict(expectedHead="empty", retryKey="initial", changes=[{
+                        "specialist": "Fluids", "kind": "failure", "text": "Uncapped demand creates mass.",
+                        "basis": "Transferring 5 from 3 left 0 and credited 5.", "appliesWhen": "Demand exceeds supply",
+                        "check": "Assert total after transfer is 3."}])
+                    with mcp(executable, environment, setup, output) as tool:
+                        assert not tool("atlas_open")["writable"]
+                        tool("atlas_checkpoint", denied=True, **failure)
+                        request(base, owner + "/options", data={"writable": True})
+                        first = tool("atlas_checkpoint", **failure)["head"]
+                        item, = tool("atlas_find", query="uncapped")["records"]
+                        assert tool("atlas_read", id=item["id"])["records"][0]["check"] == failure["changes"][0]["check"]
+                        correction = dict(expectedHead=first, retryKey="revision", changes=[{
+                            "specialist": "Fluids", "kind": "correction", "text": "Cap the shared transfer.",
+                            "supersedes": item["id"], "basis": "This case now totals 3."}])
+                        second = tool("atlas_checkpoint", **correction)["head"]
+                        assert second != first
+                        assert tool("atlas_find", query="uncapped")["records"][0]["kind"] == "correction"
+                        assert not tool("atlas_find", query="typography")["records"]
+                        assert tool("atlas_read", specialist="Fluids", pin=first)["records"][0]["kind"] == "failure"
+                    expertise = Path(json.loads(request(base, owner + "/open", data={})[0])["repositoryPath"])
+                    assert expertise.is_relative_to(data_dir / "expertise")
+                    assert git(expertise, "rev-parse", "main") == second
+                    assert git(expertise, "rev-parse", "main^") == first
+                finally:
+                    stop(process)
+
+            with log.open("ab") as output:
+                process = start(output)
+                try:
+                    wait_ready(process, base)
+                    with mcp(executable, environment, setup, output) as tool:
+                        assert tool("atlas_checkpoint", **correction)["head"] == second
+                        assert tool("atlas_open")["head"] == second
+                        assert first in json.dumps(tool("atlas_history"))
+                        request(base, owner + "/rotate", data={})
+                        tool("atlas_open", denied=True)
+                    assert original.read_bytes() == b"untouched"
+                    assert old_registry.read_text() == "invalid legacy data must stay untouched"
+                    assert git(root, "rev-parse", "HEAD") == revision
+                    assert git(root, "status", "--porcelain") == before
+                    assert (root / "untracked.txt").read_text() == "Leave this alone."
+                    for retired in ("/api/library", "/api/connections", owner + "/timeline"):
                         try:
                             request(base, retired)
                             raise AssertionError(f"Unexpected route {retired}")
                         except urllib.error.HTTPError as e:
                             assert e.code == 404
-                finally:
-                    stop(process)
-
-            # A second start with the same data directory must retain the original snapshot.
-            with log.open("ab") as output:
-                process = start(output)
-                try:
-                    wait_ready(process, base)
-                    assert original.read_bytes() == b"untouched" and (older / "keep.json").read_text() == "{}"
-                    assert (data_dir / "specialists-v2" / "library").is_dir()
-                    assert list(data_dir.rglob("*.db")) == [original]
-                    repeated, _ = request(base, "/api/library/turns", data=report)
-                    assert json.loads(repeated)["result"]["published"]["id"] == snapshot
-                    history, _ = request(base, "/api/library/snapshot/" + snapshot)
-                    assert json.loads(history)["history"] == [snapshot]
                 finally:
                     stop(process)
         except BaseException:
@@ -248,7 +269,8 @@ def main():
             raise
 
         assert list(install.iterdir()) == [executable], "The app wrote runtime data beside its executable."
-        print("PASS: isolated executable serves embedded UI/API, preserves old files and specialist history across restarts, and runs MCP stdio with enforced read-only and revocation checks, without SDK or Node on PATH.")
+        print("PASS: packaged UI and project MCP, real Git history, pinned reads, corrections, restart, "
+              "retry, permissions and token rotation without SDK or Node.")
 
 
 if __name__ == "__main__":

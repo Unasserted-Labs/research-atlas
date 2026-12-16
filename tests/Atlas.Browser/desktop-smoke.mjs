@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -15,7 +16,7 @@ async function freePort() {
   return port;
 }
 
-test('packaged desktop starts its own Atlas, isolates links, retains knowledge and releases its port', { timeout: 150_000 }, async t => {
+test('packaged desktop starts its own Atlas, isolates the renderer, retains knowledge and releases its port', { timeout: 150_000 }, async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'atlas desktop '));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   const port = await freePort();
@@ -27,55 +28,47 @@ test('packaged desktop starts its own Atlas, isolates links, retains knowledge a
       executablePath, timeout: 45_000,
       args: ['--user-data-dir=' + path.join(dir, 'profile'), '--data-dir', path.join(dir, 'data'), '--port', String(port),
         ...(process.platform === 'linux' && !process.env.DISPLAY ? ['--ozone-platform=headless', '--disable-gpu'] : [])],
-      env: { ...process.env, Research__Provider: 'demo', OpenAI__ApiKey: '', OPENAI_API_KEY: '', Integrations__AgentPort: '0' },
+      env: { ...process.env, Integrations__AgentPort: '0' },
     });
     try {
       const page = await client.firstWindow({ timeout: 30_000 });
       await page.waitForURL(origin + '/', { timeout: 45_000 });
-      await expect(page.getByRole('textbox', { name: 'Message Atlas' })).toBeVisible();
       assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
       const prefs = await client.evaluate(({ BrowserWindow }) => {
         const settings = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
         return [settings.sandbox, settings.contextIsolation, settings.nodeIntegration];
       });
       assert.deepEqual(prefs, [true, true, false]);
-      await check(page, client);
+      await check(page);
     } finally {
       await client.close();
     }
     for (let i = 0; i < 100; ++i) {
-      try { await fetch(origin + '/api/library', { signal: AbortSignal.timeout(500) }); }
+      try { await fetch(origin + '/api/projects', { signal: AbortSignal.timeout(500) }); }
       catch (error) { if (error.cause?.code === 'ECONNREFUSED') return; }
       await delay(100);
     }
     assert.fail('Closing the desktop did not stop its local backend.');
   }
-  await open(async (page, client) => {
-    const input = page.getByRole('textbox', { name: 'Message Atlas' });
-    await page.getByLabel('Message action').selectOption('remember');
-    await page.getByLabel('Specialist name').fill('Cellular automata');
-    await input.fill('Synthetic example. Use double buffering for synchronous updates.');
-    await input.press('Enter');
-    await expect(page.getByRole('button', { name: /Saved Cellular automata · v1/ })).toBeVisible();
-    await client.evaluate(({ shell }) => {
-      shell.openExternal = async url => { globalThis.openedUrl = url; };
-    });
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByLabel('Model provider').selectOption('chatgpt');
-    await page.getByRole('link', { name: 'Continue in browser' }).click();
-    await expect.poll(() => client.evaluate(() => globalThis.openedUrl)).toBe(origin + '/?connect=chatgpt');
-    assert.equal(client.windows().length, 1);
-    assert.equal(page.url(), origin + '/');
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await page.getByRole('button', { name: 'Activity', exact: true }).click();
-    await expect(page.getByText('View revision')).toBeVisible();
+  const checkout = path.join(dir, 'checkout');
+  execFileSync('git', ['init', '--quiet', checkout]);
+  const lesson = 'Use double buffering for synchronous updates.';
+  await open(async page => {
+    await page.getByLabel('Project name').fill('Simulation');
+    await page.getByLabel('Absolute path to Git root').fill(checkout);
+    await page.getByRole('button', {name:'Connect project'}).click();
+    await page.getByRole('button', {name:'I’ve saved the token'}).click();
+    await page.getByRole('button', {name:'Expertise', exact:true}).click();
+    await page.getByRole('button', {name:'Add lesson'}).click();
+    await page.getByLabel('Specialist', {exact:true}).fill('Cellular automata');
+    await page.getByRole('textbox', {name:'Lesson', exact:true}).fill(lesson);
+    await page.getByRole('button', {name:'Save checkpoint'}).click();
+    await expect(page.getByRole('article')).toContainText(lesson);
   });
   await open(async page => {
-    await page.getByRole('button', { name: 'Specialists', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Cellular automata', exact: true })).toBeVisible();
-    await page.getByLabel('Implementation task').fill('Build a sparse solver');
-    await page.getByRole('button', { name: 'Prepare context' }).click();
-    await page.getByRole('button', { name: 'Copy context' }).click();
-    await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+    await expect(page.getByRole('heading', {name:'Simulation'})).toBeVisible();
+    await expect(page.getByRole('article')).toContainText(lesson);
+    await page.getByRole('button', {name:'History', exact:true}).click();
+    await expect(page.getByRole('button', {name:'Inspect checkpoint'})).toBeVisible();
   });
 });

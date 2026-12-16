@@ -8,7 +8,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: Number(process.env.PORT || '5173'),
     strictPort: true,
-    proxy: { '/api': { target, changeOrigin: true }, '/auth': { target, changeOrigin: true } },
+    proxy: { '/api': { target, changeOrigin: true } },
   },
   preview: { host: '127.0.0.1', port: 4173 },
   build: { sourcemap: true },

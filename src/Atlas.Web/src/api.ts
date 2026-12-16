@@ -12,6 +12,3 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 export const post = <T>(path: string, body: unknown = {}) => request<T>(path, { method: 'POST', body: JSON.stringify(body) });
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Please try again.';
-export function safeUrl(url: string): string | undefined {
-  try { const result = new URL(url); return ['http:', 'https:'].includes(result.protocol) ? result.href : undefined; } catch { return undefined; }
-}

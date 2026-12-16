@@ -5,7 +5,7 @@ const { options, browserLink, startHost } = require('../app/host.cjs');
 
 test('only validated Atlas port and directory options reach the bundled server', () => {
   assert.equal(options([]).origin, 'http://127.0.0.1:5188');
-  assert.deepEqual(options(['--service', '--mcp', '--urls', 'ignored', '--data-dir', 'My Atlas', '--port', '5300']), {
+  assert.deepEqual(options(['--service', '--project-mcp', '--urls', 'ignored', '--data-dir', 'My Atlas', '--port', '5300']), {
     origin: 'http://127.0.0.1:5300',
     args: ['--desktop-host', '--port', '5300', '--data-dir', path.resolve('My Atlas')],
   });
@@ -13,12 +13,12 @@ test('only validated Atlas port and directory options reach the bundled server',
   assert.throws(() => options(['--data-dir']));
 });
 
-test('open only ordinary web links and the exact browser sign-in page', () => {
+test('open only external web links from the desktop shell', () => {
   const { origin } = options([]);
   for (const value of ['file:///tmp/test', 'javascript:alert(0)', 'custom:test', 'https://user:secret@example.org',
-    origin + '/api/library', origin + '/?connect=chatgpt&next=elsewhere', 'about:blank', 'invalid'])
+    origin + '/api/projects', origin + '/', 'about:blank', 'invalid'])
     assert.equal(browserLink(value, origin), undefined);
-  for (const valid of ['https://example.org/article', origin + '/?connect=chatgpt'])
+  for (const valid of ['https://example.org/article', 'http://example.org/review'])
     assert.equal(browserLink(valid, origin), valid);
 });
 

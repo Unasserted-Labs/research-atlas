@@ -1,14 +1,12 @@
 using Atlas.Api.Continuity;
 using System.Net;
-using Atlas.Api.Research;
-using Atlas.Api.Specialists;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
 namespace Atlas.Api.Integrations;
 
 /// <summary>A distinct loopback-only surface. It never maps owner APIs, or uses cookies.</summary>
-public sealed class AgentApiHost(ProjectRegistry projects, Connections connections, SpecialistLibrary library, SpecialistWorker worker, IConfiguration configuration,
+public sealed class AgentApiHost(ProjectRegistry projects, IConfiguration configuration,
     ILogger<AgentApiHost> logger) : IHostedService, IAsyncDisposable, IDisposable
 {
     private readonly SemaphoreSlim startGate = new(1, 1);
@@ -19,9 +17,9 @@ public sealed class AgentApiHost(ProjectRegistry projects, Connections connectio
 
     public async Task StartAsync(CancellationToken ct)
     {
-        if (connections.List().Length == 0 && projects.List().Length == 0) return;
+        if (projects.List().Length == 0) return;
         try { await EnsureStartedAsync(ct); }
-        catch (AtlasProblem) { logger.LogWarning("The local agent listener could not start. Review Agent connections settings for its safe error message."); }
+        catch (AtlasProblem) { logger.LogWarning("The local agent listener could not start. Review the project connection settings."); }
     }
 
     public async Task EnsureStartedAsync(CancellationToken ct)
@@ -46,14 +44,13 @@ public sealed class AgentApiHost(ProjectRegistry projects, Connections connectio
             {
                 try
                 {
-                    if (context.Connection.RemoteIpAddress is not null && !IPAddress.IsLoopback(context.Connection.RemoteIpAddress)) throw Connections.Unauthorized();
+                    if (context.Connection.RemoteIpAddress is not null && !IPAddress.IsLoopback(context.Connection.RemoteIpAddress)) throw AtlasProblem.Unauthorized();
                     if (context.Request.Headers.ContainsKey("Origin") || context.Request.Headers["Sec-Fetch-Site"] == "cross-site")
                         throw new AtlasProblem(403, "Browser origin rejected", "The agent listener accepts only local tool clients, not browser requests.");
-                    if (context.Request.Host.Host is not ("127.0.0.1" or "localhost" or "[::1]")) throw Connections.Unauthorized();
-                    if (context.Request.Path.StartsWithSegments("/agent/v1/project"))
-                        context.Items[typeof(Project)] = projects.Authenticate(context);
-                    else
-                        context.Items[typeof(Connection)] = connections.Authenticate(context);
+                    if (context.Request.Host.Host is not ("127.0.0.1" or "localhost" or "[::1]")) throw AtlasProblem.Unauthorized();
+                    if (!context.Request.Path.StartsWithSegments("/agent/v1/project"))
+                        throw AtlasProblem.NotFound("Agent route");
+                    context.Items[typeof(Project)] = projects.Authenticate(context);
                     if (context.Request.Method is not ("GET" or "HEAD") &&
                         !string.Equals(context.Request.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase))
                         throw new AtlasProblem(415, "JSON required", "Agent mutations require an application/json body.");
@@ -75,7 +72,6 @@ public sealed class AgentApiHost(ProjectRegistry projects, Connections connectio
                 }
             });
             next.MapProjectAdapter(projects);
-            next.MapSpecialistTools(connections, library, worker);
             try { await next.StartAsync(ct); }
             catch (Exception) when (!ct.IsCancellationRequested)
             {

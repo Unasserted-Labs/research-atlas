@@ -23,8 +23,8 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60000,
       env: { ASPNETCORE_ENVIRONMENT: 'Development', DOTNET_CLI_TELEMETRY_OPTOUT: '1',
-        Research__DataPath: join(data, 'provider'),
-        Research__Provider: 'demo', OpenAI__ApiKey: '', OPENAI_API_KEY: '', Integrations__AgentPort: '0' },
+        Atlas__DataPath: data,
+        Integrations__AgentPort: '0' },
     },
     {
       command: 'npm run dev -- --host 127.0.0.1', cwd: join(root, 'src/Atlas.Web'),

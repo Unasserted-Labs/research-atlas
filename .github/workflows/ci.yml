@@ -11,6 +11,22 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the Desktop pilot fixtures
+        run: |
+          for phase in capture seeded; do
+            folder="$RUNNER_TEMP/pilot-$phase"
+            args=()
+            if [[ "$phase" == seeded ]]; then args+=(--seeded); fi
+            python3 scripts/desktop-pilot.py "$folder" "${args[@]}"
+            for condition in native markdown atlas; do
+              (
+                cd "$folder/$condition"
+                python3 -B -c 'from solver import step; assert step(3, 5) == (0, 5)'
+                git apply ../fix.patch
+                python3 -B -c 'from solver import step; assert step(3, 5) == (0, 3)'
+              )
+            done
+          done
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'

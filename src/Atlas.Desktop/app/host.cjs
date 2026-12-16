@@ -61,7 +61,7 @@ function webUrl(raw) {
 
 function browserLink(raw, origin) {
   const url = webUrl(raw);
-  if (url && (url.origin !== origin || url.href === origin + '/?connect=chatgpt')) return url.href;
+  if (url && url.origin !== origin) return url.href;
 }
 
 module.exports = { options, startHost, webUrl, browserLink };

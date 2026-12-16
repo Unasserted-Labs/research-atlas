@@ -1,16 +1,29 @@
-# ATLAS
+# ATLAS · Version control for project expertise
 
-ATLAS keeps a local library of expertise that people and coding agents can use across tasks. Ask in **Chat**, open **Specialists** to revisit a decision, and use **Activity** to see what ran and what changed. **Settings** controls providers, agent access and learning.
+ATLAS lets one coding session leave a lesson that a fresh session can find, check against today's source and improve. The working model does the reasoning. ATLAS stores evidence in a separate local Git repository and serves scoped reads and writes over MCP. Codex Desktop is the first supported host. This is an experimental build. Usefulness across real tasks is still under evaluation.
 
-- A **specialist** is a durable identity for a subject or project, such as ATLAS itself.
-- A **snapshot** pins the exact knowledge records and inherited revisions available at that point.
-- A **session** is an independent conversation or task using that context. Asking a question leaves the source snapshots unchanged.
+## Try a handoff
 
-## Carry a decision into a fresh Codex chat
+1. Install Git on PATH, launch ATLAS and choose **Add project**. Enter a trusted checkout outside the ATLAS data directory. Opt into writes to let Codex add expertise.
+2. Follow [Codex Desktop setup](docs/project-continuity.md). Ask Codex to investigate a failing test. Inspect **Expertise** and **History** for a lesson, its conditions, and a way to check it.
+3. In a fresh thread, describe the problem differently. Look for the agent to test the earlier finding before applying it. If the code changes, a new lesson can correct the old one. Search can still find the correction using the original wording.
+4. In **History**, inspect an earlier revision. Pin it for a read-only Codex session or fork an independent expertise branch. The [optional source worktree](docs/worktrees.md) has separate access.
 
-Open **Projects** to opt a local Git checkout into [project continuity](docs/project-continuity.md). After a one-time hook and MCP setup, ATLAS saves supported Codex prompts and final answers in a private project timeline. A related prompt in another session can retrieve excerpts with source IDs. The timeline distinguishes selected evidence from a recorded fetch. A knowledge tree forms automatically across sessions. Inspect a specialist, add project aliases or link a correction. Packaged builds include [local embeddings](docs/local-embeddings.md). Discovery and matching require no paid inference. Codex still uses context and may spend a tool turn.
+A **specialist** is a named collection of lessons. For example, Fluids and GPU Compute can share one conservation test. Correcting that finding updates both views at the new checkpoint. The old checkpoint still shows the original. A parent organizes the tree. It never silently inserts every parent finding into a child's context.
 
-Capture starts off. Project tokens and timelines are separate from specialist access, learning and knowledge exports. Existing chat, research and the six specialist tools continue to work.
+## What travels with a clone
+
+The managed bare Git repository contains readable `specialists/<id>.json`, `lessons/<id>.json` and `checkpoint.json` files. Each substantive checkpoint advances one branch by one commit. The checkpoint records the observed source revision separately. An ATLAS pin refers to an **expertise commit**, which may describe a different code revision from your current checkout. Working tree cleanliness is unknown. Recheck conditions, source changes and missing evidence.
+
+1. Copy the repository path under **Project settings**. For a full local copy with every branch, run `git clone --bare --no-local "<repository path>" my-expertise.git`.
+2. Choose **Add project** for a different checkout and supply the absolute path to your trusted copy. ATLAS copies local branches into an independent repository and issues a fresh token. A regular clone supplies its local branches only. Import requires a nonempty main branch.
+3. Review the findings before reuse. The clone carries references to source files, not their contents. It does not establish a sync relationship. Use ATLAS for writes. Arbitrary edits and Git merges can invalidate lesson relationships.
+
+Credentials, host state, grant permissions and retry receipts stay outside history. The search index rebuilds from the pinned Git tree. Review all revisions before sharing. A correction leaves earlier text in Git. Removing a project deletes its managed data. Back it up first.
+
+## Breaking change
+
+This preview starts fresh under `<data parent>/expertise`. It does not open or migrate the old library, journals or credentials. Reconnect each checkout. There is no research worker, transcript store, model download or inference account in ATLAS. The host can spend tokens on tool calls, returned context and the optional follow-up.
 
 ## Install
 
@@ -22,37 +35,17 @@ Download a build from a successful [Standalone executable run](../../actions/wor
 | `AtlasDesktop-linux-x64` | Run `tar -xzf AtlasDesktop-linux-x64.tar.gz` and then `./AtlasDesktop-linux-x64/AtlasDesktop`. |
 | `Atlas-win-x64` or `Atlas-linux-x64` | Run `Atlas.exe` or `chmod +x Atlas && ./Atlas`. This opens the same UI in your browser at http://127.0.0.1:5188. |
 
-The desktop package includes Electron and the self-contained .NET service. The standalone package is one executable. Neither needs a database server, Git, Node, or an installed .NET SDK. See [desktop and build instructions](docs/desktop.md) for dependencies and configuration.
+The desktop package includes Electron and the self-contained .NET service. The standalone package is one executable. Neither needs a database server, Node, or an installed .NET SDK. See [desktop and build instructions](docs/desktop.md) for dependencies and configuration.
 
-**Existing installations.** ATLAS reopens the same `specialists-v2` library created by the consolidated app (PR #24). Close the earlier build before launching a newer one. No migration is needed. A first installation starts empty. Existing Research Atlas files stay where they are. There is no automatic migration or old workspace interface. Keep the previous application and backups if you need to open older data. Reconnect providers and agents in Settings.
+## Evaluate
 
-## Try the lifecycle
+With Python 3.10+ and Git, run these commands in separate fresh directories. Each creates isolated native, Markdown and ATLAS solver checkouts, instructions, a fix and a score sheet.
 
-1. In **Specialists → Add knowledge**, enter `ATLAS` and a lesson such as “A correction should preserve the original record for historical sessions.” Add the source or test conditions and save.
-2. In a new chat ask “What have we learned about ATLAS?” Local demo mode retrieves saved evidence and makes no provider calls.
-3. Open the specialist and choose **Correct this record**. Save a more precise lesson. Use the revision selector to return to v1 and choose **Chat with v1**. The old chat sees the original lesson. The current specialist keeps the correction.
-4. Use **Prepare context** for a bounded brief or [connect a coding agent](docs/specialist-mcp.md) for automatic discovery. To build on another specialist, select an optional pinned parent when adding a new one. Reorganizing the list later leaves inheritance unchanged.
+```sh
+python3 scripts/desktop-pilot.py ../atlas-capture
+python3 scripts/desktop-pilot.py ../atlas-retrieval --seeded
+```
 
-For generated answers and web research select **Settings → Provider**. Connect an eligible ChatGPT account through the browser or launch with `OPENAI_API_KEY` set and select OpenAI API. Select the model and save. Provider limits and charges apply.
+Start with retrieval using comparable evidence. Then measure the entire process from an empty store, including the cost of writing. Use fresh threads and isolate native memory between conditions. Score executable results, repeated failures, stale advice, elapsed time, total token use and interventions. Repeat with a second problem before generalizing. Hook fixtures and tool tests measure plumbing only.
 
-Ask naturally, for example “Could you investigate ways to make retrying a background job safe?” Clear requests can run one research call and publish sourced findings. Automatic intent detection is conservative and English-oriented. Choose **Research & save**, **Ask only** or **Remember** to be explicit. An observation needs a clear destination. If ATLAS cannot identify one, choose or name a specialist. With **Settings → Data → Allow learning** off, new publications and research are blocked. Questions and session recording remain available.
-
-## Follow up and review changes
-
-For example, ask for three prototype recommendations. After the answer, send “Ok research those 3 topics.” Automatic mode checks the current message for a direct request, even after a sentence explaining your goal. The same authorized research call resolves references and compares findings against retrieved records. Indirect wording can stay in discussion. In that case the chat model can suggest **Review as a research request**, which prepares an editable draft. You decide whether to send it. An ordinary question or a model suggestion cannot start a second call.
-
-Open **Turn details** below an answer to see the conversation and evidence estimates, any excerpts, additional retrieval, selected and omitted record IDs, and the knowledge changes. The estimates cover local text only. Provider-reported input and output tokens and observed search calls appear separately when available. An unknown count means the provider supplied insufficient information. Open a session from **Activity** to revisit the same information.
-
-## How it works
-
-- The .NET API discovers up to four candidates by matching names, record text and code references within the caller's access. Local matching can miss synonyms. Explicit pins bypass discovery. There is no built-in subject tree.
-- During authorized research the provider proposes an enduring subject and individual findings in the same structured response. ATLAS checks observed source URLs, reuses existing names, rejects unresolved references and can separate topics supported by multiple findings. Check the original sources. Model interpretations and external reports remain unverified.
-- A session preserves completed turns. The model receives a contiguous recent history of up to 16 exchanges and roughly 4,000 estimated tokens. If the latest exchange alone is too large, marked excerpts prioritize headings, lists and relevant sentences from both speakers. Check the original when details matter.
-- A pinned chat stays on its selected revisions. Unpinned chats can discover current knowledge on each turn. The service can expand a 12-record brief with relevant records before model dispatch, within the same authorized snapshot history. The ceiling is 24 records and 4,500 estimated evidence tokens for discussion or 6,000 for research, subject to the configured input budget. The model has no direct library tools.
-- During owner research, the model can recommend reusing an exact consulted specialist, linking a related specialist or inheriting from an exact consulted snapshot when creating a new specialty. A catalog link affects navigation. A research basis records consultation. Only inheritance brings parent knowledge into future sessions. Existing parents stay fixed. Agent connections keep their configured destination.
-- An investigation can finish with zero new knowledge. Research can add a record, attach a new source to a claim, refine it, or supersede it. Updates must reference supplied, active research records in the same specialist. A new record version preserves its identity and links to the original. Previously saved reports stay under human or contributor control. A recommendation is distinct from an adopted decision, and a potential risk is distinct from an observed failure. Existing duplicates are left intact.
-- The JSON store hashes immutable objects, validates each batch and atomically replaces one local manifest containing heads and receipts. Corrections link to prior records. A single process owns the library. Interrupted requests are reconciled from receipts or marked interrupted without automatic replay. Review usage before starting new work.
-
-The default data folder is `%LOCALAPPDATA%\ATLAS\specialists-v2` on Windows or `~/.local/share/ATLAS/specialists-v2` on Linux with default XDG settings. Knowledge, sessions and source references remain on disk until removed. Archiving hides a specialist from discovery and preserves history and access. Revoke unwanted connections separately. **Download knowledge as JSON** includes the full library and evidence, excluding sessions and credentials. For a private backup, close ATLAS and copy the entire versioned folder. Protect credentials, keys and backups. To start clean, close ATLAS and move that folder aside or specify another data directory.
-
-ATLAS assumes a trusted local machine. Do not expose its owner port or send secrets in prompts. Agent permissions constrain the MCP connection. They cannot sandbox an external process that already has access to local files or the owner's HTTP API.
+See [MCP operations](docs/project-mcp.md), [host events](docs/adapters.md) and [building from source](docs/desktop.md). ATLAS assumes a trusted machine. Keep both listeners on loopback. Scoped grants do not isolate a process with direct access to the owner's files or local UI.

@@ -1,15 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import SpecialistHome from './SpecialistHome';
+import Projects from './Projects';
 import './styles.css';
-import './specialists.css';
 import { applyTheme, readTheme } from './theme';
 applyTheme(readTheme());
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (readTheme() === 'system') applyTheme('system'); });
-// Use the OAuth callback host consistently; cookies do not cross localhost/127.0.0.1.
-if (window.location.hostname === 'localhost') {
-  const canonical = new URL(window.location.href);
-  canonical.hostname = '127.0.0.1';
-  window.location.replace(canonical.href);
-}
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><SpecialistHome/></React.StrictMode>);
+ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><Projects/></React.StrictMode>);

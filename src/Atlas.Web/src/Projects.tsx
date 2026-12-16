@@ -1,0 +1,256 @@
+import { useEffect, useState } from 'react';
+import { Check, CirclePause, Copy, FolderGit2, GitBranch, History, Monitor, Pause, Play, Plus, RefreshCw, Settings2, Waypoints } from 'lucide-react';
+import { errorMessage, post, request } from './api';
+import { AtlasMark, Modal } from './Dialogs';
+import { applyTheme, readTheme, type ThemeMode } from './theme';
+import { short, time, useQuery, type Project, type ProjectSetup, type Overview, type Options } from './projectApi';
+import { Knowledge, Branches, HistoryPanel } from './Knowledge';
+
+const tabs = [['Expertise', Waypoints], ['History', History], ['Codex Desktop', Monitor], ['Project settings', Settings2]] as const;
+type Tab = typeof tabs[number][0];
+type Confirm = 'rotate' | 'delete';
+
+function Permissions({project}: {project?: Project}) {
+  const [write, setWrite] = useState(project?.writable ?? false);
+  return <>
+    <label className="checkbox-field"><input type="checkbox" name="writable" checked={write} onChange={e => setWrite(e.target.checked)}/>
+      Let Codex save expertise checkpoints</label>
+    <label className="checkbox-field"><input name="autoContinue" type="checkbox" disabled={!write} defaultChecked={project?.autoContinue}/>
+      Ask Codex once about edits missing a checkpoint. This can use extra tokens.</label>
+    <small>ATLAS keeps hook metadata locally. Codex may share retrieved lessons with your model provider. Keep secrets out of checkpoints.</small>
+  </>;
+}
+const permissions = (form: FormData) => ({
+  writable: form.has('writable'), autoContinue: form.has('writable') && form.has('autoContinue'),
+});
+
+export default function Projects() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [agentUrl, setAgentUrl] = useState('');
+  const [selected, setSelected] = useState('');
+  const [token, setToken] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>('Expertise');
+  const project = projects.find(p => p.id === selected);
+  useEffect(() => {
+    const ctl = new AbortController();
+    void request<{projects: Project[]; agentUrl: string; error?: string}>('/projects', {signal: ctl.signal}).then(data => {
+      if (ctl.signal.aborted) return;
+      if (data.error) setError(data.error);
+      setProjects(data.projects); setSelected(data.projects[0]?.id ?? ''); setAgentUrl(data.agentUrl);
+    }).catch(e => {if (!ctl.signal.aborted) setError(errorMessage(e));}).finally(() => {if (!ctl.signal.aborted) setLoading(false);});
+    return () => ctl.abort();
+  }, []);
+  function select(id: string) {
+    setError(''); setSelected(id); setTab('Expertise');
+  }
+  function update(next: Project) {
+    setProjects(old => old.some(p => p.id === next.id) ? old.map(p => p.id === next.id ? next : p) : [...old, next]);
+  }
+  function connect(setup: ProjectSetup) {
+    update(setup.project); select(setup.project.id); setAgentUrl(setup.agentUrl); setToken(setup.token); setTab('Codex Desktop');
+  }
+  function remove() {
+    const remaining = projects.filter(p => p.id !== selected);
+    setProjects(remaining); select(remaining[0]?.id ?? '');
+  }
+
+  return <div className="library-shell projects">
+    <aside className="sp-rail">
+      <div className="sp-brand"><AtlasMark/> ATLAS</div>
+      <button className="button secondary" disabled={busy || loading} onClick={() => select('')}><Plus size={15}/>Add project</button>
+      <nav aria-label="Repositories">
+        <h2 className="kicker">Projects</h2>
+        {projects.map(p => <button key={p.id} aria-current={selected === p.id || undefined} title={p.root}
+          disabled={busy} onClick={() => {if (selected !== p.id) select(p.id);}}>
+          <FolderGit2 size={16}/><span>{p.name}</span>{p.paused && <CirclePause size={14} aria-label="Paused"/>}
+        </button>)}
+      </nav>
+      <div className="sp-links">
+        <select aria-label="Appearance" defaultValue={readTheme()} onChange={e => applyTheme(e.target.value as ThemeMode)}>
+          <option value="system">System theme</option><option value="dark">Dark theme</option><option value="light">Light theme</option>
+        </select>
+      </div>
+    </aside>
+    <main className="sp-main">
+      <div className="sp-scroll" key={selected}>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+        {loading ? <p className="sp-page" role="status">Loading projects…</p> : !project ?
+          <form className="sp-page form-fields connect-form" onSubmit={async event => {
+            event.preventDefault(); setBusy(true); setError('');
+            const data = new FormData(event.currentTarget);
+            try {
+              connect(await post<ProjectSetup>('/projects', {name: data.get('name'), root: data.get('root'),
+                clonePath: data.get('clonePath') || undefined, ...permissions(data)}));
+            } catch (e) {setError(errorMessage(e));} finally {setBusy(false);}
+          }}>
+            <FolderGit2 size={34}/>
+            <div><h1>Connect a repository</h1>
+              <p>Share what you learn across Codex sessions. ATLAS stores expertise in a separate local Git repository.</p></div>
+            <label>Project name<input name="name" maxLength={100} required placeholder="Simulation editor" autoComplete="off"/></label>
+            <label>Absolute path to Git root<input name="root" maxLength={4096} required placeholder="/home/me/code/editor" autoComplete="off" spellCheck={false}/></label>
+            <details>
+              <summary>Start from an existing expertise repository</summary>
+              <label>Local path to trusted expertise repository<input name="clonePath" maxLength={4096}
+                placeholder="/home/me/expertise/editor" autoComplete="off" spellCheck={false}/></label>
+              <small>Leave blank to start fresh. Verify imported lessons against this checkout before using them.</small>
+            </details>
+            <h2>Access for this checkout</h2>
+            <Permissions/>
+            <div className="sp-actions"><button className="button primary" disabled={busy}>Connect project</button>
+              {projects.length > 0 && <button type="button" className="button secondary" disabled={busy}
+                onClick={() => select(projects[0].id)}>Cancel</button>}</div>
+          </form> :
+          <Workspace key={project.id} {...{project, tab, setTab, connect, remove, update, agentUrl}}/>}
+      </div>
+    </main>
+    {token && <Modal title="Save your project token now" onClose={() => {if (window.confirm('Close the token without confirming you saved it?')) setToken('');}}>
+      <div className="form-fields">
+        <p>This token grants access to {project?.name}. Store it in a secret manager. You can replace it later, but you cannot reveal it again.</p>
+        <label>ATLAS_PROJECT_TOKEN<input data-autofocus type="password" readOnly autoComplete="off" value={token} onFocus={e => e.target.select()}/></label>
+        <div className="sp-actions"><CopyButton text={token} label="Copy token"/>
+          <button className="button primary" onClick={() => setToken('')}>I’ve saved the token</button></div>
+      </div>
+    </Modal>}
+  </div>;
+}
+
+function Workspace({project, update, remove, connect, tab, setTab, agentUrl}: {
+  project: Project; update: (p: Project) => void; remove: () => void; connect: (s: ProjectSetup) => void;
+  tab: Tab; setTab: (name: Tab) => void; agentUrl: string;
+}) {
+  const base = '/projects/' + project.id;
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState<Confirm>();
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [preview, setPreview] = useState('');
+  const {data, error: loadError} = useQuery<Overview>(base + '/open', {pin: preview || project.pin || 'latest', limit: 50}, revision);
+  const refresh = () => setRevision(v => v + 1);
+  function navigate(name: Tab) {
+    setTab(name); refresh(); setError(''); setNotice('');
+  }
+  async function run(action: () => Promise<void>) {
+    setBusy(true); setError(''); setNotice('');
+    try {await action();} catch (e) {setError(errorMessage(e));} finally {setBusy(false);}
+  }
+  async function options(patch: Partial<Options>) {
+    const {branch, pin, writable, autoContinue} = project;
+    update(await post<Project>(base + '/options', {branch, pin, writable, autoContinue, ...patch}));
+    setPreview(''); refresh(); setNotice('Project settings saved.');
+  }
+  const confirmLabels = {
+    rotate: ['Replace project token?', 'This immediately revokes the old token. Update the environment for Codex Desktop after saving its replacement.', 'Replace token'],
+    delete: ['Delete project?', 'Removing this connection revokes the Codex token. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your source checkout stays in place.', 'Delete project data']
+  };
+  return <div className="sp-page project-workspace">
+    <header className="project-title">
+      <div>
+        <div className="kicker"><GitBranch size={14}/> {project.branch} {project.pin && ' · pinned'} · {project.paused ? 'Paused' : project.writable && !project.pin ? 'Codex can contribute' : 'Codex read only'}</div>
+        <h1>{project.name}</h1><code>{project.root}</code>
+      </div>
+      <div className="sp-actions">
+        <button className="button secondary" disabled={busy} onClick={() => {setError(''); setNotice(''); refresh();}}><RefreshCw size={14}/>Reload</button>
+        <button className="button secondary" disabled={busy} onClick={() => void run(async () => {
+          update(await post<Project>(base + '/pause', {paused: !project.paused})); refresh();
+        })}>{project.paused ? <><Play size={14}/>Resume access</> : <><Pause size={14}/>Pause access</>}</button>
+      </div>
+    </header>
+    <nav className="project-tabs" aria-label="Project views">{tabs.map(([name, Icon]) =>
+      <button key={name} disabled={busy} aria-current={tab === name ? 'page' : undefined} onClick={() => navigate(name)}>
+        <Icon size={15}/>{name}</button>)}</nav>
+    {project.paused && <p className="sp-note">Agent access is paused. You can still inspect the repository here.</p>}
+    {notice && <p role="status">{notice}</p>}
+    {(error || loadError) && <p role="alert">{error || loadError}</p>}
+    {tab === 'Codex Desktop' && <Connection root={project.root} url={agentUrl} overview={data} rotate={() => setConfirming('rotate')}/>}
+    {tab === 'Project settings' && <>
+      <form className="form-fields connect-form" key={project.grantVersion} onSubmit={event => {
+        event.preventDefault();
+        const settings = permissions(new FormData(event.currentTarget));
+        void run(() => options(settings));
+      }}>
+        <h2>Codex permissions</h2>
+        {project.pin && <p>While pinned, Codex can only read historical knowledge.</p>}
+        <Permissions project={project}/>
+        <div><button className="button primary" disabled={busy}>Save permissions</button></div>
+      </form>
+      <section>
+        <h2>Expertise repository</h2>
+        {data?.repositoryPath && <>
+          <p>Clone this local Git repository to carry your expertise to another checkout. Review the history before sharing it.</p>
+          <label>Repository path<input readOnly value={data.repositoryPath} onFocus={e => e.currentTarget.select()}/></label>
+        </>}
+        <div className="sp-actions">
+          <button className="sp-chip danger" onClick={() => setConfirming('delete')}>Delete project</button>
+        </div>
+      </section>
+    </>}
+    {(tab === 'Expertise' || tab === 'History') && (data ? <>
+      {preview ? <div className="sp-actions branch-bar"><strong>Inspecting {short(preview)}</strong><small>Read only · Codex binding unchanged</small>
+        <button className="sp-chip" onClick={() => setPreview('')}>Return to current</button>
+        <button className="sp-chip" disabled={busy} onClick={() => void run(() => options({pin: preview}))}>Pin for Codex</button></div> :
+        project.pin ? <div className="sp-actions branch-bar"><strong>Codex pinned to {short(project.pin)}</strong>
+          <button className="sp-chip" disabled={busy} onClick={() => void run(() => options({pin: null}))}>Unpin and return to branch</button></div> : null}
+      <Branches {...{base, data, connect, refresh}} locked={!!preview || !!project.pin} switchTo={branch => options({branch, pin: null})}/>
+      {tab === 'History' ? <HistoryPanel {...{base, data}} inspect={id => {setPreview(id); setTab('Expertise');}}/> :
+        <Knowledge key={data.head} {...{base, data, refresh}} locked={!!preview || !!project.pin} setup={() => navigate('Codex Desktop')}/>}
+    </> : !loadError && <p role="status">Loading expertise…</p>)}
+    {confirming && <Modal title={confirmLabels[confirming][0]} onClose={() => {if (!busy) setConfirming(undefined);}}>
+      <div className="form-fields">
+        <p>{confirmLabels[confirming][1]}</p>
+        <div className="sp-actions">
+          <button data-autofocus className="button secondary" disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
+          <button className="button primary" disabled={busy} onClick={() => void run(async () => {
+            setConfirming(undefined);
+            if (confirming === 'rotate') connect(await post<ProjectSetup>(base + '/rotate'));
+            else {
+              await post(base + '/' + confirming);
+              if (confirming === 'delete') remove();
+            }
+          })}>{confirmLabels[confirming][2]}</button>
+        </div>
+      </div>
+    </Modal>}
+  </div>;
+}
+
+function CopyButton({text, label}: {text: string; label: string}) {
+  const [status, setStatus] = useState('');
+  return <button className="button secondary" onClick={() => void navigator.clipboard.writeText(text)
+    .then(() => setStatus('Copied'), () => setStatus('Select and copy manually'))}>
+    {status === 'Copied' ? <Check size={14}/> : <Copy size={14}/>}{status || label}
+  </button>;
+}
+
+function Connection({root, url, overview, rotate}: {root: string; url: string; overview?: Overview; rotate: () => void}) {
+  const h = overview?.health;
+  const config = codexConfig(root);
+  return <div className="connection">
+    <h2>Connection activity</h2>
+    <small>A hint means ATLAS offered guidance. A request means Codex fetched the brief. Review History to see what it actually saved.</small>
+    {h && <dl className="health">
+      {Object.entries({'Hook received': time(h.lastEvent), 'Hint issued': time(h.lastHint), 'Brief requested': time(h.lastOpen),
+        'Checkpoint': time(h.lastCheckpoint), 'Pending': h.pending, 'Replayed': h.replayed}).map(([item, value]) =>
+        <div key={item}><dt>{item}</dt><dd>{value}</dd></div>)}
+    </dl>}
+    <section>
+      <h2>Connect Codex Desktop</h2>
+      <ol>
+        <li>Keep ATLAS running. Set <code>ATLAS_PROJECT_TOKEN</code> and <code>ATLAS_AGENT_URL</code> (<code>{url}</code>) in a local environment for this trusted checkout only. Keep tokens out of tracked files.</li>
+        <li>With Atlas on your PATH, merge the entries below into the repository’s <code>.codex/config.toml</code>. Preserve existing settings. PostToolUse observes supported edits for checkpoint reminders.</li>
+        <li>Restart Codex Desktop, review hooks in Settings and open a fresh thread for this checkout. Use Reload to check for a hint and a brief request.</li>
+      </ol>
+      <details className="sp-edit"><summary>Preview configuration</summary><pre>{config}</pre></details>
+      <div className="sp-actions"><CopyButton text={config} label="Copy configuration"/>
+        <button className="sp-chip" onClick={rotate}>Replace project token</button></div>
+    </section>
+  </div>;
+}
+
+const codexConfig = (root: string) => '[mcp_servers.atlas_project]\ncwd = ' + JSON.stringify(root) + '\ncommand = "Atlas"\nargs = ["--project-mcp"]\nenv_vars = ["ATLAS_PROJECT_TOKEN", "ATLAS_AGENT_URL"]\n' +
+  ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'Interrupt'].map(event =>
+    '\n[[hooks.' + event + ']]\n' + (event === 'PostToolUse' ? 'matcher = "^apply_patch$"\n' : '') +
+    '[[hooks.' + event + '.hooks]]\ntype = "command"\ncommand = "Atlas --codex-hook"\ntimeout = 6\n').join('');

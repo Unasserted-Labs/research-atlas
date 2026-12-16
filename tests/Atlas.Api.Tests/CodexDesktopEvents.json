@@ -1,0 +1,9 @@
+[
+  { "hook_event_name": "SessionStart", "cwd": "/fixture", "session_id": "thread-one", "source": "startup" },
+  { "hook_event_name": "UserPromptSubmit", "cwd": "/fixture", "session_id": "thread-one", "turn_id": "turn-one", "prompt": "Check the conservation test." },
+  { "hook_event_name": "PostToolUse", "cwd": "/fixture", "session_id": "thread-one", "turn_id": "turn-one", "tool_name": "apply_patch", "tool_use_id": "edit-one", "tool_response": "Exit code: 0\nWall time: 0.2 seconds\nOutput:\nSuccess. Updated the following files:\nM Solver.cs\n" },
+  { "hook_event_name": "SessionStart", "cwd": "/fixture", "session_id": "thread-one", "source": "compact" },
+  { "hook_event_name": "Stop", "cwd": "/fixture", "session_id": "thread-one", "turn_id": "turn-one", "stop_hook_active": false, "last_assistant_message": "Fixed overlapping cells." },
+  { "hook_event_name": "Stop", "cwd": "/fixture", "session_id": "thread-one", "turn_id": "continued-turn", "stop_hook_active": true, "last_assistant_message": "Saved the result." },
+  { "hook_event_name": "Interrupt", "cwd": "/fixture", "session_id": "thread-one", "turn_id": "turn-two" }
+]

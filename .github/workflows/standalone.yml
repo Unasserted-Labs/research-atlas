@@ -11,7 +11,6 @@ on:
       - 'src/Atlas.Web/**'
       - 'scripts/publish-standalone.*'
       - 'scripts/smoke-standalone.py'
-      - 'scripts/evaluate-expertise.py'
       - 'global.json'
       - 'Directory.Build.props'
   push:
@@ -25,7 +24,6 @@ on:
       - 'src/Atlas.Web/**'
       - 'scripts/publish-standalone.*'
       - 'scripts/smoke-standalone.py'
-      - 'scripts/evaluate-expertise.py'
       - 'global.json'
       - 'Directory.Build.props'
   workflow_dispatch:
@@ -66,9 +64,6 @@ jobs:
       - name: Run without publish directory, SDK, or Node
         shell: pwsh
         run: python scripts/smoke-standalone.py 'artifacts/standalone/${{ matrix.runtime }}/${{ matrix.executable }}'
-      - name: Evaluate offline expertise routing
-        if: runner.os == 'Linux'
-        run: python scripts/evaluate-expertise.py artifacts/standalone/linux-x64/Atlas
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:

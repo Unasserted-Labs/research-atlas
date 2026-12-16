@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Verify two real Codex CLI sessions with a deterministic local Responses fixture.
+"""Exercise the project hooks and stdio tools with two scripted Codex processes.
 
 Run after dotnet build src/Atlas.Api. Requires Python 3.10+, git, dotnet and a
-Codex CLI with hooks/list. No model account or tokens. This tests delivery,
-not model judgment, Desktop compatibility or the quality of ranking.
+Codex CLI with hooks/list. No model account or tokens. This checks delivery only.
+Run the separate live Desktop pilot to assess autonomous tool use.
 """
 
 import http.server
@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import traceback
 import threading
 import time
 import urllib.request
@@ -40,7 +41,8 @@ class Responses(http.server.BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         try:
             item = next(self.server.steps)(request)
-        except (AssertionError, StopIteration, KeyError, ValueError):
+        except (AssertionError, StopIteration, KeyError, IndexError, ValueError):
+            traceback.print_exc()
             self.send_error(400)
             return
         response = {"id": "resp_fixture", "object": "response", "status": "in_progress", "output": []}
@@ -62,24 +64,61 @@ def message(text):
             "content": [{"type": "output_text", "text": text, "annotations": []}]}
 
 
-def recall(request):
-    # Previous text must arrive through the tool only, never in developer instructions.
-    visible = json.dumps(request["input"])
-    assert NEXT in visible and "indigo" not in visible and ANSWER not in visible
+def handle(request):
     instructions = " ".join(c["text"] for m in request["input"] if m.get("role") == "developer"
-                            for c in m["content"] if "atlas_recall" in c.get("text", ""))
-    receipt, = re.findall(r'\b[0-9a-f]{32}\b', instructions)
-    call = {"type": "function_call", "id": "fc_fixture", "call_id": "call_fixture",
-            "arguments": json.dumps({"receipt": receipt})}
+                            for c in m["content"] if "ATLAS handle" in c.get("text", ""))
+    assert "atlas_open" in instructions and FIRST not in instructions and ANSWER not in instructions
+    return re.findall(r'ATLAS handle "([0-9a-f]{32})"', instructions)[-1]
+
+
+def call(request, tool, **arguments):
+    call = {"type": "function_call", "id": "fc_" + tool, "call_id": "call_" + tool,
+            "arguments": json.dumps(arguments)}
     if any(t.get("name") == "mcp__atlas_project" for t in request["tools"]):
-        return dict(call, namespace="mcp__atlas_project", name="atlas_recall")
-    return dict(call, name="mcp__atlas_project__atlas_recall")
+        return dict(call, namespace="mcp__atlas_project", name=tool)
+    return dict(call, name="mcp__atlas_project__" + tool)
 
 
-def verify(request):
-    result, = [m for m in request["input"] if m["type"] == "function_call_output" and m["call_id"] == "call_fixture"]
-    assert FIRST in json.dumps(result["output"]) and ANSWER in json.dumps(result["output"])
-    return message("Use indigo tabs.")
+def result(request, tool):
+    block, = [m for m in request["input"] if m["type"] == "function_call_output" and m["call_id"] == "call_" + tool]
+    return json.dumps(block["output"])
+
+
+def session_steps():
+    # These calls are deliberately scripted. No actual agent makes a retrieval or checkpoint decision.
+    handles = []
+
+    def open_brief(request):
+        handles.append(handle(request))
+        assert len(set(handles)) == len(handles)
+        if len(handles) == 2:
+            visible = json.dumps(request["input"])
+            assert NEXT in visible and "indigo" not in visible and ANSWER not in visible
+        return call(request, "atlas_open", handle=handles[-1])
+
+    def checkpoint(request):
+        assert "empty" in result(request, "atlas_open")
+        return call(request, "atlas_checkpoint", handle=handles[-1], expectedHead="empty", retryKey="fixture-editor",
+                    changes=[{"specialist": "Editor", "kind": "decision", "text": FIRST, "basis": "User correction"}])
+
+    def saved(request):
+        assert "head" in result(request, "atlas_checkpoint")
+        return message(ANSWER)
+
+    def verify(request):
+        brief = result(request, "atlas_open")
+        assert "Editor" in brief
+        return call(request, "atlas_find", handle=handles[-1], query="navigation")
+
+    def inspect(request):
+        assert "indigo" in result(request, "atlas_find")
+        return call(request, "atlas_read", handle=handles[-1], specialist="Editor")
+
+    def complete(request):
+        assert "User correction" in result(request, "atlas_read")
+        return message("Use indigo tabs.")
+
+    return iter([open_brief, checkpoint, saved, open_brief, verify, inspect, complete])
 
 
 def trust_fixture_hooks(repo, env, command):
@@ -89,7 +128,7 @@ def trust_fixture_hooks(repo, env, command):
     events = ["SessionStart", "UserPromptSubmit", "Stop", "Interrupt"]
     with path.open("a") as config:
         for event in events:
-            print(f'[[hooks.{event}]]\n[[hooks.{event}.hooks]]\ntype = "command"\ncommand = {json.dumps(command)}\ntimeout = 4', file=config)
+            print(f'[[hooks.{event}]]\n[[hooks.{event}.hooks]]\ntype = "command"\ncommand = {json.dumps(command)}\ntimeout = 6', file=config)
     with subprocess.Popen(["codex", "app-server"], cwd=repo, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
         timer = threading.Timer(15, server.kill)
@@ -122,12 +161,13 @@ def exercise(tmp, base, env, model, dotnet):
     def api(path, data=None):
         body = json.dumps(data).encode() if data else None
         req = urllib.request.Request(base + path, body, {"Content-Type": "application/json"})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5) as response:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=45) as response:
             return json.load(response)
 
     repo = tmp / "project"
     subprocess.run(["git", "init", "-q", repo], check=True, env=env)
     grant = api("/api/projects", {"name": "Fixture", "root": str(repo)})
+    api(f'/api/projects/{grant["project"]["id"]}/options', {"writable": True})
     env.update(ATLAS_AGENT_URL=grant["agentUrl"], ATLAS_PROJECT_TOKEN=grant["token"])
     config = Path(env["CODEX_HOME"]) / "config.toml"
     config.write_text(f"""
@@ -149,26 +189,27 @@ trust_level="trusted"
     (repo / ".codex").mkdir()
     (repo / ".codex" / "config.toml").write_text(f"""
 [mcp_servers.atlas_project]
+# Require readiness for the scripted fixture only. Real work must continue through an outage.
+startup_timeout_sec=30
+required=true
 command={json.dumps(dotnet)}
+cwd={json.dumps(str(repo))}
 args={json.dumps([str(DLL), "--project-mcp"])}
 env_vars=["ATLAS_PROJECT_TOKEN", "ATLAS_AGENT_URL"]
 """)
     trust_fixture_hooks(repo, env, shlex.join([dotnet, str(DLL), "--codex-hook"]))
-    model.steps = iter([lambda _: message(ANSWER), recall, verify])
+    model.steps = session_steps()
     threading.Thread(target=model.serve_forever, daemon=True).start()
     try:
         for prompt in [FIRST, NEXT]:
             subprocess.run(["codex", "exec", "--json", "--sandbox", "read-only", prompt], env=env, cwd=repo,
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=30)
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=75)
     finally:
         model.shutdown()
-    turns = api(f'/api/projects/{grant["project"]["id"]}/timeline')["turns"]
-    assert len(turns) == 2 and len({t["sessionId"] for t in turns}) == 2
-    first, second = (next(t for t in turns if t["prompt"] == p) for p in (FIRST, NEXT))
-    assert first["answer"] == ANSWER and second["answer"] == "Use indigo tabs."
-    assert second["recall"]["ids"] == [first["id"]] and second["recall"]["fetchedAt"]
-    assert 0 < second["recall"]["tokens"] <= 800
-    print("PASS: two Codex CLI sessions, hook capture, opaque receipt, MCP evidence and recorded answers.")
+    assert next(model.steps, None) is None
+    health = api(f'/api/projects/{grant["project"]["id"]}/open', {"limit": 3})["health"]
+    assert health["lastHint"] and health["lastOpen"] and health["lastCheckpoint"]
+    print("PASS: distinct hook handles, a project checkpoint and targeted reads over stdio.")
 
 
 def main():
@@ -179,14 +220,14 @@ def main():
         tmp = Path(directory).resolve()
         (tmp / ".codex").mkdir()
         env = {"HOME": str(tmp), "CODEX_HOME": str(tmp / ".codex"), "PATH": os.environ["PATH"],
-               "LANG": "C.UTF-8", "SHELL": "/bin/sh", "Integrations__AgentPort": "0"}
+               "DOTNET_PROCESSOR_COUNT": "2", "LANG": "C.UTF-8", "SHELL": "/bin/sh", "Integrations__AgentPort": "0"}
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         with subprocess.Popen([dotnet, DLL, "--service", "--port", str(port), "--data-dir", tmp / "data"],
                               cwd=tmp, env=env, stdout=subprocess.DEVNULL) as atlas:
             try:
-                for _ in range(100):
+                for _ in range(450):
                     if atlas.poll() is not None:
                         raise RuntimeError("ATLAS failed to start.")
                     with socket.socket() as sock:

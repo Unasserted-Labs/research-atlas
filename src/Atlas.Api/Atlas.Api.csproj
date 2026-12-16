@@ -3,7 +3,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>atlas-api</UserSecretsId>
   </PropertyGroup>
   <PropertyGroup Condition="'$(AtlasStandalone)' == 'true'">
     <AssemblyName>Atlas</AssemblyName>
@@ -18,22 +17,10 @@
     <EmbeddedResource Include="../Atlas.Web/dist/**/*" LogicalName="AtlasUi/%(RecursiveDir)%(Filename)%(Extension)" />
     <Content Update="appsettings*.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
   </ItemGroup>
-  <PropertyGroup>
-    <EmbeddingDirectory>../../artifacts/potion-base-8M</EmbeddingDirectory>
-  </PropertyGroup>
-  <ItemGroup Condition="Exists('$(EmbeddingDirectory)/vocab.txt') and Exists('$(EmbeddingDirectory)/model.safetensors')">
-    <EmbeddedResource Include="$(EmbeddingDirectory)/vocab.txt" LogicalName="AtlasEmbedding/vocab.txt" />
-    <EmbeddedResource Include="$(EmbeddingDirectory)/model.safetensors" LogicalName="AtlasEmbedding/model.safetensors" />
-    <EmbeddedResource Include="../../docs/local-embeddings.md" LogicalName="AtlasEmbedding/NOTICE.md" />
-  </ItemGroup>
   <Target Name="RequireBuiltUiForStandalone" BeforeTargets="BeforeBuild" Condition="'$(AtlasStandalone)' == 'true'">
     <Error Condition="!Exists('../Atlas.Web/dist/index.html')" Text="Build src/Atlas.Web before publishing the standalone executable." />
   </Target>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Agents.AI" Version="1.28.0" />
-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
-    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.15.0" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.15.0" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
   </ItemGroup>
 </Project>

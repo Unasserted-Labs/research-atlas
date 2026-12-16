@@ -40,21 +40,18 @@ public static class LocalAppHost
     private static Assembly Assembly => typeof(LocalAppHost).Assembly;
     public static bool HasEmbeddedUi => Assembly.GetManifestResourceInfo(ResourcePrefix + "index.html") is not null;
     public const string Help = """
-        ATLAS — persistent specialists
+        ATLAS — Version control for project expertise
 
         Atlas                        Open the local UI in your browser.
         Atlas --service               Run without opening a browser.
         Atlas --port 5188             Choose the local UI port.
-        Atlas --data-dir <directory>  Store ATLAS files under this directory.
-        Atlas --mcp                   Run the MCP stdio adapter (Atlas must already be running).
+        Atlas --data-dir <directory>  Store private state under <directory>/expertise.
+        Atlas --codex-hook            Process one supported Codex event from stdin.
+        Atlas --project-mcp           Serve project expertise tools over stdio.
 
-        Atlas --codex-hook            Capture one supported Codex event from stdin.
-        Atlas --project-mcp           Serve project recall over stdio.
-        Both project adapters use ATLAS_AGENT_URL and a separate ATLAS_PROJECT_TOKEN.
-
-        Packaged mode listens only on 127.0.0.1. Agent connections are enabled in Settings;
-        their separate loopback port defaults to 5189 (Integrations__AgentPort to override).
-        MCP requires ATLAS_AGENT_URL and ATLAS_AGENT_TOKEN from the grant configuration.
+        Both adapters use ATLAS_AGENT_URL and ATLAS_PROJECT_TOKEN.
+        The UI listens on 127.0.0.1. Connecting a project starts a separate local
+        listener on port 5189 (override with Integrations__AgentPort).
         """;
 
     public static void ConfigureLocalHost(this WebApplicationBuilder builder, LocalLaunchOptions options)
@@ -67,15 +64,9 @@ public static class LocalAppHost
             // The private stdout pipe carries one startup signal. Never forward backend logs to the UI.
             builder.Logging.ClearProviders();
         }
-        var data = options.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ATLAS");
-        // Explicit application defaults do not depend on loose files next to the executable.
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Research:DataPath"] = Path.Combine(data, "specialists-v2"),
-            ["AllowedHosts"] = "localhost;127.0.0.1;[::1]",
-            ["ChatGPT:UiUrl"] = $"http://127.0.0.1:{options.Port}/",
-            ["ChatGPT:CallbackUrl"] = $"http://127.0.0.1:{options.Port}/auth/callback"
-        });
+        if (options.DataDirectory is not null)
+            builder.Configuration["Atlas:DataPath"] = options.DataDirectory;
+        builder.Configuration["AllowedHosts"] = "localhost;127.0.0.1;[::1]";
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             // Configuration cannot add remote endpoints alongside the explicit loopback listener.
@@ -128,17 +119,5 @@ public static class LocalAppHost
                 try { Process.Start(new ProcessStartInfo($"http://127.0.0.1:{options.Port}") { UseShellExecute = true }); }
                 catch (Exception) { app.Logger.LogInformation("Open http://127.0.0.1:{Port} in your browser to use ATLAS.", options.Port); }
             });
-    }
-
-    public static (string Command, string[] Arguments) McpCommand()
-    {
-        // A published apphost is directly executable. A framework-dependent run needs dotnet + DLL.
-        var process = Environment.ProcessPath;
-        if (process is not null && Path.GetFileNameWithoutExtension(process) is "Atlas" or "Atlas.Api") return (process, ["--mcp"]);
-#pragma warning disable IL3000 // The fallback is only used in framework-dependent development; bundled mode uses ProcessPath above.
-        var assembly = Assembly.Location;
-#pragma warning restore IL3000
-        var apphost = Path.Combine(Path.GetDirectoryName(assembly)!, Path.GetFileNameWithoutExtension(assembly) + (OperatingSystem.IsWindows() ? ".exe" : ""));
-        return File.Exists(apphost) ? (apphost, ["--mcp"]) : (process is not null && Path.GetFileNameWithoutExtension(process) == "dotnet" ? process : "dotnet", [assembly, "--mcp"]);
     }
 }

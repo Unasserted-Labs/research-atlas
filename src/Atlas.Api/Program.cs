@@ -1,10 +1,7 @@
+using Atlas.Api;
 using Atlas.Api.Continuity;
 using Atlas.Api.Hosting;
 using Atlas.Api.Integrations;
-using Atlas.Api.Mcp;
-using Atlas.Api.Providers;
-using Atlas.Api.Research;
-using Atlas.Api.Specialists;
 
 if (args is ["--codex-hook"])
 {
@@ -16,35 +13,25 @@ if (args is ["--project-mcp"])
     Environment.ExitCode = await ProjectMcpHost.RunAsync();
     return;
 }
-if (args.Contains("--mcp", StringComparer.Ordinal))
-{
-    Environment.ExitCode = await AtlasMcpHost.RunAsync();
-    return;
-}
 var launch = LocalLaunchOptions.Parse(args);
 if (launch.ShowHelp) { Console.WriteLine(LocalAppHost.Help); return; }
 var builder = WebApplication.CreateBuilder(launch.FrameworkArguments);
 builder.ConfigureLocalHost(launch);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 512 * 1024);
-builder.Services.AddResearchEngine(builder.Configuration);
-builder.Services.AddSingleton<WorkRuntime>();
-builder.Services.AddSingleton(sp => new SpecialistStore(Path.Combine(
-    sp.GetRequiredService<ProviderSettings>().DataDirectory, "library")));
-builder.Services.AddSingleton<SpecialistLibrary>();
-builder.Services.AddSingleton<Connections>();
+builder.Services.AddSingleton<AtlasData>();
 builder.Services.AddSingleton<ProjectRegistry>();
-builder.Services.AddSingleton<SpecialistWorker>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<SpecialistWorker>());
 builder.Services.AddSingleton<AgentApiHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentApiHost>());
 
 var app = builder.Build();
-_ = app.Services.GetRequiredService<SpecialistStore>();
 if (launch.DesktopHost) app.BindDesktopLifetime();
 app.Use(async (context, next) =>
 {
     try
     {
+        if (context.Connection.RemoteIpAddress is { } ip && !System.Net.IPAddress.IsLoopback(ip))
+            throw new AtlasProblem(403, "Local access required", "ATLAS only accepts local requests.");
+        if (context.Request.Path.StartsWithSegments("/api")) context.Response.Headers.CacheControl = "no-store";
         if (context.Request.Headers.ContainsKey("Authorization"))
             throw new AtlasProblem(403, "Agent authorization denied", "Use the separate agent listener.");
         if (context.Request.Path.StartsWithSegments("/api") && context.Request.Method is not ("GET" or "HEAD" or "OPTIONS"))
@@ -73,16 +60,13 @@ app.Use(async (context, next) =>
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
     catch (Exception error)
     {
-        app.Logger.LogError("Request failed with {ExceptionType}. Details suppressed to keep provider credentials out of logs.", error.GetType().Name);
+        app.Logger.LogError("Request failed with {ExceptionType}. Details suppressed to keep project data out of logs.", error.GetType().Name);
         if (!context.Response.HasStarted)
             await Results.Problem(statusCode: 500, title: "Request failed", detail: "The application could not complete this request. Check the server configuration and try again.").ExecuteAsync(context);
     }
 });
 
 app.MapGet("/health", () => Results.Ok());
-app.MapProviderEndpoints();
-app.MapSpecialists();
-app.MapConnections();
 app.MapProjects();
 app.MapEmbeddedUi(launch);
 await app.RunAsync();
