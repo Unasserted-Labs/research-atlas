@@ -1,19 +1,19 @@
 import { test, expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 test('Codex diagnostics separate hints, fetched briefs and saved checkpoints while grants can be paused, rotated or deleted', async ({page, request}) => {
   const cwd = mkdtempSync(join(tmpdir(), 'atlas-checkout-'));
   const button = (name: string) => page.getByRole('button', {name, exact: true});
   let url: string | undefined;
   try {
-    execFileSync('git', ['init', '--quiet', '--initial-branch=editor', cwd]);
     await page.goto('/');
     await button('Add project').click();
+    await expect(page.getByRole('button', {name: 'Browse for project folder'})).toHaveCount(0);
+    await page.getByLabel('Project folder', {exact:true}).fill(cwd);
+    await expect(page.getByLabel('Project name')).toHaveValue(basename(cwd));
     await page.getByLabel('Project name').fill('Simulation');
-    await page.getByLabel('Absolute path to Git root').fill(cwd);
     await expect(page.getByRole('checkbox', {name: /Let Codex save/})).not.toBeChecked();
     await page.getByRole('checkbox', {name: /Let Codex save/}).check();
     const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
@@ -54,6 +54,8 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
     await expect(button('Resume access')).toBeVisible();
     await expect(page.getByLabel('ATLAS_PROJECT_TOKEN')).toHaveCount(0);
     await expect(page.getByText('Compare the frame times.')).toBeVisible();
+    await expect(button('Worktree')).toHaveCount(0);
+    await expect(button('Fork')).toBeVisible();
     await button('Resume access').click();
     await expect(button('Pause access')).toBeVisible();
     await button('Codex Desktop').click();
@@ -69,6 +71,7 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
     await button('Delete project').click();
     await button('Delete project data').click();
     await expect(button('Simulation')).toHaveCount(0);
+    expect(readdirSync(cwd)).toEqual([]);
     url = undefined;
   } finally {
     if (url) await request.post(url + '/delete', {data: {}});

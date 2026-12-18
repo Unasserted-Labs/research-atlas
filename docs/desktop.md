@@ -8,11 +8,11 @@ ATLAS Desktop starts its own packaged `Atlas` service, waits for readiness over 
 
 - Both builds accept `--port 5188` and `--data-dir <parent>`. The service uses `<parent>/expertise`. Choose a private local directory. The owner interface binds to loopback.
 - Run `Atlas --service` for browser-free operation. The MCP adapter uses `Atlas --project-mcp` with the running service. The separate loopback agent port defaults to 5189. To change it, set `Integrations__AgentPort` before launch and update the agent URL.
-- Install Git 2.31 or later on PATH for every build. Use an absolute data parent outside source checkouts.
+- Keep the packaged service and its bundled `atlas-git` directory together. The desktop folder picker uses the operating system dialog. The browser UI accepts a typed or pasted path. Use an absolute data parent outside source checkouts.
 
 ## Develop from source
 
-Install the .NET 10 SDK and Node 22 with npm. From the repository root, start the API and UI in separate terminals.
+Install the .NET 10 SDK, Node 22 with npm and Git 2.31 or later on PATH for local development and tests. From the repository root, start the API and UI in separate terminals.
 
 ```sh
 dotnet restore Atlas.slnx --locked-mode
@@ -40,6 +40,8 @@ npx playwright install --with-deps chromium
 npm test
 cd ../..
 ```
+
+Packaging uses tar and downloads a pinned [Dugite native Git build](https://github.com/desktop/dugite-native/releases/tag/v2.56.1-1). The publish script verifies the archive checksum before extracting it. See `atlas-git/SOURCES.txt` in the package for source links.
 
 Run `./scripts/publish-standalone.sh linux-x64` on Linux or `./scripts/publish-standalone.ps1 -Runtime win-x64` in PowerShell on Windows. For Windows substitute `artifacts/standalone/win-x64/Atlas.exe` in the verification commands.
 

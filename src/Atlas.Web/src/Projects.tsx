@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, CirclePause, Copy, FolderGit2, GitBranch, History, Monitor, Pause, Play, Plus, RefreshCw, Settings2, Waypoints } from 'lucide-react';
+import { Check, CirclePause, Copy, FolderOpen, GitBranch, History, Monitor, Pause, Play, Plus, RefreshCw, Settings2, Waypoints } from 'lucide-react';
 import { errorMessage, post, request } from './api';
 import { AtlasMark, Modal } from './Dialogs';
 import { applyTheme, readTheme, type ThemeMode } from './theme';
@@ -23,6 +23,67 @@ function Permissions({project}: {project?: Project}) {
 const permissions = (form: FormData) => ({
   writable: form.has('writable'), autoContinue: form.has('writable') && form.has('autoContinue'),
 });
+
+declare global {
+  interface Window {
+    atlasDesktop?: {chooseFolder: () => Promise<string | null>};
+  }
+}
+
+function ProjectFields({busy, setBusy, setError}: {
+  busy: boolean; setBusy: (busy: boolean) => void; setError: (error: string) => void;
+}) {
+  const [root, setRoot] = useState('');
+  const [name, setName] = useState<string>();
+  const [clonePath, setClonePath] = useState('');
+  const picker = window.atlasDesktop?.chooseFolder;
+  const suggestedName = root.split(/[\\/]/).filter(Boolean).at(-1)?.trim().slice(0, 100) ?? '';
+  async function pick(setPath: (value: string) => void) {
+    if (!picker || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const path = await picker();
+      if (path) setPath(path);
+    } catch {
+      setError('Could not open the folder picker. Enter the full folder path instead.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    <FolderOpen size={34}/>
+    <div><h1>Connect a project</h1>
+      <p>Choose a local folder. ATLAS keeps its own history separately and leaves your project files unchanged.</p></div>
+    <div className="folder-field">
+      <label htmlFor="project-root">Project folder</label>
+      <div>
+        <input id="project-root" name="root" required maxLength={4096} value={root} title={root}
+          onChange={e => setRoot(e.target.value)} autoComplete="off" spellCheck={false}
+          placeholder={picker ? 'Choose a folder or enter its full path' : 'Enter the full path to your project folder'}/>
+        {picker && <button type="button" className="button secondary" disabled={busy}
+          aria-label="Browse for project folder" onClick={() => void pick(setRoot)}><FolderOpen size={16}/>Browse…</button>}
+      </div>
+    </div>
+    <label>Project name<input name="name" maxLength={100} required placeholder="Simulation editor" autoComplete="off"
+      value={name ?? suggestedName} onChange={e => setName(e.target.value)}
+      onBlur={() => { if (!name?.trim()) setName(undefined); }}/></label>
+    <details>
+      <summary>Start from an existing expertise repository</summary>
+      <div className="folder-field">
+        <label htmlFor="expertise-folder">Local path to trusted expertise repository</label>
+        <div>
+          <input id="expertise-folder" name="clonePath" maxLength={4096} value={clonePath} title={clonePath}
+            onChange={e => setClonePath(e.target.value)} autoComplete="off" spellCheck={false}
+            placeholder="Full path to an ATLAS expertise repository"/>
+          {picker && <button type="button" className="button secondary" disabled={busy}
+            aria-label="Browse for expertise repository" onClick={() => void pick(setClonePath)}><FolderOpen size={16}/>Browse…</button>}
+        </div>
+      </div>
+      <small>Leave blank to start fresh. Verify imported lessons against this project before using them.</small>
+    </details>
+  </>;
+}
 
 export default function Projects() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -61,11 +122,11 @@ export default function Projects() {
     <aside className="sp-rail">
       <div className="sp-brand"><AtlasMark/> ATLAS</div>
       <button className="button secondary" disabled={busy || loading} onClick={() => select('')}><Plus size={15}/>Add project</button>
-      <nav aria-label="Repositories">
+      <nav aria-label="Projects">
         <h2 className="kicker">Projects</h2>
         {projects.map(p => <button key={p.id} aria-current={selected === p.id || undefined} title={p.root}
           disabled={busy} onClick={() => {if (selected !== p.id) select(p.id);}}>
-          <FolderGit2 size={16}/><span>{p.name}</span>{p.paused && <CirclePause size={14} aria-label="Paused"/>}
+          <FolderOpen size={16}/><span>{p.name}</span>{p.paused && <CirclePause size={14} aria-label="Paused"/>}
         </button>)}
       </nav>
       <div className="sp-links">
@@ -79,25 +140,17 @@ export default function Projects() {
         {error && <p className="inline-error" role="alert">{error}</p>}
         {loading ? <p className="sp-page" role="status">Loading projects…</p> : !project ?
           <form className="sp-page form-fields connect-form" onSubmit={async event => {
-            event.preventDefault(); setBusy(true); setError('');
+            event.preventDefault();
+            if (busy) return;
+            setBusy(true); setError('');
             const data = new FormData(event.currentTarget);
             try {
               connect(await post<ProjectSetup>('/projects', {name: data.get('name'), root: data.get('root'),
                 clonePath: data.get('clonePath') || undefined, ...permissions(data)}));
             } catch (e) {setError(errorMessage(e));} finally {setBusy(false);}
           }}>
-            <FolderGit2 size={34}/>
-            <div><h1>Connect a repository</h1>
-              <p>Share what you learn across Codex sessions. ATLAS stores expertise in a separate local Git repository.</p></div>
-            <label>Project name<input name="name" maxLength={100} required placeholder="Simulation editor" autoComplete="off"/></label>
-            <label>Absolute path to Git root<input name="root" maxLength={4096} required placeholder="/home/me/code/editor" autoComplete="off" spellCheck={false}/></label>
-            <details>
-              <summary>Start from an existing expertise repository</summary>
-              <label>Local path to trusted expertise repository<input name="clonePath" maxLength={4096}
-                placeholder="/home/me/expertise/editor" autoComplete="off" spellCheck={false}/></label>
-              <small>Leave blank to start fresh. Verify imported lessons against this checkout before using them.</small>
-            </details>
-            <h2>Access for this checkout</h2>
+            <ProjectFields busy={busy} setBusy={setBusy} setError={setError}/>
+            <h2>Codex access</h2>
             <Permissions/>
             <div className="sp-actions"><button className="button primary" disabled={busy}>Connect project</button>
               {projects.length > 0 && <button type="button" className="button secondary" disabled={busy}
@@ -144,7 +197,7 @@ function Workspace({project, update, remove, connect, tab, setTab, agentUrl}: {
   }
   const confirmLabels = {
     rotate: ['Replace project token?', 'This immediately revokes the old token. Update the environment for Codex Desktop after saving its replacement.', 'Replace token'],
-    delete: ['Delete project?', 'Removing this connection revokes the Codex token. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your source checkout stays in place.', 'Delete project data']
+    delete: ['Delete project?', 'Removing this connection revokes the Codex token. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your project folder stays in place.', 'Delete project data']
   };
   return <div className="sp-page project-workspace">
     <header className="project-title">
@@ -180,7 +233,7 @@ function Workspace({project, update, remove, connect, tab, setTab, agentUrl}: {
       <section>
         <h2>Expertise repository</h2>
         {data?.repositoryPath && <>
-          <p>Clone this local Git repository to carry your expertise to another checkout. Review the history before sharing it.</p>
+          <p>Clone this local Git repository to carry your expertise to another project folder. Review the history before sharing it.</p>
           <label>Repository path<input readOnly value={data.repositoryPath} onFocus={e => e.currentTarget.select()}/></label>
         </>}
         <div className="sp-actions">
@@ -239,9 +292,9 @@ function Connection({root, url, overview, rotate}: {root: string; url: string; o
     <section>
       <h2>Connect Codex Desktop</h2>
       <ol>
-        <li>Keep ATLAS running. Set <code>ATLAS_PROJECT_TOKEN</code> and <code>ATLAS_AGENT_URL</code> (<code>{url}</code>) in a local environment for this trusted checkout only. Keep tokens out of tracked files.</li>
-        <li>With Atlas on your PATH, merge the entries below into the repository’s <code>.codex/config.toml</code>. Preserve existing settings. PostToolUse observes supported edits for checkpoint reminders.</li>
-        <li>Restart Codex Desktop, review hooks in Settings and open a fresh thread for this checkout. Use Reload to check for a hint and a brief request.</li>
+        <li>Keep ATLAS running. Set <code>ATLAS_PROJECT_TOKEN</code> and <code>ATLAS_AGENT_URL</code> (<code>{url}</code>) in a local environment for this trusted folder only. Keep tokens out of tracked files.</li>
+        <li>With Atlas on your PATH, merge the entries below into the project’s <code>.codex/config.toml</code>. Preserve existing settings. PostToolUse observes supported edits for checkpoint reminders.</li>
+        <li>Restart Codex Desktop, review hooks in Settings and open a fresh thread for this project. Use Reload to check for a hint and a brief request.</li>
       </ol>
       <details className="sp-edit"><summary>Preview configuration</summary><pre>{config}</pre></details>
       <div className="sp-actions"><CopyButton text={config} label="Copy configuration"/>

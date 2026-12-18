@@ -73,7 +73,7 @@ public static class ProjectWorktree
         }
         catch (Win32Exception)
         {
-            throw AtlasProblem.Conflict("Install Git and make it available to ATLAS before creating a worktree.");
+            throw AtlasProblem.Conflict(GitRuntime.Unavailable);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -83,7 +83,7 @@ public static class ProjectWorktree
 
     private static async Task<string> RunAsync(string cwd, string scratch, string? objects, CancellationToken ct, params string[] args)
     {
-        var info = new ProcessStartInfo("git")
+        var info = new ProcessStartInfo(GitRuntime.Executable)
         {
             WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
@@ -91,6 +91,7 @@ public static class ProjectWorktree
         foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)
             || k.StartsWith("ATLAS_", StringComparison.OrdinalIgnoreCase)).ToArray())
             info.Environment.Remove(key);
+        GitRuntime.Configure(info);
         info.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         info.Environment["GIT_CONFIG_GLOBAL"] = Path.Join(scratch, "no-config");
         info.Environment["GIT_ALLOW_PROTOCOL"] = "";
@@ -101,7 +102,7 @@ public static class ProjectWorktree
         foreach (var arg in new[] { "-c", "core.hooksPath=" + Path.Join(scratch, "no-hooks"), "-c", "core.fsmonitor=false" }.Concat(args))
             info.ArgumentList.Add(arg);
         ct.ThrowIfCancellationRequested();
-        using var process = Process.Start(info) ?? throw AtlasProblem.Conflict("Could not start Git.");
+        using var process = Process.Start(info) ?? throw AtlasProblem.Conflict(GitRuntime.Unavailable);
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);

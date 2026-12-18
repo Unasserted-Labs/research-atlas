@@ -17,7 +17,7 @@ export interface Entry {
 export interface Page { head: string; nextOffset?: number | null }
 export interface Overview extends Page {
   branch: string; writable: boolean; specialists: Specialist[]; git: GitState; branches: Record<string,string>;
-  repositoryPath: string;
+  repositoryPath: string; checkpointRevision?: string | null;
   health: { lastEvent?: string; lastHint?: string; lastOpen?: string; lastCheckpoint?: string; pending: number; replayed: number };
 }
 export interface Records extends Page { records: Entry[]; omitted: number }

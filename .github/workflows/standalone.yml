@@ -10,6 +10,7 @@ on:
       - 'tests/Atlas.Browser/package*.json'
       - 'src/Atlas.Web/**'
       - 'scripts/publish-standalone.*'
+      - 'scripts/package-git.mjs'
       - 'scripts/smoke-standalone.py'
       - 'global.json'
       - 'Directory.Build.props'
@@ -23,6 +24,7 @@ on:
       - 'tests/Atlas.Browser/package*.json'
       - 'src/Atlas.Web/**'
       - 'scripts/publish-standalone.*'
+      - 'scripts/package-git.mjs'
       - 'scripts/smoke-standalone.py'
       - 'global.json'
       - 'Directory.Build.props'
@@ -61,14 +63,17 @@ jobs:
       - name: Publish standalone executable
         shell: pwsh
         run: ./scripts/publish-standalone.ps1 -Runtime '${{ matrix.runtime }}'
-      - name: Run without publish directory, SDK, or Node
+      - name: Run without system Git, SDK or Node
         shell: pwsh
         run: python scripts/smoke-standalone.py 'artifacts/standalone/${{ matrix.runtime }}/${{ matrix.executable }}'
-      - name: Upload executable
+      - name: Preserve Linux Git links and permissions
+        if: runner.os == 'Linux'
+        run: tar -C artifacts/standalone/linux-x64 -czf artifacts/Atlas-linux-x64.tar.gz Atlas atlas-git
+      - name: Upload standalone package
         uses: actions/upload-artifact@v4
         with:
           name: Atlas-${{ matrix.runtime }}
-          path: artifacts/standalone/${{ matrix.runtime }}/${{ matrix.executable }}
+          path: ${{ runner.os == 'Linux' && 'artifacts/Atlas-linux-x64.tar.gz' || 'artifacts/standalone/win-x64/' }}
           if-no-files-found: error
           retention-days: 14
       - name: Check and package the Electron desktop app

@@ -11,20 +11,12 @@ public sealed class HeadlessTests
     private sealed record Server(string Command, string[] Args, string Cwd, Dictionary<string, string?> Env);
 
     [Fact]
-    public async Task Direct_stdio_respects_ownership_even_across_simultaneous_clients_and_rotation()
+    public async Task Plain_folder_stdio_respects_ownership_even_across_simultaneous_clients_and_rotation()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
         var fixture = Directory.CreateTempSubdirectory("atlas-local-").FullName;
         var data = Path.Join(fixture, "data");
-        string Checkout(string name)
-        {
-            var path = Path.Join(fixture, name);
-            Directory.CreateDirectory(Path.Join(path, ".git", "objects"));
-            File.WriteAllText(Path.Join(path, ".git", "HEAD"), "ref: refs/heads/main\n");
-            return path;
-        }
-
         async Task<Server> Setup(string cwd, string[] args, bool rejected = false)
         {
             var start = new ProcessStartInfo("dotnet")
@@ -77,8 +69,8 @@ public sealed class HeadlessTests
         };
         try
         {
-            var root = Checkout("example checkout");
-            var other = Checkout("read only");
+            var root = Directory.CreateDirectory(Path.Join(fixture, "example folder")).FullName;
+            var other = Directory.CreateDirectory(Path.Join(fixture, "read only")).FullName;
             var config = await Setup(root, ["init", "--write"]);
             await Setup(root, ["init", "--write"], rejected: true);
             await using var first = await Connect(config);
@@ -103,6 +95,8 @@ public sealed class HeadlessTests
             await Call(first, "atlas_context", query, rejected: true);
             await using var rotated = await Connect(replacement);
             Assert.Contains("Preserve volume.", await Call(rotated, "atlas_context", query));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(other));
         }
         finally { AtlasFactory.RemoveFixture(fixture); }
     }

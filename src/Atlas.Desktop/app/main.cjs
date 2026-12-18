@@ -1,7 +1,7 @@
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron');
 const path = require('node:path');
 const { readFileSync } = require('node:fs');
-const { options, startHost, webUrl, browserLink } = require('./host.cjs');
+const { options, startHost, webUrl, browserLink, folderPicker } = require('./host.cjs');
 
 let window, host, quitting = false;
 
@@ -45,7 +45,10 @@ async function launch() {
   window = new BrowserWindow({
     title: 'ATLAS', icon: path.join(__dirname, 'atlas.png'),
     width: 1320, height: 900, minWidth: 800, minHeight: 560, autoHideMenuBar: true,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false },
+    webPreferences: {
+      sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
   });
   secureWindow(window.webContents, origin);
   Menu.setApplicationMenu(null);
@@ -58,6 +61,7 @@ async function launch() {
   await host.ready;
   if (quitting) return;
   host.exited.then(() => fail('The local Atlas service stopped. Reopen Atlas to resume your work.'));
+  ipcMain.handle('atlas:choose-folder', folderPicker(window, origin, dialog));
   await window.loadURL(origin + '/');
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '&File', submenu: [

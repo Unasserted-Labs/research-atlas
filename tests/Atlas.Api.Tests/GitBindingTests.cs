@@ -29,14 +29,46 @@ public sealed class GitBindingTests : IDisposable
         Assert.False(GitBinding.Contains(bound, Path.Join(root, ".git", "refs")));
         Assert.False(GitBinding.Contains(bound, Path.Join(root, "nonexistent")));
         Assert.False(GitBinding.Contains(bound, Path.Join(child, "..")));
-        Assert.Throws<AtlasProblem>(() => GitBinding.ValidateRoot(child));
+        Assert.Equal(child, GitBinding.ValidateRoot(child));
         File.WriteAllText(Path.Join(root, "src", ".git"), "gitdir: ../.git/modules/src");
         Assert.False(GitBinding.Contains(bound, child));
         File.Delete(Path.Join(root, "src", ".git"));
         Directory.CreateDirectory(Path.Join(root, "src", ".git"));
         Assert.False(GitBinding.Contains(bound, child));
         Directory.Delete(Path.Join(root, ".git"), recursive: true);
+        Assert.True(GitBinding.Contains(bound, root));
+        Assert.False(GitBinding.Contains(bound, child));
+        Directory.Delete(Path.Join(root, "src", ".git"));
+        Assert.True(GitBinding.Contains(bound, child));
+        Directory.Delete(root, recursive: true);
         Assert.False(GitBinding.Contains(bound, root));
+    }
+
+    [Fact]
+    public async Task Nested_project_uses_only_its_own_metadata_and_can_gain_source_history_later()
+    {
+        File.WriteAllText(Path.Join(root, ".git", "refs", "heads", "main"), Hash);
+        var child = Directory.CreateDirectory(Path.Join(root, "Garden Planner")).FullName;
+        var bound = GitBinding.ValidateRoot(child);
+        Assert.False(GitBinding.Contains(bound, root));
+        Assert.Equal(new GitState(null, null, null), await GitBinding.ReadAsync(bound, default));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(child));
+        Directory.CreateDirectory(Path.Join(child, ".git", "objects"));
+        File.WriteAllText(Path.Join(child, ".git", "HEAD"), Hash);
+        Assert.Equal(new GitState(null, Hash, null), await GitBinding.ReadAsync(bound, default));
+        Assert.False(GitBinding.Contains(root, child));
+    }
+
+    [Fact]
+    public void Missing_folders_and_invalid_git_markers_have_distinct_errors()
+    {
+        var missing = Assert.Throws<AtlasProblem>(() => GitBinding.ValidateRoot(Path.Join(root, "missing")));
+        Assert.Contains("does not exist", missing.Message);
+        var folder = Directory.CreateDirectory(Path.Join(temp, "broken")).FullName;
+        File.WriteAllText(Path.Join(folder, ".git"), "gitdir: ../some-other-checkout");
+        var invalid = Assert.Throws<AtlasProblem>(() => GitBinding.ValidateRoot(folder));
+        Assert.Contains(".git metadata", invalid.Message);
+        Assert.False(GitBinding.Contains(folder, folder));
     }
 
     [Theory]
@@ -58,7 +90,8 @@ public sealed class GitBindingTests : IDisposable
         Directory.CreateSymbolicLink(link, temp);
         Assert.False(GitBinding.Contains(root, link));
         Assert.False(GitBinding.Contains(root, Path.Join(link, "first repo")));
-        Assert.Throws<AtlasProblem>(() => GitBinding.ValidateRoot(Path.Join(link, "first repo")));
+        var invalid = Assert.Throws<AtlasProblem>(() => GitBinding.ValidateRoot(Path.Join(link, "first repo")));
+        Assert.Contains("symbolic links", invalid.Message);
     }
 
     [Fact]

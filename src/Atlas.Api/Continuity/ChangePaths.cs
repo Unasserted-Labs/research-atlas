@@ -9,10 +9,10 @@ public static class ChangePaths
         @"(?:^|[/._ -])(?:credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?key|private[-_]?key|id_rsa|id_ed25519)(?:[/._ -]|$)|\.(?:pfx|p12|pem|key|jks|kdbx|env)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    // Treat the hook as untrusted. Revalidate each path against the authorized checkout before offering a checkpoint reminder.
-    public static string[] Relative(string root, string cwd, string[]? paths)
+    // Treat the hook as untrusted. Revalidate each path against the authorized project folder before offering a checkpoint reminder.
+    public static string[] Relative(string root, string cwd, string[]? paths, IReadOnlySet<string>? registeredRoots = null)
     {
-        if (paths is not { Length: > 0 } || !GitBinding.Contains(root, cwd)) return [];
+        if (paths is not { Length: > 0 } || !GitBinding.Contains(root, cwd, registeredRoots)) return [];
         HashSet<string> result = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var path in paths.Take(Limit))
         {
@@ -20,7 +20,7 @@ public static class ChangePaths
             try
             {
                 var file = Path.GetFullPath(path, cwd);
-                if (Path.GetDirectoryName(file) is not { } parent || !GitBinding.Contains(root, parent)) continue;
+                if (Path.GetDirectoryName(file) is not { } parent || !GitBinding.Contains(root, parent, registeredRoots)) continue;
                 var relative = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
                 if (relative.Length > 512 || !Candidate(relative)) continue;
                 try

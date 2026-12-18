@@ -6,7 +6,8 @@ internal sealed partial class KnowledgeRepository
 {
     // Provider-independent estimate. Bound the entire serialized tool result, including page metadata.
     // MCP framing and the client's tokenizer are outside ATLAS.
-    public object AgentPage(string head, Project project, GitState? git, string operation, KnowledgeQuery q)
+    public object AgentPage(string head, Project project, GitState? git, string operation, KnowledgeQuery q,
+        IReadOnlySet<string>? roots = null)
     {
         if (q.Budget is < 256 or > 16000 || q.Part < 0)
             throw AtlasProblem.Invalid("Use a budget of 256–16000 estimated tokens and a nonnegative part.");
@@ -38,7 +39,7 @@ internal sealed partial class KnowledgeRepository
         object Present(Hit hit)
         {
             var r = hit.Record;
-            if (inspect) return Details(r, project.Root, git?.Revision);
+            if (inspect) return Details(r, project.Root, git?.Revision, roots);
             if (operation == "search") return Preview(hit);
             return new
             {

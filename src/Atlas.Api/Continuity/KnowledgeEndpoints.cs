@@ -21,19 +21,19 @@ internal static class KnowledgeEndpoints
         if (input.Limit is < 1 or > 50 || input.Offset < 0)
             throw AtlasProblem.Invalid("Use a non-negative offset and a limit from 1 to 50.");
         var git = operation is "open" or "read" or "context" or "inspect" ? await GitBinding.ReadAsync(p.Root, ct) : null;
-        return projects.WithKnowledge<object>(p.Id, owner ? null : p, (project, hooks, repo) =>
+        return projects.WithKnowledge<object>(p.Id, owner ? null : p, (project, hooks, repo, roots) =>
         {
             if (!owner) hooks.Session(input.Handle, project);
             var head = owner ? OwnerPin(project, repo, input.Pin)
                 : repo.Resolve(input.Pin, project.Pin ?? repo.Head(project.Branch));
             if (!owner)
             {
-                var result = repo.AgentPage(head, project, git, operation, input);
+                var result = repo.AgentPage(head, project, git, operation, input, roots);
                 if (operation == "context") hooks.Fetched(input.Handle, project);
                 return result;
             }
             if (operation == "open") return repo.Open(head, project, git!, hooks.Health(project));
-            return operation == "history" ? repo.History(head, input) : repo.Search(head, input, operation == "read", project.Root, git?.Revision);
+            return operation == "history" ? repo.History(head, input) : repo.Search(head, input, operation == "read", project.Root, git?.Revision, roots);
         });
     }
 
@@ -42,7 +42,7 @@ internal static class KnowledgeEndpoints
     {
         if (input.Changes?.Length > 32) throw AtlasProblem.Invalid("Send at most 32 changes.");
         var git = await GitBinding.ReadAsync(p.Root, ct);
-        return projects.WithKnowledge(p.Id, owner ? null : p, (project, hooks, repo) =>
+        return projects.WithKnowledge(p.Id, owner ? null : p, (project, hooks, repo, _) =>
         {
             if (p != project) throw AtlasProblem.Conflict("Project binding changed. Refresh before writing.");
             if (project.Pin != null || !owner && !project.Writable)
@@ -77,7 +77,7 @@ internal static class KnowledgeEndpoints
             Write(projects, Binding(projects, id), input, true, ct));
         group.MapPost("/{id}/options", (string id, ProjectOptions input, ProjectRegistry projects) => projects.Configure(id, input));
         group.MapPost("/{id}/fork", (string id, ForkRequest input, ProjectRegistry projects) =>
-            projects.WithKnowledge(id, null, (_, _, repo) =>
+            projects.WithKnowledge(id, null, (_, _, repo, _) =>
             {
                 repo.Fork(input.Name, input.Pin);
                 return new { Head = input.Pin };

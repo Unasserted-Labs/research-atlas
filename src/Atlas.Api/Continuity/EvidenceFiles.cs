@@ -6,7 +6,7 @@ namespace Atlas.Api.Continuity;
 /// </summary>
 internal static class EvidenceFiles
 {
-    internal static string[] Missing(string sourceRoot, string[] sources)
+    internal static string[] Missing(string sourceRoot, string[] sources, IReadOnlySet<string>? roots)
     {
         var unavailable = new List<string>();
         foreach (var source in sources.Distinct(StringComparer.Ordinal))
@@ -19,7 +19,7 @@ internal static class EvidenceFiles
             {
                 var file = Path.GetFullPath(path, sourceRoot);
                 var parent = Path.GetDirectoryName(file);
-                if (parent != null && GitBinding.Contains(sourceRoot, parent) &&
+                if (parent != null && GitBinding.Contains(sourceRoot, parent, roots) &&
                     (File.GetAttributes(file) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
                     continue;
             }

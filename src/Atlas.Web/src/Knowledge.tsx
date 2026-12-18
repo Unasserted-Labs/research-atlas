@@ -114,10 +114,10 @@ function Evidence({base, pin, id, specialist, close, correct}: {
           <p>{time(record.created)}{!record.active && ' · Superseded'}</p>
           <small>Lesson <code>{record.id}</code></small>
           <p>{record.author}{record.revision && ' · Source ' + short(record.revision)}
-            {record.dirty === true ? ' · Uncommitted changes' : record.dirty == null ? ' · Working tree state unknown' : ' · Clean'}</p></div>
+            {record.revision && (record.dirty === true ? ' · Uncommitted changes' : record.dirty == null ? ' · Working tree state unknown' : ' · Clean')}</p></div>
         <p className="sp-original">{record.text}</p>
-        {record.sourceChanged && <p role="alert">The checkout changed since this lesson. Recheck the result before relying on it.</p>}
-        {!!record.missingSources?.length && <p role="alert">Missing evidence in this checkout · {record.missingSources.join(", ")}</p>}
+        {record.sourceChanged && <p role="alert">The project revision changed since this lesson. Recheck the result before relying on it.</p>}
+        {!!record.missingSources?.length && <p role="alert">Missing evidence in this folder · {record.missingSources.join(", ")}</p>}
         {record.appliesWhen && <div><strong>Applies when</strong><p>{record.appliesWhen}</p></div>}
         {record.basis && <div><strong>Evidence</strong><p>{record.basis}</p></div>}
         {record.check && <div><strong>How to verify</strong><pre>{record.check}</pre></div>}
@@ -232,7 +232,7 @@ export function HistoryPanel({base, data, inspect}: Pick<Workspace, 'base' | 'da
         <code title={commit.id}>{short(commit.id)}</code></div>
       <small>{time(commit.created)} · {commit.author}
         {commit.git?.revision && ' · Git ' + short(commit.git.revision)}
-        {commit.git?.dirty ? ' · Modified' : commit.git?.dirty == null ? ' · Working tree state unknown' : ' · Clean'}</small>
+        {commit.git?.revision && (commit.git.dirty ? ' · Modified' : commit.git?.dirty == null ? ' · Working tree state unknown' : ' · Clean')}</small>
       {commit.parents.length > 0 && <p>Based on {commit.parents.map(short).join(' + ')}</p>}
       <div className="sp-actions">
         <button className="sp-chip" onClick={() => inspect(commit.id)}>Inspect checkpoint</button>
@@ -281,7 +281,7 @@ export function Branches({base, data, locked, connect, switchTo, refresh}: Works
       </select>
       <code title={data.head}>{short(data.head)}</code>
       {data.head !== 'empty' && <button className="sp-chip" onClick={() => show('Fork')}><GitFork size={14}/>Fork</button>}
-      {data.head !== 'empty' && worktrees.length > 0 &&
+      {data.git?.revision && data.checkpointRevision && worktrees.length > 0 &&
         <button className="sp-chip" onClick={() => show('Worktree', worktrees[0])}><FolderTree size={14}/>Worktree</button>}
     </div>
     {action && <Modal title={action === 'Worktree' ? 'Connect a worktree' : action + ' expertise branch'}
@@ -303,7 +303,7 @@ export function Branches({base, data, locked, connect, switchTo, refresh}: Works
           <p>Start from {short(data.head)}. This creates a separate expertise branch and leaves Codex on its current binding.</p>
           <label>Branch name<input name="name" data-autofocus required maxLength={80} pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]*" title="Start with a letter or number. Use letters, numbers, underscores or hyphens."/></label>
         </>}
-        {action === 'Switch' && <p>Use <strong>{selected}</strong> for future Codex sessions in this checkout. Git files stay unchanged. Open a fresh thread after switching.</p>}
+        {action === 'Switch' && <p>Use <strong>{selected}</strong> for future Codex sessions in this folder. Project files stay unchanged. Open a fresh thread after switching.</p>}
         {action === 'Worktree' && <>
           <label>Expertise branch<select value={selected} onChange={e => setSelected(e.target.value)}>
             {worktrees.map(name => <option key={name}>{name}</option>)}</select></label>

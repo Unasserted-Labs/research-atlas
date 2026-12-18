@@ -1,4 +1,4 @@
-import { access, chmod } from 'node:fs/promises';
+import { access, chmod, cp } from 'node:fs/promises';
 import path from 'node:path';
 import { packager } from '@electron/packager';
 import { flipFuses, FuseVersion, FuseV1Options as Fuse } from '@electron/fuses';
@@ -26,6 +26,9 @@ const [directory] = await packager({
   overwrite: true,
   extraResource: backend,
 });
+// Preserve relative links in the Linux Git distribution after the app moves.
+await cp(path.join(path.dirname(backend), 'atlas-git'), path.join(directory, 'resources', 'atlas-git'),
+  {recursive: true, verbatimSymlinks: true});
 const executable = path.join(directory, windows ? 'AtlasDesktop.exe' : 'AtlasDesktop');
 await flipFuses(executable, {
   version: FuseVersion.V1,

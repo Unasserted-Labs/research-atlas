@@ -45,7 +45,7 @@ internal sealed partial class KnowledgeRepository
         var index = Index(head);
         var writable = p.Writable && p.Pin == null && head == Head(p.Branch);
         var outline = index.Directory.Select(t => new { t.Id, t.Name, t.Parent, t.Count, t.Description });
-        return new { Head = head, p.Branch, Writable = writable, Git = git, Health = health, RepositoryPath,
+        return new { Head = head, p.Branch, Writable = writable, Git = git, Health = health, RepositoryPath, CheckpointRevision = index.Info.Git.Revision,
             Branches = Branches(), Specialists = outline };
     }
 
@@ -105,9 +105,9 @@ internal sealed partial class KnowledgeRepository
             .DistinctBy(x => x.Record.Id).ToArray();
     }
 
-    private static KnowledgeRecord Details(KnowledgeRecord r, string? root, string? sourceRevision) => r with
+    private static KnowledgeRecord Details(KnowledgeRecord r, string? root, string? sourceRevision, IReadOnlySet<string>? roots) => r with
     {
-        MissingSources = root == null ? null : EvidenceFiles.Missing(root, r.Sources),
+        MissingSources = root == null ? null : EvidenceFiles.Missing(root, r.Sources, roots),
         SourceChanged = sourceRevision == null || r.Revision == null ? null : r.Revision != sourceRevision
     };
 
@@ -118,7 +118,8 @@ internal sealed partial class KnowledgeRepository
             r.Active, r.Supersedes, r.Created, hit.Reason };
     }
 
-    public object Search(string head, KnowledgeQuery q, bool expand, string? root = null, string? sourceRevision = null)
+    public object Search(string head, KnowledgeQuery q, bool expand, string? root = null, string? sourceRevision = null,
+        IReadOnlySet<string>? roots = null)
     {
         var index = Index(head);
         var ranked = Rank(index, ref q, expand);
@@ -126,7 +127,7 @@ internal sealed partial class KnowledgeRepository
         var size = 0;
         foreach (var hit in ranked.Skip(q.Offset).Take(q.Limit))
         {
-            object item = expand ? Details(hit.Record, root, sourceRevision) : Preview(hit);
+            object item = expand ? Details(hit.Record, root, sourceRevision, roots) : Preview(hit);
             size += Encoding.UTF8.GetByteCount(LibraryText.Encode(item));
             if (size > 48000 && results.Count > 0) break;
             results.Add(item);

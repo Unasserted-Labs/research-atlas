@@ -13,6 +13,8 @@ test('project history, corrections, read-only pins and branches are usable with 
   const revised = 'Skipping boundary checks breaks mass conservation.';
   try {
     execFileSync('git', ['init', '--quiet', cwd]);
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
+      'commit', '--quiet', '--allow-empty', '-m', 'Start'], {cwd});
     const created = await request.post('/api/projects', {data: {name: 'Solver', root: cwd}});
     expect(created.ok()).toBeTruthy();
     url = '/api/projects/' + (await created.json()).project.id;
@@ -55,6 +57,7 @@ test('project history, corrections, read-only pins and branches are usable with 
     await expect(button('Add lesson')).toHaveCount(0);
     await button('Unpin and return to branch').click();
     await expect(page.getByText(revised)).toBeVisible();
+    await expect(button('Worktree')).toBeVisible();
     await button('Fork').click();
     await field('Branch name').fill('trial');
     await button('Fork branch').click();
@@ -89,15 +92,15 @@ test('project history, corrections, read-only pins and branches are usable with 
     await button('Add project').click();
     const other = mkdtempSync(join(tmpdir(), 'atlas-clone-'));
     try {
-      execFileSync('git', ['init', '--quiet', other]);
       await field('Project name').fill('Portable copy');
-      await field('Absolute path to Git root').fill(other);
+      await field('Project folder').fill(other);
       await page.getByText('Start from an existing expertise repository').click();
       await field('Local path to trusted expertise repository').fill(repositoryPath);
       await button('Connect project').click();
       await button('I’ve saved the token').click();
       await button('Expertise').click();
       await expect(page.getByRole('heading', {name:'Portable copy'})).toBeVisible();
+      await expect(button('Worktree')).toHaveCount(0);
       await page.getByRole('button', {name: /^GPU/}).click();
       await expect(page.getByRole('article')).toContainText(revised);
       await button('Project settings').click();

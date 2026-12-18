@@ -32,6 +32,87 @@ public sealed partial class ProjectContinuityTests : IDisposable
     }
 
     [Fact]
+    public async Task Ordinary_folder_keeps_source_files_untouched_while_expertise_has_its_own_git_history()
+    {
+        using var host = new AtlasFactory(Data);
+        using var owner = host.CreateClient();
+        var root = Directory.CreateDirectory(Path.Join(directory, "Garden Planner")).FullName;
+        var file = Path.Join(root, "proof.txt");
+        File.WriteAllText(file, "original");
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync("/api/projects",
+            new { name = "Overlap", root = directory })).StatusCode);
+        var setup = (await KnowledgeCall(owner, "/api/projects", new { name = "Portal", root, writable = true }))
+            .Deserialize<ProjectSetup>(JsonSerializerOptions.Web)!;
+        var path = "/api/projects/" + setup.Project.Id;
+        using var agent = Adapter(setup);
+        var save = await KnowledgeCall(agent, Route + "contribute", new CheckpointRequest("empty", "save",
+            Changes: [new("Portal", "decision", "Use the reference file.", Sources: ["proof.txt"])]));
+        var pin = save.GetProperty("head").GetString()!;
+        var open = await KnowledgeCall(owner, path + "/open", new { });
+        Assert.Null(open.GetProperty("git").GetProperty("revision").GetString());
+        var repo = open.GetProperty("repositoryPath").GetString()!;
+        Assert.Equal("true", ExpertiseGit(repo, "rev-parse", "--is-bare-repository"));
+        Assert.Equal(pin, ExpertiseGit(repo, "rev-parse", "refs/heads/main"));
+        var page = await KnowledgeCall(agent, Route + "inspect", new { specialist = "Portal" });
+        Assert.Empty(page.GetProperty("records")[0].GetProperty("missingSources").EnumerateArray());
+        await KnowledgeCall(owner, path + "/fork", new { name = "alternate", pin });
+        var target = Path.Join(directory, "detached");
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path + "/worktree",
+            new { root = target, branch = "alternate", pin })).StatusCode);
+        Assert.False(Path.Exists(target));
+        Assert.Equal(file, Assert.Single(Directory.EnumerateFileSystemEntries(root)));
+        (await owner.PostAsJsonAsync(path + "/delete", new { })).EnsureSuccessStatusCode();
+        Assert.False(Directory.Exists(repo));
+        Assert.Equal("original", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task Nested_folder_intercepts_inherited_mcp_and_hook_access_even_while_paused()
+    {
+        using var host = new AtlasFactory(Data);
+        using var owner = host.CreateClient();
+        async Task<ProjectSetup> Register(string root) => (await KnowledgeCall(owner, "/api/projects",
+            new { name = Path.GetFileName(root), root, writable = true, autoContinue = true }))
+            .Deserialize<ProjectSetup>(JsonSerializerOptions.Web)!;
+        var parent = Path.Join(directory, "workspace");
+        var nested = Path.Join(parent, "child");
+        var cwd = Directory.CreateDirectory(Path.Join(nested, "src")).FullName;
+        using var outer = Adapter(await Register(parent));
+        const string header = "X-Atlas-Checkout";
+        var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(cwd));
+        outer.DefaultRequestHeaders.Add(header, encoded);
+        (await outer.PostAsJsonAsync(Route + "context", new { })).EnsureSuccessStatusCode();
+        var child = await Register(nested);
+        using var inner = Adapter(child);
+        inner.DefaultRequestHeaders.Add(header, encoded);
+        var prompt = new HostEvent("fixture", "prompt", cwd, "s", "turn", "e");
+        Assert.True((await Report(inner, prompt)).Open);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await outer.PostAsJsonAsync(Route + "context", new { })).StatusCode);
+        outer.DefaultRequestHeaders.Remove(header);
+        (await owner.PostAsJsonAsync($"/api/projects/{child.Project.Id}/pause", new { paused = true })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await outer.PostAsJsonAsync(Route + "host", prompt)).StatusCode);
+
+        // Checking evidence must not reveal whether a file in the child exists.
+        File.WriteAllText(Path.Join(cwd, "file.cs"), "child only");
+        const string reference = "child/src/file.cs";
+        await KnowledgeCall(outer, Route + "contribute", new CheckpointRequest("empty", "ref",
+            Changes: [new("Parent", "decision", "Review evidence.", Sources: [reference])]));
+        var inspected = await KnowledgeCall(outer, Route + "inspect", new { specialist = "Parent" });
+        Assert.Equal(reference, inspected.GetProperty("records")[0].GetProperty("missingSources")[0].GetString());
+
+        // A parent session can report edits from its own folder, including relative file paths.
+        var local = prompt with { Cwd = parent };
+        var handle = (await Report(outer, local)).Handle;
+        await KnowledgeCall(outer, Route + "context", new { handle });
+        await Report(outer, local with { Kind = "edit", Paths = ["child/src/file.cs"] });
+        Assert.False((await Report(outer, local with { Kind = "stop" })).Continue);
+        local = local with { TurnId = "next" };
+        await Report(outer, local);
+        await Report(outer, local with { Kind = "edit", Paths = ["file.cs"] });
+        Assert.True((await Report(outer, local with { Kind = "stop" })).Continue);
+    }
+
+    [Fact]
     public async Task Fresh_profile_ignores_prior_data_and_does_not_save_raw_tokens()
     {
         var prior = Directory.CreateDirectory(Path.Combine(Data, "specialists-v2", "projects")).FullName;

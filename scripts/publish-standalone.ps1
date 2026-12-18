@@ -33,5 +33,6 @@ $publishedExecutable = Join-Path $OutputDirectory $executable
 if (-not (Test-Path -LiteralPath $publishedExecutable -PathType Leaf)) {
     throw "Publish did not produce $publishedExecutable."
 }
-Write-Host "Standalone executable: $publishedExecutable"
-Write-Host 'Install Git on PATH and run the executable. Project expertise is stored in a separate Git repository under your application-data directory.'
+& node (Join-Path $repoRoot 'scripts/package-git.mjs') $Runtime $OutputDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Bundling Git failed.' }
+Write-Host "ATLAS package: $OutputDirectory. Keep the executable and atlas-git together."

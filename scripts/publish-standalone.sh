@@ -36,5 +36,5 @@ if [[ ! -f "$publish_dir/$executable" ]]; then
   echo "Publish did not produce $publish_dir/$executable." >&2
   exit 1
 fi
-echo "Standalone executable: $publish_dir/$executable"
-echo 'Install Git on PATH and run the executable. Project expertise is stored in a separate Git repository under your application-data directory.'
+node "$repo_root/scripts/package-git.mjs" "$runtime_id" "$publish_dir"
+echo "ATLAS package: $publish_dir. Keep the executable and atlas-git together."

@@ -11,7 +11,7 @@ public sealed record ProjectOptions(bool Writable = false, bool AutoContinue = f
     string Branch = "main", string? Pin = null);
 public sealed record ProjectSetup(Project Project, string Token, string AgentUrl);
 
-/// <summary>One credential and hook scope per approved checkout, including linked worktrees.</summary>
+/// <summary>One credential and hook scope per approved project folder, including linked worktrees.</summary>
 public sealed class ProjectRegistry(AtlasData settings)
 {
     public const string Prefix = "atlas_project_";
@@ -59,16 +59,12 @@ public sealed class ProjectRegistry(AtlasData settings)
         name = LibraryText.Required(name, 100);
         root = GitBinding.ValidateRoot(root);
         if (!string.IsNullOrWhiteSpace(clonePath)) clonePath = GitBinding.ValidateClonePath(clonePath);
-        var data = Path.GetDirectoryName(directory)!;
-        if (data.Equals(root, StringComparison.OrdinalIgnoreCase) ||
-            data.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-            root.StartsWith(data + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw AtlasProblem.Invalid("Choose a checkout outside the ATLAS data folder and keep ATLAS data outside your checkout.");
+        GitBinding.EnsureSeparateData(root, Path.GetDirectoryName(directory)!);
         lock (gate)
         {
             var entries = Load();
             if (entries.Any(e => string.Equals(e.Project.Root, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
-                throw AtlasProblem.Conflict("This checkout already has a binding.");
+                throw AtlasProblem.Conflict("This folder is already connected.");
             var project = new Project(Guid.NewGuid().ToString("N"), name, root, false, DateTime.UtcNow,
                 Writable: options?.Writable == true, AutoContinue: options is { AutoContinue: true, Writable: true });
             var token = Token();
@@ -139,8 +135,9 @@ public sealed class ProjectRegistry(AtlasData settings)
         if (!header.StartsWith("Bearer " + Prefix, StringComparison.OrdinalIgnoreCase) || header.Length != 7 + Prefix.Length + 43)
             throw AtlasProblem.Unauthorized();
         var hash = Hash(header[7..]);
-        Project project;
-        lock (gate) project = Load().SingleOrDefault(e => !e.Project.Paused &&
+        Entry[] entries;
+        lock (gate) entries = Load();
+        var project = entries.SingleOrDefault(e => !e.Project.Paused &&
             CryptographicOperations.FixedTimeEquals(Convert.FromHexString(e.Digest), hash))?.Project ?? throw AtlasProblem.Unauthorized();
         // A local MCP process in a different checkout can accidentally inherit this grant.
         // The header prevents misrouting. The bearer capability remains the authentication boundary.
@@ -149,7 +146,7 @@ public sealed class ProjectRegistry(AtlasData settings)
             try
             {
                 var cwd = Encoding.UTF8.GetString(Convert.FromBase64String(encoded.ToString()));
-                if (!GitBinding.Contains(project.Root, cwd)) throw AtlasProblem.Unauthorized();
+                if (!GitBinding.Contains(project.Root, cwd, RegisteredRoots(entries))) throw AtlasProblem.Unauthorized();
             }
             catch (FormatException) { throw AtlasProblem.Unauthorized(); }
         }
@@ -158,13 +155,18 @@ public sealed class ProjectRegistry(AtlasData settings)
 
     private HostPolicy Hooks(string id) => new(Path.Combine(directory, id));
 
+    // Paused child projects still fence off their folders from an inherited parent credential.
+    private static HashSet<string> RegisteredRoots(Entry[] entries) => entries.Select(e => e.Project.Root)
+        .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     // Serialize the final authorization check and persistence with pause and deletion.
-    internal T Access<T>(Project grant, Func<HostPolicy, T> action)
+    internal T Access<T>(Project grant, Func<HostPolicy, IReadOnlySet<string>, T> action)
     {
         lock (gate)
         {
-            if (!List().Any(p => p == grant && !p.Paused)) throw AtlasProblem.Unauthorized();
-            return action(Hooks(grant.Id));
+            var entries = Load();
+            if (!entries.Any(e => e.Project == grant && !e.Project.Paused)) throw AtlasProblem.Unauthorized();
+            return action(Hooks(grant.Id), RegisteredRoots(entries));
         }
     }
 
@@ -177,13 +179,14 @@ public sealed class ProjectRegistry(AtlasData settings)
         return repo;
     }
 
-    internal T WithKnowledge<T>(string id, Project? grant, Func<Project, HostPolicy, KnowledgeRepository, T> action)
+    internal T WithKnowledge<T>(string id, Project? grant, Func<Project, HostPolicy, KnowledgeRepository, IReadOnlySet<string>, T> action)
     {
         lock (gate)
         {
-            var project = List().SingleOrDefault(p => p.Id == id) ?? throw AtlasProblem.NotFound("Project");
+            var entries = Load();
+            var project = entries.SingleOrDefault(e => e.Project.Id == id)?.Project ?? throw AtlasProblem.NotFound("Project");
             if (grant != null && (project != grant || project.Paused)) throw AtlasProblem.Unauthorized();
-            return action(project, Hooks(id), Knowledge(project));
+            return action(project, Hooks(id), Knowledge(project), RegisteredRoots(entries));
         }
     }
 
@@ -225,13 +228,15 @@ public sealed class ProjectRegistry(AtlasData settings)
         string url, CancellationToken ct)
     {
         branch = LibraryText.Required(branch, 80);
-        var (source, revision) = WithKnowledge(id, null, (p, _, repo) =>
+        var (source, revision) = WithKnowledge(id, null, (p, _, repo, _) =>
         {
             CheckTarget(root);
             if (pin == "empty" || repo.Head(branch) != pin)
                 throw AtlasProblem.Conflict("The selected branch must point at the requested checkpoint. Fork it first.");
             return (p, repo.Revision(pin));
         });
+        if ((await GitBinding.ReadAsync(source.Root, ct)) is { Branch: null, Revision: null })
+            throw AtlasProblem.Invalid("Source worktrees require a Git checkout at the project root. You can still fork expertise.");
         if (!existing)
             await ProjectWorktree.CreateAsync(source.Root, root, revision ??
                 throw AtlasProblem.Invalid("No Git revision is available. Use a knowledge-only pin."), ct);

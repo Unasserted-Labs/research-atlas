@@ -7,8 +7,8 @@ internal static class Headless
 {
     internal const string Help = """
 
-        Run from a trusted checkout root for direct stdio access without either HTTP listener.
-        Atlas init [--write] [--from <clone>]  Register this checkout. Default access is read-only.
+        Run from a trusted local project folder. Source Git history is optional.
+        Atlas init [--write] [--from <clone>]  Register this folder. Default access is read-only.
         Atlas rotate                           Replace a lost credential without changing access.
         Atlas --local-mcp                      Use the configured ATLAS_PROJECT_TOKEN over stdio.
 
@@ -47,29 +47,27 @@ internal static class Headless
             // Never read settings or secrets from the project directory.
             var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
             if (data != null) config["Atlas:DataPath"] = data;
+            var root = GitBinding.ValidateRoot(Environment.CurrentDirectory);
+            GitBinding.EnsureSeparateData(root, AtlasData.Location(config));
             if (command == "--local-mcp")
             {
                 var token = Environment.GetEnvironmentVariable("ATLAS_PROJECT_TOKEN") ?? "";
                 return await ProjectMcpHost.RunAsync(new ProjectTransport(Origin, token, new LocalHandler(config)));
             }
 
-            var root = GitBinding.ValidateRoot(Environment.CurrentDirectory);
-            if (data != null && (data.Equals(root, StringComparison.OrdinalIgnoreCase)
-                || data.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                throw AtlasProblem.Invalid("Keep the data directory outside the checkout.");
             using var settings = new AtlasData(config);
             var projects = new ProjectRegistry(settings);
             var setup = command == "init"
-                ? projects.Create(Path.GetFileName(root), root, Origin, new(Writable: write), clone)
+                ? projects.Create(LibraryText.Clip(Path.GetFileName(root), 99), root, Origin, new(Writable: write), clone)
                 : projects.Rotate(projects.List().SingleOrDefault(p => string.Equals(p.Root, root,
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))?.Id
-                    ?? throw AtlasProblem.NotFound("Checkout binding"), Origin);
+                    ?? throw AtlasProblem.NotFound("Project binding"), Origin);
             var program = Environment.ProcessPath!;
             var arguments = new List<string>();
             if (Path.GetFileNameWithoutExtension(program).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
                 arguments.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
             arguments.AddRange(["--local-mcp", "--data-dir", Path.GetDirectoryName(settings.DataDirectory)!]);
-            Console.Error.WriteLine("Private MCP configuration follows on stdout. Keep this token outside the checkout and logs.");
+            Console.Error.WriteLine("Private MCP configuration follows on stdout. Keep this token outside the project folder and logs.");
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 command = program, args = arguments, cwd = root, env = new { ATLAS_PROJECT_TOKEN = setup.Token }

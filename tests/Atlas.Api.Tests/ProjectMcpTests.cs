@@ -15,8 +15,8 @@ public sealed class ProjectMcpTests
         using var owner = host.CreateClient();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct = timeout.Token;
-        using var checkout = new TemporaryCheckout();
-        using var create = await owner.PostAsJsonAsync("/api/projects", new { name = "Simulation", root = checkout.Root }, ct);
+        using var folder = new TemporaryFolder();
+        using var create = await owner.PostAsJsonAsync("/api/projects", new { name = "Simulation", root = folder.Root }, ct);
         create.EnsureSuccessStatusCode();
         var grant = (await create.Content.ReadFromJsonAsync<ProjectSetup>(ct))!;
         var url = "/api/projects/" + grant.Project.Id;
@@ -33,7 +33,7 @@ public sealed class ProjectMcpTests
             {
                 Name = "ATLAS project", Command = "dotnet",
                 Arguments = [typeof(Program).Assembly.Location, "--project-mcp"],
-                WorkingDirectory = cwd ?? checkout.Root,
+                WorkingDirectory = cwd ?? folder.Root,
                 EnvironmentVariables = new Dictionary<string, string?>
                 {
                     ["ATLAS_AGENT_URL"] = grant.AgentUrl, ["ATLAS_PROJECT_TOKEN"] = grant.Token,
@@ -78,7 +78,7 @@ public sealed class ProjectMcpTests
             await Call(a, "atlas_contribute", initial with { retryKey = "stale" }, expectError: true);
         }
 
-        using (var other = new TemporaryCheckout())
+        using (var other = new TemporaryFolder())
         await using (var misplaced = await Connect(other.Root))
         {
             await Call(misplaced, "atlas_context", new { }, expectError: true);
@@ -138,16 +138,13 @@ public sealed class ProjectMcpTests
             (await owner.PostAsJsonAsync(url + "/pause", new { paused = true }, ct)).EnsureSuccessStatusCode();
             await Call(c, "atlas_context", new { }, expectError: true);
         }
+        Assert.Empty(Directory.EnumerateFileSystemEntries(folder.Root));
     }
 
-    private sealed class TemporaryCheckout : IDisposable
+    private sealed class TemporaryFolder : IDisposable
     {
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "atlas-mcp-" + Guid.NewGuid());
-        public TemporaryCheckout()
-        {
-            Directory.CreateDirectory(Path.Combine(Root, ".git", "objects"));
-            File.WriteAllText(Path.Combine(Root, ".git", "HEAD"), "ref: refs/heads/main\n");
-        }
+        public TemporaryFolder() => Directory.CreateDirectory(Root);
         public void Dispose() => Directory.Delete(Root, true);
     }
 }

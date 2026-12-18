@@ -6,6 +6,7 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(AtlasStandalone)' == 'true'">
     <AssemblyName>Atlas</AssemblyName>
+    <DefineConstants>$(DefineConstants);ATLAS_PACKAGED</DefineConstants>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

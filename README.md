@@ -2,9 +2,11 @@
 
 ATLAS lets one coding session leave a lesson that a fresh session can find, check against today's source and improve. The working model does the reasoning. ATLAS stores evidence in a separate local Git repository and serves scoped reads and writes over MCP. Run ATLAS directly from a local MCP client or use the desktop app for Codex hooks and visual history. This is an experimental build. Usefulness across real tasks is still under evaluation.
 
+Open an existing local folder, even an empty one. ATLAS creates its own Git history in its data directory. Connecting a project leaves the folder untouched. Packaged builds include Git.
+
 ## Start with an AI client
 
-With Git and the [standalone executable](#install) on PATH, run this in a private terminal at the root of a trusted Git checkout.
+In a private terminal in your trusted project folder, run the [standalone executable](#install) by its full path or put its directory on PATH.
 
 ```sh
 Atlas init --write
@@ -20,7 +22,7 @@ In a second session ask about that failure in different words. Check whether the
 
 ## Try a handoff with the desktop app
 
-1. Install Git on PATH, launch ATLAS and choose **Add project**. Enter a trusted checkout outside the ATLAS data directory. Opt into writes to let Codex add expertise.
+1. Launch ATLAS and choose **Add project → Browse**. Select a trusted local folder and confirm the suggested name. In the browser UI, enter the full path. Opt into writes to let Codex add expertise.
 2. Follow [Codex Desktop setup](docs/project-continuity.md). Ask Codex to investigate a failing test. Inspect **Expertise** and **History** for a lesson, its conditions, and a way to check it.
 3. In a fresh thread, describe the problem differently. Look for the agent to test the earlier finding before applying it. If the code changes, a new lesson can correct the old one. Search can still find the correction using the original wording.
 4. In **History**, inspect an earlier revision. Pin it for a read-only Codex session or fork an independent expertise branch. The [optional source worktree](docs/worktrees.md) has separate access.
@@ -29,17 +31,17 @@ A **specialist** is a named collection of lessons. For example, Fluids and GPU C
 
 ## What travels with a clone
 
-The managed bare Git repository contains readable `specialists/<id>.json`, `lessons/<id>.json` and `checkpoint.json` files. Each substantive checkpoint advances one branch by one commit. The checkpoint records the observed source revision separately. An ATLAS pin refers to an **expertise commit**, which may describe a different code revision from your current checkout. Working tree cleanliness is unknown. Recheck conditions, source changes and missing evidence.
+The managed bare Git repository contains readable `specialists/<id>.json`, `lessons/<id>.json` and `checkpoint.json` files. Each substantive checkpoint advances one branch by one commit. If the selected folder is a Git checkout root, the checkpoint can also record its source revision. An ATLAS pin refers to an **expertise commit**, which may describe a different code revision from your current checkout. Working tree cleanliness is unknown. Recheck conditions, source changes and missing evidence.
 
-1. Copy the repository path under **Project settings**. For a full local copy with every branch, run `git clone --bare --no-local "<repository path>" my-expertise.git`.
-2. Choose **Add project** for a different checkout and supply the absolute path to your trusted copy. ATLAS copies local branches into an independent repository and issues a fresh token. A regular clone supplies its local branches only. Import requires a nonempty main branch.
+1. Copy the repository path under **Project settings**. For a full local copy with every branch, use a local Git CLI to run `git clone --bare --no-local "<repository path>" my-expertise.git`.
+2. Choose **Add project** for a different project folder and supply the absolute path to your trusted copy. ATLAS copies local branches into an independent repository and issues a fresh token. A regular clone supplies its local branches only. Import requires a nonempty main branch.
 3. Review the findings before reuse. The clone carries references to source files, not their contents. It does not establish a sync relationship. Use ATLAS for writes. Arbitrary edits and Git merges can invalidate lesson relationships.
 
 Credentials, host state, grant permissions and retry receipts stay outside history. The search index rebuilds from the pinned Git tree. Review all revisions before sharing. A correction leaves earlier text in Git. Removing a project deletes its managed data. Back it up first.
 
 ## Breaking change
 
-This preview replaces the previous tool names and agent routes. Restart MCP clients and update any custom instructions. It starts fresh under `<data parent>/expertise`. It does not open or migrate the old library, journals or credentials. Reconnect each checkout. There is no research worker, transcript store, model download or inference account in ATLAS. The host can spend tokens on tool calls, returned context and the optional follow-up.
+This preview replaces the previous tool names and agent routes. Restart MCP clients and update any custom instructions. It starts fresh under `<data parent>/expertise`. It does not open or migrate the old library, journals or credentials. Reconnect each project folder. There is no research worker, transcript store, model download or inference account in ATLAS. The host can spend tokens on tool calls, returned context and the optional follow-up.
 
 ## Install
 
@@ -49,9 +51,9 @@ Download a build from a successful [Standalone executable run](../../actions/wor
 | --- | --- |
 | `AtlasDesktop-win-x64` | Keep the extracted folder together and run `AtlasDesktop.exe`. |
 | `AtlasDesktop-linux-x64` | Run `tar -xzf AtlasDesktop-linux-x64.tar.gz` and then `./AtlasDesktop-linux-x64/AtlasDesktop`. |
-| `Atlas-win-x64` or `Atlas-linux-x64` | Run `Atlas.exe` or `chmod +x Atlas && ./Atlas`. This opens the same UI in your browser at http://127.0.0.1:5188. |
+| `Atlas-win-x64` or `Atlas-linux-x64` | Run `Atlas.exe` on Windows. On Linux, run `tar -xzf Atlas-linux-x64.tar.gz` then `./Atlas`. This opens the same UI in your browser at http://127.0.0.1:5188. |
 
-The desktop package includes Electron and the self-contained .NET service. The standalone package is one executable. Neither needs a database server, Node, or an installed .NET SDK. See [desktop and build instructions](docs/desktop.md) for dependencies and configuration.
+The desktop package includes Electron and the self-contained .NET service. Keep the standalone executable and its `atlas-git` folder together. Both packages run without a separate Git installation, database server, Node or .NET SDK. See [desktop and build instructions](docs/desktop.md) for dependencies and configuration.
 
 ## Evaluate
 

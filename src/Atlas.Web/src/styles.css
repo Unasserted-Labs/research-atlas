@@ -46,6 +46,10 @@ label :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
 input[type=checkbox] { flex-shrink: 0; width: 16px; height: 16px; margin: 2px 0; accent-color: var(--tint); }
 summary { color: var(--tint); font-size: 13px; border-radius: 4px; }
 details[open] summary { margin-bottom: 12px; }
+.folder-field { display: grid; gap: 6px; min-width: 0; }
+.folder-field > div { display: flex; gap: 8px; }
+.folder-field button { flex-shrink: 0; }
+.folder-field + small { display: block; margin-top: 6px; }
 .connect-form { max-width: 555px; }
 .connect-form p, .connection li, section p { color: var(--dim); }
 .connect-form h2 { margin-top: 8px; }

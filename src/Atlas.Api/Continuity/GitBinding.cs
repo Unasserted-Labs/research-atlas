@@ -2,7 +2,7 @@ namespace Atlas.Api.Continuity;
 
 public sealed record GitState(string? Branch, string? Revision, bool? Dirty);
 
-/// <summary>One owner-approved checkout, never every clone of a remote or every worktree of a repository.</summary>
+/// <summary>A binding covers the selected project folder. Only a checkout at that exact path supplies a source revision.</summary>
 public static class GitBinding
 {
     private static readonly char[] Separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
@@ -14,16 +14,45 @@ public static class GitBinding
 
     public static string ValidateRoot(string root)
     {
-        try
+        string path;
+        try { path = LocalPath(root); }
+        catch (Exception e) when (PathError(e))
         {
-            var path = LocalPath(root);
-            _ = Checkout(path);
-            return path;
+            throw AtlasProblem.Invalid("Choose an absolute local project folder outside .git, without parent traversal.");
+        }
+        if (Path.GetDirectoryName(path) == null)
+            throw AtlasProblem.Invalid("Choose a project folder inside the drive.");
+        try { CheckAncestors(path); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw AtlasProblem.Invalid("The selected project folder does not exist. Choose an existing folder.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw AtlasProblem.Invalid("ATLAS cannot access this project folder. Check its permissions.");
         }
         catch (Exception e) when (PathError(e))
         {
-            throw AtlasProblem.Invalid("Choose the absolute root of a local Git checkout or linked worktree without symbolic links.");
+            throw AtlasProblem.Invalid("Choose a folder with no symbolic links or junctions in its path.");
         }
+        try
+        {
+            // A missing marker is normal. Never follow a malformed worktree pointer as an ordinary folder.
+            if (HasGitMarker(path)) _ = ReadCheckout(path);
+        }
+        catch (Exception e) when (PathError(e))
+        {
+            throw AtlasProblem.Invalid("ATLAS could not verify this folder’s .git metadata. Check its permissions and worktree links.");
+        }
+        return path;
+    }
+
+    internal static void EnsureSeparateData(string root, string data)
+    {
+        static string Prefix(string path) => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+        if (Prefix(data).StartsWith(Prefix(root), StringComparison.OrdinalIgnoreCase) ||
+            Prefix(root).StartsWith(Prefix(data), StringComparison.OrdinalIgnoreCase))
+            throw AtlasProblem.Invalid("Keep the project folder and ATLAS data directory separate.");
     }
 
     // Only owner setup can import a local clone. Avoid repository discovery above the selected path.
@@ -33,7 +62,7 @@ public static class GitBinding
         {
             var path = LocalPath(input);
             CheckAncestors(path);
-            if (HasGitMarker(path)) _ = Checkout(path);
+            if (HasGitMarker(path)) _ = ReadCheckout(path);
             else
             {
                 _ = ReadSmall(Path.Join(path, "HEAD"));
@@ -47,7 +76,7 @@ public static class GitBinding
         }
     }
 
-    public static bool Contains(string root, string cwd)
+    public static bool Contains(string root, string cwd, IReadOnlySet<string>? registeredRoots = null)
     {
         try
         {
@@ -55,13 +84,15 @@ public static class GitBinding
             cwd = LocalPath(cwd);
             var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
             if (!cwd.Equals(root, Comparison) && !cwd.StartsWith(prefix, Comparison)) return false;
-            _ = Checkout(root);
+            CheckAncestors(root);
+            if (HasGitMarker(root)) _ = ReadCheckout(root);
             if (cwd.Equals(root, Comparison)) return true;
             var current = root;
             foreach (var part in cwd[prefix.Length..].Split(Separators))
             {
                 current = Path.Join(current, part);
-                if (!PlainDirectory(new DirectoryInfo(current)) || HasGitMarker(current)) return false;
+                if (registeredRoots?.Contains(current) == true ||
+                    !PlainDirectory(new DirectoryInfo(current)) || HasGitMarker(current)) return false;
             }
             return true;
         }
@@ -115,10 +146,16 @@ public static class GitBinding
             if (!PlainDirectory(dir)) throw new IOException();
     }
 
-    // Only standard Git layouts. A linked worktree must point back to this checkout.
     internal static (string Head, string Common, string Git) Checkout(string root)
     {
         CheckAncestors(root);
+        return ReadCheckout(root);
+    }
+
+    // Only standard Git layouts. A linked worktree must point back to this checkout.
+    // The caller must first check the path to root for links.
+    private static (string Head, string Common, string Git) ReadCheckout(string root)
+    {
         var marker = Path.Join(root, ".git");
         var git = marker;
         var common = marker;
@@ -171,7 +208,10 @@ public static class GitBinding
         string? branch = null, revision = null;
         try
         {
-            var (head, common, _) = Checkout(LocalPath(root));
+            var path = LocalPath(root);
+            CheckAncestors(path);
+            if (!HasGitMarker(path)) return Task.FromResult(new GitState(null, null, null));
+            var (head, common, _) = ReadCheckout(path);
             const string prefix = "ref: refs/heads/";
             if (head.StartsWith(prefix, StringComparison.Ordinal))
             {

@@ -6,11 +6,16 @@ public sealed class AtlasData : IDisposable
     private readonly FileStream lease;
     public string DataDirectory { get; }
 
-    public AtlasData(IConfiguration configuration)
+    internal static string Location(IConfiguration configuration)
     {
         var parent = configuration["Atlas:DataPath"]
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ATLAS");
-        DataDirectory = Path.GetFullPath(Path.Combine(parent, "expertise"));
+        return Path.GetFullPath(Path.Combine(parent, "expertise"));
+    }
+
+    public AtlasData(IConfiguration configuration)
+    {
+        DataDirectory = Location(configuration);
         Directory.CreateDirectory(DataDirectory);
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(DataDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

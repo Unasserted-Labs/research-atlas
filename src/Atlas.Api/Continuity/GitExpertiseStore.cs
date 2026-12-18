@@ -17,7 +17,7 @@ internal sealed class GitExpertiseStore(string path)
 
     private string Run(string? input, params string[] args)
     {
-        var start = new ProcessStartInfo("git")
+        var start = new ProcessStartInfo(GitRuntime.Executable)
         {
             WorkingDirectory = path, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -25,6 +25,7 @@ internal sealed class GitExpertiseStore(string path)
         };
         foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)
             || k.StartsWith("ATLAS_", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(key);
+        GitRuntime.Configure(start);
         start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         start.Environment["GIT_CONFIG_GLOBAL"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
@@ -53,7 +54,7 @@ internal sealed class GitExpertiseStore(string path)
                 throw AtlasProblem.Conflict($"Expertise Git {args[0]} failed. Check the local repository and refresh the checkpoint.");
             return output;
         }
-        catch (Win32Exception) { throw AtlasProblem.Invalid("Install Git and make it available on PATH for ATLAS."); }
+        catch (Win32Exception) { throw AtlasProblem.Invalid(GitRuntime.Unavailable); }
     }
 
     public void Initialize()
