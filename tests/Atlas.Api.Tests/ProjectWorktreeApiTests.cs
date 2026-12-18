@@ -39,11 +39,11 @@ public sealed partial class ProjectWorktreeTests
             File.CreateSymbolicLink(Path.Join(tests.FullName, "linked.case"), Path.Join(Source, "solver"));
             sources = [.. sources, "tests/linked.case"];
         }
-        var commit = await Post<CheckpointResult>(agent, api + "checkpoint", new CheckpointRequest("empty", "record",
+        var commit = await Post<CheckpointResult>(agent, api + "contribute", new CheckpointRequest("empty", "record",
             Changes: [new("Solver", "failure", "Uncapped credit inflated mass.", Basis: "3 became 5", Sources: sources)]));
         async Task<JsonElement> Read()
         {
-            var page = await Post<JsonElement>(agent, api + "read", new { specialist = "Solver", pin = commit.Head });
+            var page = await Post<JsonElement>(agent, api + "inspect", new { specialist = "Solver", pin = commit.Head });
             return Assert.Single(page.GetProperty("records").EnumerateArray());
         }
         var original = await Read();
@@ -78,7 +78,7 @@ public sealed partial class ProjectWorktreeTests
         var url = "/api/projects/" + first.Project.Id;
         await Post<Project>(owner, url + "/options", new { writable = true });
         using var main = Agent(first);
-        var commit = await Post<CheckpointResult>(main, api + "checkpoint", new CheckpointRequest("empty", "baseline",
+        var commit = await Post<CheckpointResult>(main, api + "contribute", new CheckpointRequest("empty", "baseline",
             Changes: [new("Solver", "measurement", "CPU baseline costs 8ms.", Basis: "Manual run")]));
         var pin = commit.Head;
         const string branch = "experiment";
@@ -91,28 +91,28 @@ public sealed partial class ProjectWorktreeTests
         Assert.Equal(sha, (await GitBinding.ReadAsync(Target, default)).Revision);
         var linked = "/api/projects/" + second.Project.Id;
         using var experiment = Agent(second);
-        var inherited = await Post<JsonElement>(experiment, api + "open", new { });
+        var inherited = await Post<JsonElement>(experiment, api + "context", new { });
         Assert.Equal(pin, inherited.GetProperty("head").GetString());
         Assert.Equal(branch, inherited.GetProperty("branch").GetString());
-        var baseline = await Post<JsonElement>(experiment, api + "read", new { specialist = "Solver" });
+        var baseline = await Post<JsonElement>(experiment, api + "inspect", new { specialist = "Solver" });
         Assert.Contains("CPU baseline", baseline.GetRawText());
         var change = new CheckpointRequest(pin, "second-run", Changes: [new("Solver", "discovery", "Simd version loses mass.", Basis: "Conservation regression.")]);
-        Assert.False((await experiment.PostAsJsonAsync(api + "checkpoint", change)).IsSuccessStatusCode);
+        Assert.False((await experiment.PostAsJsonAsync(api + "contribute", change)).IsSuccessStatusCode);
         await Post<Project>(owner, linked + "/options", new { writable = true, branch });
-        var next = await Post<CheckpointResult>(experiment, api + "checkpoint", change);
+        var next = await Post<CheckpointResult>(experiment, api + "contribute", change);
         Assert.NotEqual(pin, next.Head);
-        var mainOpen = await Post<JsonElement>(main, api + "open", new { });
+        var mainOpen = await Post<JsonElement>(main, api + "context", new { });
         Assert.Equal(pin, mainOpen.GetProperty("head").GetString());
-        var control = await Post<JsonElement>(main, api + "read", new { specialist = "Solver" });
+        var control = await Post<JsonElement>(main, api + "inspect", new { specialist = "Solver" });
         Assert.DoesNotContain("loses mass", control.GetRawText());
-        Assert.False((await main.PostAsJsonAsync(api + "read", new { pin = next.Head, specialist = "Solver" })).IsSuccessStatusCode);
+        Assert.False((await main.PostAsJsonAsync(api + "inspect", new { pin = next.Head, specialist = "Solver" })).IsSuccessStatusCode);
         var shared = await Post<JsonElement>(owner, url + "/read", new { pin = next.Head, specialist = "Solver" });
         Assert.Contains("loses mass", shared.GetRawText());
         (await owner.PostAsJsonAsync(linked + "/pause", new { paused = true })).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await experiment.PostAsJsonAsync(api + "open", new { })).StatusCode);
-        Assert.Equal(pin, (await Post<JsonElement>(main, api + "open", new { })).GetProperty("head").GetString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await experiment.PostAsJsonAsync(api + "context", new { })).StatusCode);
+        Assert.Equal(pin, (await Post<JsonElement>(main, api + "context", new { })).GetProperty("head").GetString());
         (await owner.PostAsJsonAsync(linked + "/delete", new { })).EnsureSuccessStatusCode();
         Assert.True(Directory.Exists(Target));
-        Assert.Equal(pin, (await Post<JsonElement>(main, api + "open", new { })).GetProperty("head").GetString());
+        Assert.Equal(pin, (await Post<JsonElement>(main, api + "context", new { })).GetProperty("head").GetString());
     }
 }

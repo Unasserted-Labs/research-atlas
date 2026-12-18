@@ -3,6 +3,11 @@ using Atlas.Api.Continuity;
 using Atlas.Api.Hosting;
 using Atlas.Api.Integrations;
 
+if (args is ["init" or "rotate" or "--local-mcp", ..])
+{
+    Environment.ExitCode = await Headless.RunAsync(args);
+    return;
+}
 if (args is ["--codex-hook"])
 {
     Environment.ExitCode = await CodexAdapter.RunAsync();
@@ -14,7 +19,7 @@ if (args is ["--project-mcp"])
     return;
 }
 var launch = LocalLaunchOptions.Parse(args);
-if (launch.ShowHelp) { Console.WriteLine(LocalAppHost.Help); return; }
+if (launch.ShowHelp) { Console.WriteLine(LocalAppHost.Help); Console.WriteLine(Headless.Help); return; }
 var builder = WebApplication.CreateBuilder(launch.FrameworkArguments);
 builder.ConfigureLocalHost(launch);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 512 * 1024);

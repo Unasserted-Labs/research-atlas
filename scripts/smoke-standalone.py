@@ -60,10 +60,17 @@ def stop(process):
 
 
 @contextmanager
-def mcp(executable, environment, grant, output):
+def mcp(executable, environment, grant, output, local=False):
     """Talk to the packaged project MCP server from the matching source checkout."""
-    environment = {**environment, "ATLAS_AGENT_URL": grant["agentUrl"], "ATLAS_PROJECT_TOKEN": grant["token"]}
-    process = subprocess.Popen([str(executable), "--project-mcp"], env=environment, cwd=grant["project"]["root"],
+    if local:
+        assert Path(grant["command"]).resolve() == executable.resolve()
+        assert grant["args"][0] == "--local-mcp"
+        command, cwd = [grant["command"], *grant["args"]], grant["cwd"]
+        environment = {**environment, **grant["env"]}
+    else:
+        command, cwd = [str(executable), "--project-mcp"], grant["project"]["root"]
+        environment = {**environment, "ATLAS_AGENT_URL": grant["agentUrl"], "ATLAS_PROJECT_TOKEN": grant["token"]}
+    process = subprocess.Popen(command, env=environment, cwd=cwd,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=output,
                                text=True, encoding="utf-8", bufsize=1)
     lines = queue.Queue()
@@ -101,7 +108,7 @@ def mcp(executable, environment, grant, output):
         assert initialized["serverInfo"]["name"] == "atlas-project"
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         names = {tool["name"] for tool in call(2, "tools/list", {})["tools"]}
-        assert names == {"atlas_open", "atlas_find", "atlas_read", "atlas_checkpoint", "atlas_history"}
+        assert names == {"atlas_context", "atlas_search", "atlas_inspect", "atlas_contribute", "atlas_history"}
         identifier = 2
 
         def tool(name, denied=False, **arguments):
@@ -219,20 +226,20 @@ def main():
                         "basis": "Transferring 5 from 3 left 0 and credited 5.", "appliesWhen": "Demand exceeds supply",
                         "check": "Assert total after transfer is 3."}])
                     with mcp(executable, environment, setup, output) as tool:
-                        assert not tool("atlas_open")["writable"]
-                        tool("atlas_checkpoint", denied=True, **failure)
+                        assert not tool("atlas_context")["writable"]
+                        tool("atlas_contribute", denied=True, **failure)
                         request(base, owner + "/options", data={"writable": True})
-                        first = tool("atlas_checkpoint", **failure)["head"]
-                        item, = tool("atlas_find", query="uncapped")["records"]
-                        assert tool("atlas_read", id=item["id"])["records"][0]["check"] == failure["changes"][0]["check"]
+                        first = tool("atlas_contribute", **failure)["head"]
+                        item, = tool("atlas_search", query="uncapped")["records"]
+                        assert tool("atlas_inspect", id=item["id"])["records"][0]["check"] == failure["changes"][0]["check"]
                         correction = dict(expectedHead=first, retryKey="revision", changes=[{
                             "specialist": "Fluids", "kind": "correction", "text": "Cap the shared transfer.",
                             "supersedes": item["id"], "basis": "This case now totals 3."}])
-                        second = tool("atlas_checkpoint", **correction)["head"]
+                        second = tool("atlas_contribute", **correction)["head"]
                         assert second != first
-                        assert tool("atlas_find", query="uncapped")["records"][0]["kind"] == "correction"
-                        assert not tool("atlas_find", query="typography")["records"]
-                        assert tool("atlas_read", specialist="Fluids", pin=first)["records"][0]["kind"] == "failure"
+                        assert tool("atlas_search", query="uncapped")["records"][0]["kind"] == "correction"
+                        assert not tool("atlas_search", query="typography")["records"]
+                        assert tool("atlas_inspect", specialist="Fluids", pin=first)["records"][0]["kind"] == "failure"
                     expertise = Path(json.loads(request(base, owner + "/open", data={})[0])["repositoryPath"])
                     assert expertise.is_relative_to(data_dir / "expertise")
                     assert git(expertise, "rev-parse", "main") == second
@@ -245,11 +252,11 @@ def main():
                 try:
                     wait_ready(process, base)
                     with mcp(executable, environment, setup, output) as tool:
-                        assert tool("atlas_checkpoint", **correction)["head"] == second
-                        assert tool("atlas_open")["head"] == second
+                        assert tool("atlas_contribute", **correction)["head"] == second
+                        assert tool("atlas_context")["head"] == second
                         assert first in json.dumps(tool("atlas_history"))
                         request(base, owner + "/rotate", data={})
-                        tool("atlas_open", denied=True)
+                        tool("atlas_context", denied=True)
                     assert original.read_bytes() == b"untouched"
                     assert old_registry.read_text() == "invalid legacy data must stay untouched"
                     assert git(root, "rev-parse", "HEAD") == revision
@@ -263,6 +270,16 @@ def main():
                             assert e.code == 404
                 finally:
                     stop(process)
+            # Exercise the generated direct configuration with both listeners stopped.
+            local = json.loads(subprocess.check_output(
+                [str(executable), "init", "--from", str(expertise), "--data-dir", str(directory / "direct")],
+                cwd=root, env=environment, timeout=30))
+            with log.open("ab") as output, mcp(executable, environment, local, output, local=True) as tool:
+                brief = tool("atlas_context", task="How do we avoid uncapped demand?", budget=256)
+                assert brief["head"] == second and not brief["writable"]
+                assert brief["records"][0]["kind"] == "correction"
+                tool("atlas_contribute", denied=True, **correction)
+            assert git(root, "status", "--porcelain") == before
         except BaseException:
             if log.exists():
                 print(log.read_text(encoding="utf-8", errors="replace")[-12000:])

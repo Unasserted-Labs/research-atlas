@@ -65,31 +65,31 @@ public sealed partial class ProjectContinuityTests : IDisposable
         Assert.NotNull(session.Handle);
         var request = new CheckpointRequest("empty", "test-a", Handle: session.Handle,
             Changes: [new("Fluids", "failure", "Uncapped transfers created mass.", Basis: "3 units became 5.")]);
-        using var result = await first.PostAsJsonAsync(Route + "checkpoint", request);
+        using var result = await first.PostAsJsonAsync(Route + "contribute", request);
         result.EnsureSuccessStatusCode();
         var pin = (await result.Content.ReadFromJsonAsync<CheckpointResult>())!.Head;
-        using var lookup = await other.PostAsJsonAsync(Route + "find", new { query = "uncapped" });
+        using var lookup = await other.PostAsJsonAsync(Route + "search", new { query = "uncapped" });
         lookup.EnsureSuccessStatusCode();
         Assert.Empty((await lookup.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("records").EnumerateArray());
-        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsJsonAsync(Route + "read", new { pin })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsJsonAsync(Route + "inspect", new { pin })).StatusCode);
 
         using var rotate = await owner.PostAsJsonAsync(path + "/rotate", new { });
         rotate.EnsureSuccessStatusCode();
         var grant = (await rotate.Content.ReadFromJsonAsync<ProjectSetup>())!;
         Assert.NotEqual(grant.Token, a.Token);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await first.PostAsJsonAsync(Route + "open", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await first.PostAsJsonAsync(Route + "context", new { })).StatusCode);
         using var next = Adapter(grant);
-        Assert.Equal(HttpStatusCode.BadRequest, (await next.PostAsJsonAsync(Route + "open", new { session.Handle })).StatusCode);
-        (await next.PostAsJsonAsync(Route + "open", new { })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await next.PostAsJsonAsync(Route + "context", new { session.Handle })).StatusCode);
+        (await next.PostAsJsonAsync(Route + "context", new { })).EnsureSuccessStatusCode();
         (await owner.PostAsJsonAsync(path + "/pause", new { paused = true })).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await next.PostAsJsonAsync(Route + "open", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await next.PostAsJsonAsync(Route + "context", new { })).StatusCode);
         (await owner.PostAsJsonAsync(path + "/pause", new { paused = false })).EnsureSuccessStatusCode();
-        (await next.PostAsJsonAsync(Route + "open", new { })).EnsureSuccessStatusCode();
+        (await next.PostAsJsonAsync(Route + "context", new { })).EnsureSuccessStatusCode();
         (await owner.PostAsJsonAsync(path + "/delete", new { })).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await next.PostAsJsonAsync(Route + "open", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await next.PostAsJsonAsync(Route + "context", new { })).StatusCode);
         Assert.False(Directory.Exists(Path.Combine(Data, "expertise", "projects", a.Project.Id)));
         Assert.True(Directory.Exists(a.Project.Root));
-        (await other.PostAsJsonAsync(Route + "open", new { })).EnsureSuccessStatusCode();
+        (await other.PostAsJsonAsync(Route + "context", new { })).EnsureSuccessStatusCode();
     }
 
     [Fact]
@@ -101,10 +101,10 @@ public sealed partial class ProjectContinuityTests : IDisposable
         using var agent = Adapter(setup);
         using var unauthenticated = new HttpClient(new HttpClientHandler { UseProxy = false })
             { BaseAddress = new Uri(setup.AgentUrl) };
-        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthenticated.PostAsJsonAsync(Route + "open", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthenticated.PostAsJsonAsync(Route + "context", new { })).StatusCode);
         Assert.False((await agent.GetAsync("/api/projects")).IsSuccessStatusCode);
         agent.DefaultRequestHeaders.Add("Origin", "https://example.org");
-        Assert.Equal(HttpStatusCode.Forbidden, (await agent.PostAsJsonAsync(Route + "open", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await agent.PostAsJsonAsync(Route + "context", new { })).StatusCode);
         owner.DefaultRequestHeaders.Authorization = new("Bearer", setup.Token);
         Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync("/api/projects")).StatusCode);
         owner.DefaultRequestHeaders.Authorization = null;

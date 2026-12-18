@@ -19,14 +19,14 @@ public sealed partial class ProjectContinuityTests
         var head = "empty";
         async Task<string> Save(string key, KnowledgeChange change)
         {
-            using var response = await client.PostAsJsonAsync("/agent/v1/project/checkpoint",
+            using var response = await client.PostAsJsonAsync("/agent/v1/project/contribute",
                 new CheckpointRequest(head, key, Changes: [change]));
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             return head = (await response.Content.ReadFromJsonAsync<CheckpointResult>())!.Head;
         }
         async Task<JsonElement[]> Find(string query = "zebracloud", string? pin = null, bool includeHistory = false)
         {
-            using var response = await client.PostAsJsonAsync("/agent/v1/project/find", new { query, pin, includeHistory });
+            using var response = await client.PostAsJsonAsync("/agent/v1/project/search", new { query, pin, includeHistory });
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             var result = await response.Content.ReadFromJsonAsync<JsonElement>();
             return result.GetProperty("records").EnumerateArray().ToArray();

@@ -67,7 +67,7 @@ def message(text):
 def handle(request):
     instructions = " ".join(c["text"] for m in request["input"] if m.get("role") == "developer"
                             for c in m["content"] if "ATLAS handle" in c.get("text", ""))
-    assert "atlas_open" in instructions and FIRST not in instructions and ANSWER not in instructions
+    assert "atlas_context" in instructions and FIRST not in instructions and ANSWER not in instructions
     return re.findall(r'ATLAS handle "([0-9a-f]{32})"', instructions)[-1]
 
 
@@ -94,28 +94,28 @@ def session_steps():
         if len(handles) == 2:
             visible = json.dumps(request["input"])
             assert NEXT in visible and "indigo" not in visible and ANSWER not in visible
-        return call(request, "atlas_open", handle=handles[-1])
+        return call(request, "atlas_context", task="editor navigation", handle=handles[-1])
 
     def checkpoint(request):
-        assert "empty" in result(request, "atlas_open")
-        return call(request, "atlas_checkpoint", handle=handles[-1], expectedHead="empty", retryKey="fixture-editor",
+        assert "empty" in result(request, "atlas_context")
+        return call(request, "atlas_contribute", handle=handles[-1], expectedHead="empty", retryKey="fixture-editor",
                     changes=[{"specialist": "Editor", "kind": "decision", "text": FIRST, "basis": "User correction"}])
 
     def saved(request):
-        assert "head" in result(request, "atlas_checkpoint")
+        assert "head" in result(request, "atlas_contribute")
         return message(ANSWER)
 
     def verify(request):
-        brief = result(request, "atlas_open")
+        brief = result(request, "atlas_context")
         assert "Editor" in brief
-        return call(request, "atlas_find", handle=handles[-1], query="navigation")
+        return call(request, "atlas_search", handle=handles[-1], query="navigation")
 
     def inspect(request):
-        assert "indigo" in result(request, "atlas_find")
-        return call(request, "atlas_read", handle=handles[-1], specialist="Editor")
+        assert "indigo" in result(request, "atlas_search")
+        return call(request, "atlas_inspect", handle=handles[-1], specialist="Editor")
 
     def complete(request):
-        assert "User correction" in result(request, "atlas_read")
+        assert "User correction" in result(request, "atlas_inspect")
         return message("Use indigo tabs.")
 
     return iter([open_brief, checkpoint, saved, open_brief, verify, inspect, complete])

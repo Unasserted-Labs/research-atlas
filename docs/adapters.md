@@ -27,7 +27,7 @@ The hook adapter discards prompt and response text. Session state contains opaqu
 
 ## Handling responses
 
-A reply can carry a 32-character lowercase hexadecimal `handle`, `open`, `writable` and `continue`. If the handle is absent or invalid, emit the client's empty response. Only combine validated handles with fixed, adapter-owned guidance. Forward the handle to `atlas_open` and `atlas_checkpoint`. Explicit pins, permission changes and credential rotation can invalidate handles. Start a fresh thread to obtain a new one.
+A reply can carry a 32-character lowercase hexadecimal `handle`, `open`, `writable` and `continue`. If the handle is absent or invalid, emit the client's empty response. Only combine validated handles with fixed, adapter-owned guidance. Forward the handle to `atlas_context` and `atlas_contribute`. Explicit pins, permission changes and credential rotation can invalidate handles. Start a fresh thread to obtain a new one.
 
 For Codex Desktop, startup and prompt guidance uses `hookSpecificOutput.additionalContext`. The adapter uses a synchronous Stop continuation only when the server requests one and `stop_hook_active` is explicitly false. The server requires owner opt-in, write access, an unpinned binding, a successful correlated open and an uncovered edit. Only a successful checkpoint or explicit no-change receipt covers outstanding edits. Repeating a receipt cannot clear newer edits. Stop state is persisted before responding. A continuation can consume model usage. The model may still skip a tool or decline the request.
 

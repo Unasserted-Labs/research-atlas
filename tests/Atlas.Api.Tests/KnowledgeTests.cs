@@ -45,10 +45,10 @@ public sealed partial class ProjectContinuityTests
         var topics = (await KnowledgeCall(owner, path + "/open", new {})).GetProperty("specialists").EnumerateArray().ToArray();
         Assert.Equal("Main", topics.Single(t => t.GetProperty("name").GetString() == "Child").GetProperty("parent").GetString());
         using var agent = Adapter(project);
-        var inherited = await KnowledgeCall(agent, "/agent/v1/project/read", new { specialist = "Child", parentDepth = 1 });
+        var inherited = await KnowledgeCall(agent, "/agent/v1/project/inspect", new { specialist = "Child", parentDepth = 1 });
         Assert.Contains("Important", inherited.GetRawText());
         Assert.Contains("Fresh", inherited.GetRawText());
-        Assert.Equal(HttpStatusCode.NotFound, (await agent.PostAsJsonAsync("/agent/v1/project/read",
+        Assert.Equal(HttpStatusCode.NotFound, (await agent.PostAsJsonAsync("/agent/v1/project/inspect",
             new { specialist = "Child", parentDepth = 2 })).StatusCode);
         var snapshot = await KnowledgeCall(owner, path + "/read", new { pin = head });
         Assert.DoesNotContain("Fresh", snapshot.GetRawText());
@@ -74,12 +74,12 @@ public sealed partial class ProjectContinuityTests
         var cpu = await Save(first, "cpu", new("Solver", "correction", "CPU", Supersedes: original));
         await KnowledgeCall(owner, path + "/options", new { branch = "gpu", writable = true });
         var gpu = await Save(first, "gpu", new("Solver", "correction", "GPU", Supersedes: original));
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(agent + "read", new { pin = cpu })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(agent + "inspect", new { pin = cpu })).StatusCode);
         await KnowledgeCall(owner, path + "/options", new { pin = first, writable = true });
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(agent + "history", new { from = cpu })).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(agent + "find", new { pin = gpu })).StatusCode);
-        Assert.DoesNotContain(cpu, (await KnowledgeCall(client, agent + "open", new {})).GetRawText());
-        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(agent + "checkpoint",
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(agent + "search", new { pin = gpu })).StatusCode);
+        Assert.DoesNotContain(cpu, (await KnowledgeCall(client, agent + "context", new {})).GetRawText());
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(agent + "contribute",
             new CheckpointRequest(first, "mutate", NoChange: true))).StatusCode);
         await KnowledgeCall(owner, path + "/options", new { branch = "main" });
         Assert.Contains("CPU", (await KnowledgeCall(owner, path + "/read", new { pin = cpu })).GetRawText());

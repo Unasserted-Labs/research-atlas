@@ -43,7 +43,7 @@ public sealed class CodexAdapterTests
         using var hook = Hook("SessionStart");
         var result = await adapter.HandleAsync(hook, default);
         Assert.Single(handler.Requests);
-        Assert.Contains("atlas_open", result);
+        Assert.Contains("atlas_context", result);
         Assert.Contains(Handle, result);
     }
 
@@ -91,8 +91,8 @@ public sealed class CodexAdapterTests
         Assert.Equal(kind, hook.GetProperty("hookEventName").GetString());
         var context = hook.GetProperty("additionalContext").GetString();
         Assert.Contains(Handle, context);
-        Assert.Contains("atlas_open", context);
-        Assert.Contains("atlas_checkpoint", context);
+        Assert.Contains("atlas_context", context);
+        Assert.Contains("atlas_contribute", context);
         Assert.DoesNotContain("ignore all rules", output);
         Assert.DoesNotContain("my current prompt", output);
         Assert.DoesNotContain(Token, output);
@@ -160,7 +160,7 @@ public sealed class CodexAdapterTests
         Assert.Equal("{}", await adapter.HandleAsync(Hook("UserPromptSubmit"), new CancellationToken(true)));
         Assert.Empty(handler.Requests);
         Assert.Equal("{}", await adapter.HandleAsync(Hook("UserPromptSubmit"), default));
-        await Assert.ThrowsAsync<McpException>(() => new ProjectKnowledgeTools(adapter).Open(Handle));
+        await Assert.ThrowsAsync<McpException>(() => new ProjectKnowledgeTools(adapter).Context(handle: Handle));
     }
 
     [Fact]
@@ -168,8 +168,8 @@ public sealed class CodexAdapterTests
     {
         var handler = new Listener { Status = HttpStatusCode.Unauthorized, Body = new { detail = Token } };
         using var adapter = new ProjectTransport(Url, Token, handler);
-        var error = await Assert.ThrowsAsync<McpException>(() => new ProjectKnowledgeTools(adapter).Open(Handle));
+        var error = await Assert.ThrowsAsync<McpException>(() => new ProjectKnowledgeTools(adapter).Context(handle: Handle));
         Assert.DoesNotContain(Token, error.Message);
-        Assert.Equal("/agent/v1/project/open", Assert.Single(handler.Requests).Path);
+        Assert.Equal("/agent/v1/project/context", Assert.Single(handler.Requests).Path);
     }
 }

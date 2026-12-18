@@ -68,37 +68,39 @@ public sealed class ProjectMcpTests
         await using (var a = await Connect())
         {
             var names = (await a.ListToolsAsync(cancellationToken: ct)).Select(x => x.Name).Order().ToArray();
-            Assert.Equal(["atlas_checkpoint", "atlas_find", "atlas_history", "atlas_open", "atlas_read"], names);
-            Assert.False((await Call(a, "atlas_open", new { })).GetProperty("writable").GetBoolean());
-            await Call(a, "atlas_checkpoint", initial, expectError: true);
+            Assert.Equal(["atlas_context", "atlas_contribute", "atlas_history", "atlas_inspect", "atlas_search"], names);
+            Assert.False((await Call(a, "atlas_context", new { })).GetProperty("writable").GetBoolean());
+            await Call(a, "atlas_contribute", initial, expectError: true);
             await Configure(new { writable = true });
-            pin = (await Call(a, "atlas_checkpoint", initial)).GetProperty("head").GetString()!;
+            pin = (await Call(a, "atlas_contribute", initial)).GetProperty("head").GetString()!;
             Assert.Matches("^[0-9a-f]{40}$", pin);
-            Assert.Equal(pin, (await Call(a, "atlas_checkpoint", initial)).GetProperty("head").GetString());
-            await Call(a, "atlas_checkpoint", initial with { retryKey = "stale" }, expectError: true);
+            Assert.Equal(pin, (await Call(a, "atlas_contribute", initial)).GetProperty("head").GetString());
+            await Call(a, "atlas_contribute", initial with { retryKey = "stale" }, expectError: true);
         }
 
         using (var other = new TemporaryCheckout())
         await using (var misplaced = await Connect(other.Root))
         {
-            await Call(misplaced, "atlas_open", new { }, expectError: true);
-            await Call(misplaced, "atlas_checkpoint", initial with { expectedHead = pin, retryKey = "wrong-place" }, expectError: true);
+            await Call(misplaced, "atlas_context", new { }, expectError: true);
+            await Call(misplaced, "atlas_contribute", initial with { expectedHead = pin, retryKey = "wrong-place" }, expectError: true);
         }
 
         string head;
         await using (var b = await Connect())
         {
-            var brief = await Call(b, "atlas_open", new { });
+            var brief = await Call(b, "atlas_context", new { task = "How do we fix overdraft?", budget = 256 });
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(brief.GetRawText()), 1, 768);
+            await Call(b, "atlas_context", new { budget = -100 }, expectError: true);
             Assert.Equal(pin, brief.GetProperty("head").GetString());
             Assert.Contains("Fluids", brief.GetRawText());
-            var found = await Call(b, "atlas_find", new { query = "water", kind = "failure" });
+            var found = await Call(b, "atlas_search", new { query = "water", kind = "failure" });
             var id = Assert.Single(found.GetProperty("records").EnumerateArray()).GetProperty("id").GetString();
-            var record = await Call(b, "atlas_read", new { pin, id });
+            var record = await Call(b, "atlas_inspect", new { pin, id });
             var prior = Assert.Single(record.GetProperty("records").EnumerateArray());
             Assert.Equal(first, prior.GetProperty("text").GetString());
             Assert.Equal(when, prior.GetProperty("appliesWhen").GetString());
             Assert.Equal(check, prior.GetProperty("check").GetString());
-            var unrelated = await Call(b, "atlas_find", new { query = "footer" });
+            var unrelated = await Call(b, "atlas_search", new { query = "footer" });
             Assert.Empty(unrelated.GetProperty("records").EnumerateArray());
             var correction = new
             {
@@ -106,9 +108,9 @@ public sealed class ProjectMcpTests
                 changes = new[] { new { specialist = "Fluids", kind = "correction", text = second,
                     basis = "step(3, 5) produced (0, 3).", check, supersedes = id, limitations = "GPU untested" } }
             };
-            head = (await Call(b, "atlas_checkpoint", correction)).GetProperty("head").GetString()!;
+            head = (await Call(b, "atlas_contribute", correction)).GetProperty("head").GetString()!;
             Assert.NotEqual(pin, head);
-            Assert.Equal(head, (await Call(b, "atlas_checkpoint", new
+            Assert.Equal(head, (await Call(b, "atlas_contribute", new
             {
                 expectedHead = head, retryKey = "skip", noChange = true
             })).GetProperty("head").GetString());
@@ -116,25 +118,25 @@ public sealed class ProjectMcpTests
 
         await using (var c = await Connect())
         {
-            var records = await Call(c, "atlas_read", new { specialist = "Fluids" });
+            var records = await Call(c, "atlas_inspect", new { specialist = "Fluids" });
             var active = Assert.Single(records.GetProperty("records").EnumerateArray());
             Assert.Equal(second, active.GetProperty("text").GetString());
             Assert.Equal("GPU untested", active.GetProperty("limitations").GetString());
-            var found = await Call(c, "atlas_find", new { query = "overdraft" });
+            var found = await Call(c, "atlas_search", new { query = "overdraft" });
             Assert.Equal(second, Assert.Single(found.GetProperty("records").EnumerateArray()).GetProperty("text").GetString());
             var history = await Call(c, "atlas_history", new { from = pin, to = head });
             Assert.NotEmpty(history.GetProperty("changes").EnumerateArray());
             await Configure(new { pin, writable = false });
-            var historical = await Call(c, "atlas_read", new { specialist = "Fluids" });
+            var historical = await Call(c, "atlas_inspect", new { specialist = "Fluids" });
             Assert.Contains(first, historical.GetRawText());
             Assert.DoesNotContain(second, historical.GetRawText());
-            var search = await Call(c, "atlas_find", new { query = "clamped" });
+            var search = await Call(c, "atlas_search", new { query = "clamped" });
             Assert.Empty(search.GetProperty("records").EnumerateArray());
             await Call(c, "atlas_history", new { from = head }, expectError: true);
-            await Call(c, "atlas_read", new { pin = head, specialist = "Fluids" }, expectError: true);
-            await Call(c, "atlas_checkpoint", initial with { expectedHead = head, retryKey = "pinned" }, expectError: true);
+            await Call(c, "atlas_inspect", new { pin = head, specialist = "Fluids" }, expectError: true);
+            await Call(c, "atlas_contribute", initial with { expectedHead = head, retryKey = "pinned" }, expectError: true);
             (await owner.PostAsJsonAsync(url + "/pause", new { paused = true }, ct)).EnsureSuccessStatusCode();
-            await Call(c, "atlas_open", new { }, expectError: true);
+            await Call(c, "atlas_context", new { }, expectError: true);
         }
     }
 

@@ -48,6 +48,7 @@ internal sealed partial class KnowledgeRepository
         catch (IOException) { throw AtlasProblem.Conflict("Publication in progress. Retry with the same key."); }
     }
 
+    public void Initialize() => gitStore.Initialize();
     public Dictionary<string,string> Branches() => gitStore.Branches();
     public string Head(string branch) => Branches().GetValueOrDefault(branch) ?? throw AtlasProblem.NotFound("Branch");
 
@@ -158,10 +159,10 @@ internal sealed partial class KnowledgeRepository
                 throw AtlasProblem.Invalid("Invalid lesson reference.");
         }
         var visitedLessons = new HashSet<string>();
-        var corrected = new HashSet<string>();
+        var replacements = new Dictionary<string,string>();
         foreach (var lesson in snapshot.Lessons.Values)
         {
-            if (lesson.Supersedes != null && !corrected.Add(lesson.Supersedes))
+            if (lesson.Supersedes != null && !replacements.TryAdd(lesson.Supersedes, lesson.Id))
                 throw AtlasProblem.Invalid("Conflicting corrections.");
             var path = new HashSet<string>();
             for (var current = lesson.Id; current != null && !visitedLessons.Contains(current); current = snapshot.Lessons[current].Supersedes)
@@ -169,6 +170,19 @@ internal sealed partial class KnowledgeRepository
                     throw AtlasProblem.Invalid("Missing or cyclic correction.");
             visitedLessons.UnionWith(path);
         }
+
+        // Reachability alone doesn't ensure every linked view follows the same correction.
+        // Reject incomplete imports before a stale lesson can appear active in one domain.
+        var linked = new HashSet<string>();
+        foreach (var topic in topics.Values)
+        {
+            var ids = topic.Records.ToHashSet();
+            if (ids.Any(id => replacements.TryGetValue(id, out var next) && !ids.Contains(next)))
+                throw AtlasProblem.Invalid("A shared lesson is missing its correction.");
+            linked.UnionWith(ids);
+        }
+        if (linked.Count != snapshot.Lessons.Count)
+            throw AtlasProblem.Invalid("Every lesson must belong to a specialist.");
     }
 
     private static string[] References(string[]? terms, int max, int length)

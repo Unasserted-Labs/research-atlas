@@ -35,20 +35,20 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
     await button('Reload').click();
     await expect(metric('Hint issued')).not.toHaveText('Not observed');
     await expect(metric('Brief requested')).toHaveText('Not observed');
-    const brief = await call('open', {handle});
+    const brief = await call('context', {handle});
     expect(brief.ok()).toBeTruthy();
     await button('Reload').click();
     await expect(metric('Brief requested')).not.toHaveText('Not observed');
     await expect(metric('Checkpoint')).toHaveText('Not observed');
     const {head} = await brief.json();
-    const result = await call('checkpoint', {handle, expectedHead: head, retryKey: 'trial',
+    const result = await call('contribute', {handle, expectedHead: head, retryKey: 'trial',
       changes: [{specialist:'Rendering', kind:'procedure', text:'Compare the frame times.'}]});
     expect(result.ok()).toBeTruthy();
     await button('Reload').click();
     await expect(metric('Checkpoint')).not.toHaveText('Not observed');
     await button('Pause access').click();
     await expect(button('Resume access')).toBeVisible();
-    expect((await call('open', {})).status()).toBe(401);
+    expect((await call('context', {})).status()).toBe(401);
     await page.reload();
     await page.getByRole('button', {name: /^Simulation/}).click();
     await expect(button('Resume access')).toBeVisible();
@@ -61,7 +61,7 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
     await button('Replace token').click();
     await expect(page.getByLabel('ATLAS_PROJECT_TOKEN')).toBeVisible();
     expect(await page.getByLabel('ATLAS_PROJECT_TOKEN').inputValue()).not.toBe(token);
-    expect((await call('open', {})).status()).toBe(401);
+    expect((await call('context', {})).status()).toBe(401);
     await button('I’ve saved the token').click();
     await button('Project settings').click();
     await button('Delete project').click();

@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify the Desktop pilot fixtures
         run: |
+          python3 scripts/test-pilot.py
           for phase in capture seeded; do
             folder="$RUNNER_TEMP/pilot-$phase"
             args=()

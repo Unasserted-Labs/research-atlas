@@ -5,13 +5,14 @@ namespace Atlas.Api.Continuity;
 
 public sealed record KnowledgeQuery(string? Handle = null, string? Pin = null, int Offset = 0, int Limit = 12,
     string? Id = null, string? Query = null, string? Specialist = null, string? Kind = null,
-    string? Source = null, bool IncludeHistory = false, string? From = null, string? To = null, int ParentDepth = 0);
+    string? Source = null, bool IncludeHistory = false, string? From = null, string? To = null, int ParentDepth = 0,
+    string? Task = null, int Budget = 1500, int Part = 0);
 
 internal sealed partial class KnowledgeRepository
 {
     // One disposable projection per repository. A pin change rebuilds from that exact manifest.
     private sealed record View(string Head, Checkpoint Info, KnowledgeTopic[] Directory, KnowledgeRecord[] Records,
-        Dictionary<string,string> Search, Dictionary<string,string> Topics);
+        KeywordIndex Keywords);
     private View? cached;
     private View Index(string head)
     {
@@ -35,37 +36,14 @@ internal sealed partial class KnowledgeRepository
                 records.Add(item with { Active = !replaced.Contains(item.Id) });
             }
         }
-        return cached = new(head, snapshot.Info, [..directory], records.AsEnumerable().Reverse().OrderByDescending(r => r.Created).ToArray(), search, metadata);
+        return cached = new(head, snapshot.Info, [..directory], records.AsEnumerable().Reverse().OrderByDescending(r => r.Created).ToArray(), new(search, metadata));
     }
     public string? Revision(string head) => At(head).Info.Git.Revision;
 
-    public object Open(string head, Project p, GitState git, KnowledgeQuery q, object? health, bool owner)
+    public object Open(string head, Project p, GitState git, object health)
     {
         var index = Index(head);
-        var page = index.Directory.Skip(q.Offset).Take(q.Limit).ToArray();
         var writable = p.Writable && p.Pin == null && head == Head(p.Branch);
-        var checkpoint = index.Info;
-        if (!owner)
-        {
-            // A small directory and handoff, independent of prompt matching. Keep large arrays and
-            // revision metadata behind explicit reads. Always include at least one topic per page.
-            var topics = new List<object>();
-            var bytes = 0;
-            foreach (var topic in page)
-            {
-                var entry = new { topic.Name, topic.Parent, topic.Count, Description = LibraryText.Clip(topic.Description, 80) };
-                bytes += Encoding.UTF8.GetByteCount(LibraryText.Encode(entry));
-                if (bytes > 700 && topics.Count > 0) break;
-                topics.Add(entry);
-            }
-            return new { Head = head, p.Branch, Writable = writable, Git = git, CheckpointRevision = checkpoint.Git.Revision,
-                Summary = LibraryText.Clip(checkpoint.Summary, 140), Specialists = topics,
-                Recent = index.Records.Where(r => r.Active).DistinctBy(r => r.Id).Take(q.Offset == 0 ? 3 : 0)
-                    .Select(r => new { r.Id, r.Specialist, r.Kind, Text = LibraryText.Clip(r.Text, 160) }),
-                NextOffset = Next(q.Offset, topics.Count, index.Directory.Length) };
-        }
-        // Keep the owner tree connected even when a parent and its child straddle an MCP page.
-        // The agent directory above is still budgeted. Full records only travel on demand.
         var outline = index.Directory.Select(t => new { t.Id, t.Name, t.Parent, t.Count, t.Description });
         return new { Head = head, p.Branch, Writable = writable, Git = git, Health = health, RepositoryPath,
             Branches = Branches(), Specialists = outline };
@@ -73,22 +51,25 @@ internal sealed partial class KnowledgeRepository
 
     private static int? Next(int offset, int count, int total) => (long)offset + count < total ? offset + count : null;
 
-    public object Search(string head, KnowledgeQuery q, bool expand, string? root = null, string? sourceRevision = null)
+    private sealed record Hit(KnowledgeRecord Record, double Score, string Reason);
+
+    private static Hit[] Rank(View index, ref KnowledgeQuery q, bool expand)
     {
-        var index = Index(head);
         if (q.ParentDepth != 0)
         {
             if (!expand || q.ParentDepth is < 1 or > 32 || q.Specialist == null)
-                throw AtlasProblem.Invalid("Use atlas_read with a specialist and parentDepth from 1 to 32.");
+                throw AtlasProblem.Invalid("Use atlas_inspect with a specialist and parentDepth from 1 to 32.");
             for (var depth = 0; depth < q.ParentDepth; depth++)
             {
-                var parent = index.Directory.SingleOrDefault(t => Names.Equals(t.Name, q.Specialist))?.Parent
+                var name = q.Specialist;
+                var parent = index.Directory.SingleOrDefault(t => Names.Equals(t.Name, name))?.Parent
                     ?? throw AtlasProblem.NotFound("Parent specialist");
                 q = q with { Specialist = parent };
             }
         }
-        var words = (q.Query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length > 32 || q.Query?.Length > 1000) throw AtlasProblem.Invalid("Use at most 32 search terms.");
+        if (q.Query?.Length > 1000) throw AtlasProblem.Invalid("Use at most 1000 characters for a task or query.");
+        var words = KeywordIndex.Terms(q.Query ?? "");
+        if (words.Length > 128) throw AtlasProblem.Invalid("Narrow your query to at most 128 distinct terms.");
         // Walk replacement links within this exact view. Historical terms can locate the
         // active correction even when none of the old terminology survived the rewrite.
         var predecessors = new Dictionary<string,string>();
@@ -96,45 +77,56 @@ internal sealed partial class KnowledgeRepository
             foreach (var record in index.Records)
                 if (record.Supersedes != null) predecessors[record.Id] = record.Supersedes;
 
-        int Matches(string id) => words.Count(w => index.Search[id].Contains(w, StringComparison.OrdinalIgnoreCase));
-        var hits = new List<(KnowledgeRecord Record, int Score, string Reason)>();
+        var hits = new List<Hit>();
         foreach (var r in index.Records)
         {
             if (q.Id != null && q.Id != r.Id || q.Specialist != null && !Names.Equals(q.Specialist, r.Specialist)
                 || q.Kind != null && !Names.Equals(q.Kind, r.Kind) || q.Source != null && !r.Sources.Contains(q.Source, Names)
                 || !r.Active && !q.IncludeHistory && q.Id == null) continue;
-            var direct = Matches(r.Id);
+            var (direct, topic) = index.Keywords.Score(r.Id, r.Specialist, words);
             var body = direct;
-            if (r.Active && direct < words.Length)
+            if (r.Active && words.Length > 0)
             {
                 // Each superseded record belongs to one chain, so this is linear even
                 // with history enabled. Inactive records match their own wording only.
                 var id = r.Id;
                 while (predecessors.TryGetValue(id, out var previous))
                 {
-                    body = Math.Max(body, Matches(previous));
+                    body = Math.Max(body, index.Keywords.Score(previous, r.Specialist, words).Body);
                     id = previous;
                 }
             }
-            var topic = words.Count(w => index.Topics[r.Specialist].Contains(w, StringComparison.OrdinalIgnoreCase));
-            if (words.Length != 0 && body + topic == 0) continue;
+            if (!string.IsNullOrWhiteSpace(q.Query) && body + topic == 0) continue;
             var reason = body > direct ? "superseded wording" : body > 0 ? "record" : topic > 0 ? "specialist or path" : "scope";
-            hits.Add((r, body * 2 + topic, reason));
+            hits.Add(new(r, body * 2 + topic, reason));
         }
         if (q.Id != null && hits.Count == 0) throw AtlasProblem.NotFound("Record");
+        return hits.OrderByDescending(x => x.Score).ThenByDescending(x => x.Record.Active)
+            .DistinctBy(x => x.Record.Id).ToArray();
+    }
+
+    private static KnowledgeRecord Details(KnowledgeRecord r, string? root, string? sourceRevision) => r with
+    {
+        MissingSources = root == null ? null : EvidenceFiles.Missing(root, r.Sources),
+        SourceChanged = sourceRevision == null || r.Revision == null ? null : r.Revision != sourceRevision
+    };
+
+    private static object Preview(Hit hit)
+    {
+        var r = hit.Record;
+        return new { r.Id, r.Specialist, r.Kind, Text = LibraryText.Clip(r.Text, 240),
+            r.Active, r.Supersedes, r.Created, hit.Reason };
+    }
+
+    public object Search(string head, KnowledgeQuery q, bool expand, string? root = null, string? sourceRevision = null)
+    {
+        var index = Index(head);
+        var ranked = Rank(index, ref q, expand);
         var results = new List<object>();
         var size = 0;
-        var ranked = hits.OrderByDescending(x => x.Score).ThenByDescending(x => x.Record.Active)
-            .DistinctBy(x => x.Record.Id).ToArray();
         foreach (var hit in ranked.Skip(q.Offset).Take(q.Limit))
         {
-            var r = hit.Record;
-            object item = expand ? r with
-            {
-                MissingSources = root == null ? null : EvidenceFiles.Missing(root, r.Sources),
-                SourceChanged = sourceRevision == null || r.Revision == null ? null : r.Revision != sourceRevision
-            } : new { r.Id, r.Specialist, r.Kind, Text = LibraryText.Clip(r.Text, 240),
-                r.Active, r.Supersedes, r.Created, hit.Reason };
+            object item = expand ? Details(hit.Record, root, sourceRevision) : Preview(hit);
             size += Encoding.UTF8.GetByteCount(LibraryText.Encode(item));
             if (size > 48000 && results.Count > 0) break;
             results.Add(item);
@@ -168,14 +160,17 @@ internal sealed partial class KnowledgeRepository
         }
     }
 
-    public object History(string head, KnowledgeQuery q)
-    {
-        var commits = gitStore.History(head, q.Offset, q.Limit + 1).Select(line =>
+    private IEnumerable<KnowledgeCommit> Commits(string head, KnowledgeQuery q) =>
+        gitStore.History(head, q.Offset, q.Limit + 1).Select(line =>
         {
             var ids = line.Split(' ');
             var info = gitStore.Metadata<Checkpoint>(ids[0]);
             return new KnowledgeCommit(ids[0], ids[1..], info.Created, info.Author, info.Summary, info.Git);
-        }).ToArray();
+        });
+
+    public object History(string head, KnowledgeQuery q)
+    {
+        var commits = Commits(head, q).ToArray();
         string[] changes = q.From == null ? [] : Diff(Resolve(q.From, head), Resolve(q.To ?? head, head))
             .Skip(q.Offset).Take(q.Limit + 1).ToArray();
         return new { Head = head, Commits = commits.Take(q.Limit), Changes = changes.Take(q.Limit),

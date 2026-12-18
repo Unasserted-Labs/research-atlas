@@ -45,22 +45,22 @@ public sealed partial class ProjectContinuityTests
         var handle = (await Report(client, Event("prompt"))).Handle;
         Assert.NotNull(handle);
         Assert.NotEqual(first.Handle, handle);
-        Assert.False((await client.PostAsJsonAsync(Route + "open", new { first.Handle })).IsSuccessStatusCode);
-        Assert.False((await other.PostAsJsonAsync(Route + "open", new { handle })).IsSuccessStatusCode);
+        Assert.False((await client.PostAsJsonAsync(Route + "context", new { first.Handle })).IsSuccessStatusCode);
+        Assert.False((await other.PostAsJsonAsync(Route + "context", new { handle })).IsSuccessStatusCode);
         await Report(client, Event("edit"));
         Assert.False((await Report(client, Event("stop"))).Continue);
-        (await client.PostAsJsonAsync(Route + "open", new { handle })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync(Route + "context", new { handle })).EnsureSuccessStatusCode();
 
         // Retried acknowledgements never clear later edits.
         var receipt = new { handle, expectedHead = "empty", retryKey = "seen", noChange = true };
         await Report(client, Event("prompt", "two"));
         await Report(client, Event("edit", "two"));
-        (await client.PostAsJsonAsync(Route + "checkpoint", receipt)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync(Route + "contribute", receipt)).EnsureSuccessStatusCode();
         await Report(client, Event("edit", "two")); // duplicate event
         Assert.False((await Report(client, Event("stop", "two"))).Continue);
         await Report(client, Event("prompt", "three"));
         await Report(client, Event("edit", "three"));
-        (await client.PostAsJsonAsync(Route + "checkpoint", receipt)).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync(Route + "contribute", receipt)).EnsureSuccessStatusCode();
         Assert.True((await Report(client, Event("stop", "three"))).Continue);
         Assert.False((await Report(client, Event("stop", "three", "new-id"))).Continue);
 
@@ -97,20 +97,20 @@ public sealed partial class ProjectContinuityTests
         Assert.NotNull(hinted.LastHint);
         Assert.Null(hinted.LastOpen);
         Assert.Null(hinted.LastCheckpoint);
-        (await agent.PostAsJsonAsync(Route + "open", new { handle })).EnsureSuccessStatusCode();
+        (await agent.PostAsJsonAsync(Route + "context", new { handle })).EnsureSuccessStatusCode();
         Assert.NotNull((await Health()).LastOpen);
 
         await Report(agent, prompt with { Kind = "edit", Paths = ["Solver.cs"] });
         Assert.Equal(1, (await Health()).Pending);
         var noChange = new CheckpointRequest("empty", "seen", NoChange: true, Handle: handle);
-        (await agent.PostAsJsonAsync(Route + "checkpoint", noChange)).EnsureSuccessStatusCode();
+        (await agent.PostAsJsonAsync(Route + "contribute", noChange)).EnsureSuccessStatusCode();
         var reviewed = await Health();
         Assert.Equal(0, reviewed.Pending);
         Assert.Null(reviewed.LastCheckpoint);
 
         var write = new CheckpointRequest("empty", "record", Handle: handle, Changes: [
             new("Fluids", "measurement", "Updated transfer stays within budget.", Basis: "Measured at 6 ms.")]);
-        (await agent.PostAsJsonAsync(Route + "checkpoint", write)).EnsureSuccessStatusCode();
+        (await agent.PostAsJsonAsync(Route + "contribute", write)).EnsureSuccessStatusCode();
         Assert.NotNull((await Health()).LastCheckpoint);
     }
 
@@ -136,8 +136,8 @@ public sealed partial class ProjectContinuityTests
                 .GetProperty("additionalContext").GetString()!;
             handle = Regex.Match(context, "ATLAS handle \"([a-f0-9]{32})\"").Groups[1].Value;
             Assert.NotEmpty(handle);
-            Assert.Contains("atlas_open", start);
-            (await client.PostAsJsonAsync(Route + "open", new { handle })).EnsureSuccessStatusCode();
+            Assert.Contains("atlas_context", start);
+            (await client.PostAsJsonAsync(Route + "context", new { handle })).EnsureSuccessStatusCode();
             await adapter.HandleAsync(Fixture(1), default);
             await adapter.HandleAsync(Fixture(2), default);
             Assert.Contains(handle, await adapter.HandleAsync(Fixture(3), default));
@@ -145,7 +145,7 @@ public sealed partial class ProjectContinuityTests
             using var stop = JsonDocument.Parse(result);
             Assert.Equal("block", stop.RootElement.GetProperty("decision").GetString());
             var reason = stop.RootElement.GetProperty("reason").GetString();
-            Assert.Contains("atlas_checkpoint", reason);
+            Assert.Contains("atlas_contribute", reason);
             Assert.Contains(handle, reason);
             Assert.DoesNotContain("Fixed overlapping", result);
             foreach (var file in Directory.EnumerateFiles(Data, "*.json", SearchOption.AllDirectories))

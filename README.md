@@ -1,8 +1,24 @@
 # ATLAS · Version control for project expertise
 
-ATLAS lets one coding session leave a lesson that a fresh session can find, check against today's source and improve. The working model does the reasoning. ATLAS stores evidence in a separate local Git repository and serves scoped reads and writes over MCP. Codex Desktop is the first supported host. This is an experimental build. Usefulness across real tasks is still under evaluation.
+ATLAS lets one coding session leave a lesson that a fresh session can find, check against today's source and improve. The working model does the reasoning. ATLAS stores evidence in a separate local Git repository and serves scoped reads and writes over MCP. Run ATLAS directly from a local MCP client or use the desktop app for Codex hooks and visual history. This is an experimental build. Usefulness across real tasks is still under evaluation.
 
-## Try a handoff
+## Start with an AI client
+
+With Git and the [standalone executable](#install) on PATH, run this in a private terminal at the root of a trusted Git checkout.
+
+```sh
+Atlas init --write
+```
+
+Use the private server definition it prints in your MCP client. Keep the token outside the repository. For read-only access omit `--write`. See [direct setup and Codex configuration](docs/headless.md). The client launches ATLAS on demand. Close any UI using the same data directory first.
+
+In a fresh session, try this prompt.
+
+> Call atlas_context with the task you’re about to perform and a budget of 1000. Check prior findings against the code. Investigate a failing test and use atlas_contribute to save one reusable discovery with evidence and a way to verify it.
+
+In a second session ask about that failure in different words. Check whether the agent finds the record and can explain when it applies. The [tool reference](docs/project-mcp.md) covers the five operations, keyword matching, budgets and corrections.
+
+## Try a handoff with the desktop app
 
 1. Install Git on PATH, launch ATLAS and choose **Add project**. Enter a trusted checkout outside the ATLAS data directory. Opt into writes to let Codex add expertise.
 2. Follow [Codex Desktop setup](docs/project-continuity.md). Ask Codex to investigate a failing test. Inspect **Expertise** and **History** for a lesson, its conditions, and a way to check it.
@@ -23,7 +39,7 @@ Credentials, host state, grant permissions and retry receipts stay outside histo
 
 ## Breaking change
 
-This preview starts fresh under `<data parent>/expertise`. It does not open or migrate the old library, journals or credentials. Reconnect each checkout. There is no research worker, transcript store, model download or inference account in ATLAS. The host can spend tokens on tool calls, returned context and the optional follow-up.
+This preview replaces the previous tool names and agent routes. Restart MCP clients and update any custom instructions. It starts fresh under `<data parent>/expertise`. It does not open or migrate the old library, journals or credentials. Reconnect each checkout. There is no research worker, transcript store, model download or inference account in ATLAS. The host can spend tokens on tool calls, returned context and the optional follow-up.
 
 ## Install
 
@@ -39,7 +55,7 @@ The desktop package includes Electron and the self-contained .NET service. The s
 
 ## Evaluate
 
-With Python 3.10+ and Git, run these commands in separate fresh directories. Each creates isolated native, Markdown and ATLAS solver checkouts, instructions, a fix and a score sheet.
+See the [coding benchmark and scorer](docs/benchmark.md) for the initial handoff trial and its limits. With Python 3.10+ and Git, run these commands in separate fresh directories. Each creates isolated native, Markdown and ATLAS solver checkouts, instructions, a fix and a score sheet.
 
 ```sh
 python3 scripts/desktop-pilot.py ../atlas-capture

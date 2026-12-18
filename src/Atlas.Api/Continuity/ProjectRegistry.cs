@@ -75,7 +75,9 @@ public sealed class ProjectRegistry(AtlasData settings)
             try
             {
                 // A portable copy has its own checkout binding. Never load another project's local grants.
-                if (!string.IsNullOrWhiteSpace(clonePath)) Knowledge(project).Import(clonePath);
+                var library = Knowledge(project);
+                if (!string.IsNullOrWhiteSpace(clonePath)) library.Import(clonePath);
+                else library.Initialize(); // Fail at registration if Git cannot create the repository.
                 Save([..entries, new(project, Convert.ToHexString(Hash(token)))]);
                 return new(project, token, url);
             }

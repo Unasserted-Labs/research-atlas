@@ -61,19 +61,19 @@ public sealed partial class ProjectContinuityTests
         Assert.False(setup.Project.Writable);
         Assert.NotEqual(first.Token, setup.Token);
         using var agent = Adapter(setup);
-        var open = await KnowledgeCall(agent, "/agent/v1/project/open", new { });
+        var open = await KnowledgeCall(agent, "/agent/v1/project/context", new { });
         Assert.Equal(tip, open.GetProperty("head").GetString());
         Assert.False(open.TryGetProperty("repositoryPath", out _));
-        var read = await KnowledgeCall(agent, "/agent/v1/project/read", new { specialist = "GPU" });
+        var read = await KnowledgeCall(agent, "/agent/v1/project/inspect", new { specialist = "GPU" });
         var current = Assert.Single(read.GetProperty("records").EnumerateArray());
         Assert.Equal("Cap both sides once", current.GetProperty("text").GetString());
-        var earlier = await KnowledgeCall(agent, "/agent/v1/project/read", new { specialist = "GPU", pin = linked });
+        var earlier = await KnowledgeCall(agent, "/agent/v1/project/inspect", new { specialist = "GPU", pin = linked });
         Assert.Contains("Overdraft", earlier.GetRawText());
         Assert.Contains("Recheck mass", earlier.GetRawText());
         Assert.DoesNotContain("Cap both", earlier.GetRawText());
-        var found = await KnowledgeCall(agent, "/agent/v1/project/find", new { query = "overdraft" });
+        var found = await KnowledgeCall(agent, "/agent/v1/project/search", new { query = "overdraft" });
         Assert.Equal("Cap both sides once", Assert.Single(found.GetProperty("records").EnumerateArray()).GetProperty("text").GetString());
-        Assert.Empty((await KnowledgeCall(agent, "/agent/v1/project/find", new { query = "lagoon" }))
+        Assert.Empty((await KnowledgeCall(agent, "/agent/v1/project/search", new { query = "lagoon" }))
             .GetProperty("records").EnumerateArray());
     }
 
