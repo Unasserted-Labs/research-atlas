@@ -28,13 +28,13 @@ export const short = (id: string) => id.slice(0, 9);
 export const time = (date?: string) => date ? new Date(date).toLocaleString() : 'Not observed';
 
 // Suppress stale data immediately on pin or checkout changes, including delayed responses.
-export function useQuery<T>(path: string, payload: object, revision = 0): {data?: T; error?: string} {
+export function useQuery<T>(path: string, payload?: object, revision = 0): {data?: T; error?: string} {
   const body = JSON.stringify(payload);
   const key = JSON.stringify([path, body, revision]);
   const [state, setState] = useState<{key: string; data?: T; error?: string}>();
   useEffect(() => {
     const ctl = new AbortController();
-    void request<T>(path, {method: 'POST', body, signal: ctl.signal, cache: 'no-store'})
+    void request<T>(path, {method: body === undefined ? 'GET' : 'POST', body, signal: ctl.signal, cache: 'no-store'})
       .then(data => { if (!ctl.signal.aborted) setState({key, data}); })
       .catch(e => { if (!ctl.signal.aborted) setState({key, error: errorMessage(e)}); });
     return () => ctl.abort();

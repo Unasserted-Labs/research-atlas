@@ -12,10 +12,10 @@ public sealed record ProjectOptions(bool Writable = false, bool AutoContinue = f
 public sealed record ProjectSetup(Project Project, string Token, string AgentUrl);
 
 /// <summary>One credential and hook scope per approved project folder, including linked worktrees.</summary>
-public sealed class ProjectRegistry(AtlasData settings)
+public sealed partial class ProjectRegistry(AtlasData settings)
 {
     public const string Prefix = "atlas_project_";
-    private sealed record Entry(Project Project, string Digest);
+    private sealed record Entry(Project Project, string Digest, string? CodexBlock = null);
     private readonly object gate = new();
     private readonly string directory = Path.Combine(settings.DataDirectory, "projects");
     private string Registry => Path.Combine(directory, "bindings.json");
@@ -48,7 +48,7 @@ public sealed class ProjectRegistry(AtlasData settings)
             var prior = entries[index].Project;
             var project = prior with { GrantVersion = prior.GrantVersion + 1 };
             var token = Token();
-            entries[index] = new(project, Convert.ToHexString(Hash(token)));
+            entries[index] = entries[index] with { Project = project, Digest = Convert.ToHexString(Hash(token)) };
             Save(entries);
             return new(project, token, url);
         }
@@ -106,6 +106,7 @@ public sealed class ProjectRegistry(AtlasData settings)
             // Disable access first. If removal fails, the paused entry remains visible for retry.
             if (List().Any(p => p.RepositoryId == id)) throw AtlasProblem.Conflict("Remove the linked ATLAS bindings first. Git worktrees will be preserved.");
             var project = Pause(id, true);
+            RemoveCodex(id);
             RemoveLocalData(project.Id);
             Save(Load().Where(e => e.Project.Id != id).ToArray());
         }
@@ -136,9 +137,15 @@ public sealed class ProjectRegistry(AtlasData settings)
             throw AtlasProblem.Unauthorized();
         var hash = Hash(header[7..]);
         Entry[] entries;
-        lock (gate) entries = Load();
-        var project = entries.SingleOrDefault(e => !e.Project.Paused &&
-            CryptographicOperations.FixedTimeEquals(Convert.FromHexString(e.Digest), hash))?.Project ?? throw AtlasProblem.Unauthorized();
+        Project project;
+        lock (gate)
+        {
+            entries = Load();
+            project = entries.SingleOrDefault(e => !e.Project.Paused &&
+                (CryptographicOperations.FixedTimeEquals(Convert.FromHexString(e.Digest), hash) ||
+                 e.CodexBlock != null && desktopGrants.TryGetValue(e.Project.Id, out var digest) &&
+                 CryptographicOperations.FixedTimeEquals(digest, hash)))?.Project ?? throw AtlasProblem.Unauthorized();
+        }
         // A local MCP process in a different checkout can accidentally inherit this grant.
         // The header prevents misrouting. The bearer capability remains the authentication boundary.
         if (context.Request.Headers.TryGetValue("X-Atlas-Checkout", out var encoded))

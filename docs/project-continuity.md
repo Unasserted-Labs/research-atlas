@@ -6,12 +6,20 @@ ATLAS saves project knowledge through [MCP](project-mcp.md). Codex decides what 
 
 ATLAS creates private expertise history automatically. Only a Git checkout at the selected root supplies source revisions. Selecting a nested folder leaves its parent repository out of scope. Nested checkouts and separately registered subfolders need their own credentials.
 
-1. Start ATLAS. Choose **Add project → Browse** in the desktop app, or paste a full path in the browser. Choose an existing local folder outside the ATLAS data directory without symbolic links or junctions. Confirm the suggested name. Each registered folder has its own token. Separate clones never share data by name or remote. Register [linked worktrees](worktrees.md) explicitly.
-2. Choose permissions. Enable **Let Codex save expertise checkpoints** for agent writes. Enable the extra reminder only if you want a continuation after a supported edit without a checkpoint.
-3. Copy the token once. Set `ATLAS_PROJECT_TOKEN` and `ATLAS_AGENT_URL` for the Codex Desktop process using this folder. Use the origin shown by ATLAS, normally `http://127.0.0.1:5189`. Keep credentials out of the project folder, tracked files, command arguments and logs. A single environment variable pair applies to that process. Isolate environments for different credentials. Replacing a token invalidates its predecessor.
-4. Make the backend `Atlas` or `Atlas.exe` available on PATH, including for GUI launches. In desktop distributions it is under the application's resources. In development use the built Atlas.Api apphost and substitute its path in the command entries. Under **Codex Desktop**, copy the generated TOML and merge into the project's local `.codex/config.toml`. Review the folder path, MCP environment and commands. Preserve unrelated entries and avoid duplicate hooks. ATLAS does not silently rewrite client files.
-5. Restart Codex Desktop with that environment. Trust only the intended project and [review the hooks](https://developers.openai.com/codex/hooks/). Use a fresh local thread. Check both MCP availability and hook approval. Local command hooks require local execution.
-6. Use **Reload** in ATLAS. A hook timestamp shows delivery. A hint shows that guidance was returned. A brief request means a tool fetched context using the handle. A no-change acknowledgement does not advance the expertise branch. Inspect the actual commit in **History**. Timestamps are scoped to the current permission generation. None of these proves the model used the evidence correctly.
+1. Choose **Add project → Browse** in ATLAS or paste the full path in the browser. Select a trusted local folder outside the ATLAS data directory without symbolic links or junctions. For an existing connection, select the project and choose **Codex Desktop → Set up Codex Desktop**.
+2. For a new project leave **Set up Codex Desktop** checked. Enable **Let Codex save expertise checkpoints** to allow writes. The extra reminder is optional and can use another turn after a supported edit without a checkpoint. Choose **Connect project**.
+3. Keep ATLAS running. Open the same folder in local Codex Desktop. Trust only the intended project. [Review and enable the ATLAS hooks](https://developers.openai.com/codex/hooks/). Codex controls trust and skips unapproved hooks. Start a fresh local thread.
+4. On the ATLAS **Codex Desktop** tab choose **Copy test prompt**, send it in the new thread and click **Reload** in ATLAS. A new **Hook received** timestamp confirms hook delivery. **Hint issued** means ATLAS returned guidance. **Brief requested** confirms a tool requested context with the hook handle. Inspect **History** for an actual save. A no-change acknowledgement creates no commit.
+
+## What setup changes
+
+ATLAS adds one marked section to this folder's `.codex/config.toml`. It registers the [project MCP server](https://developers.openai.com/codex/mcp/) and five local command hooks for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop` and `Interrupt`. Commands use the running ATLAS installation. ATLAS leaves PATH, global settings and hook trust unchanged. **Keep these machine-specific entries out of commits.** ATLAS leaves Git ignore settings and the index alone.
+
+Credentials stay in private ATLAS data. Each running host issues a separate credential per configured folder and replaces it on restart. The generated commands reference a session file outside the project. Each MCP call reads the current local connection. The server still enforces project scope, pausing, pins and write permissions. A local process that can read the user's files is outside this protection.
+
+- Use **Reapply setup** to repair a missing configuration or update a moved installation. Review changed hooks in Codex. ATLAS preserves unrelated entries and refuses to overwrite edited ATLAS sections, conflicting registrations or malformed configuration. Remove any old manual ATLAS entries before installing.
+- **Remove ATLAS entries** removes the unchanged managed section and revokes its connection. Deleting a project also cleans up the section. A separately issued manual token stays independent until rotated or the project is deleted.
+- For manual setup, clear the checkbox before connecting. Under **Codex Desktop → Manual setup and project token**, follow the environment and configuration instructions. Keep the token private. If you lost it, replace it there. The [direct stdio option](headless.md) works without an open ATLAS host.
 
 ## First handoff
 
@@ -21,7 +29,7 @@ Use **History** to inspect without changing the client. A binding pin constrains
 
 ## Troubleshooting
 
-- **No hook activity** — verify the trusted folder, command PATH, token, listener URL, hook approvals and local execution. An unavailable service should leave coding unblocked.
+- **No hook activity** — open the exact trusted folder, check hook approvals and confirm ATLAS is running. If Codex was already open, reopen the folder or restart Codex and start a new local thread. An unavailable service should leave coding unblocked.
 - **Hint without a brief** — check that the project MCP server starts in the right directory. The model can skip tools. See [host events](adapters.md) for supported edits and reminder conditions.
 - **Old source revision** — inspect the check and limitations in the lesson. Repeat it under current conditions. Record an explicit correction when the evidence warrants one.
 - **Portability** — use [the clone procedure](../README.md#what-travels-with-a-clone). Keep the owner API and tokens private. Reject or redact secrets before recording evidence. Pattern checks are best effort.

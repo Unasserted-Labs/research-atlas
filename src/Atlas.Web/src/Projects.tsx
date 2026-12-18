@@ -9,6 +9,16 @@ import { Knowledge, Branches, HistoryPanel } from './Knowledge';
 const tabs = [['Expertise', Waypoints], ['History', History], ['Codex Desktop', Monitor], ['Project settings', Settings2]] as const;
 type Tab = typeof tabs[number][0];
 type Confirm = 'rotate' | 'delete';
+type CodexStatus = {configured: boolean; managed: boolean; message?: string};
+
+function SetupScope() {
+  return <>Adds MCP and hooks to this folder’s <code>.codex/config.toml</code>. Keep these machine-specific entries local. Credentials stay outside the project and global settings stay unchanged.</>;
+}
+
+async function installCodex(base: string) {
+  const status = await post<CodexStatus>(base + '/codex/install');
+  if (!status.configured) throw new Error(status.message || 'Check the folder permissions and try again.');
+}
 
 function Permissions({project}: {project?: Project}) {
   const [write, setWrite] = useState(project?.writable ?? false);
@@ -54,7 +64,7 @@ function ProjectFields({busy, setBusy, setError}: {
   return <>
     <FolderOpen size={34}/>
     <div><h1>Connect a project</h1>
-      <p>Choose a local folder. ATLAS keeps its own history separately and leaves your project files unchanged.</p></div>
+      <p>Choose a local folder. ATLAS keeps expertise history separately.</p></div>
     <div className="folder-field">
       <label htmlFor="project-root">Project folder</label>
       <div>
@@ -110,8 +120,9 @@ export default function Projects() {
   function update(next: Project) {
     setProjects(old => old.some(p => p.id === next.id) ? old.map(p => p.id === next.id ? next : p) : [...old, next]);
   }
-  function connect(setup: ProjectSetup) {
-    update(setup.project); select(setup.project.id); setAgentUrl(setup.agentUrl); setToken(setup.token); setTab('Codex Desktop');
+  function connect(setup: ProjectSetup, automatic = false) {
+    update(setup.project); select(setup.project.id); setAgentUrl(setup.agentUrl);
+    setToken(automatic ? '' : setup.token); setTab('Codex Desktop');
   }
   function remove() {
     const remaining = projects.filter(p => p.id !== selected);
@@ -137,7 +148,7 @@ export default function Projects() {
     </aside>
     <main className="sp-main">
       <div className="sp-scroll" key={selected}>
-        {error && <p className="inline-error" role="alert">{error}</p>}
+        {!project && error && <p className="inline-error" role="alert">{error}</p>}
         {loading ? <p className="sp-page" role="status">Loading projects…</p> : !project ?
           <form className="sp-page form-fields connect-form" onSubmit={async event => {
             event.preventDefault();
@@ -145,18 +156,31 @@ export default function Projects() {
             setBusy(true); setError('');
             const data = new FormData(event.currentTarget);
             try {
-              connect(await post<ProjectSetup>('/projects', {name: data.get('name'), root: data.get('root'),
-                clonePath: data.get('clonePath') || undefined, ...permissions(data)}));
+              const setup = await post<ProjectSetup>('/projects', {name: data.get('name'), root: data.get('root'),
+                clonePath: data.get('clonePath') || undefined, ...permissions(data)});
+              const automatic = data.has('setupCodex');
+              let failure = '';
+              if (automatic) {
+                try {await installCodex('/projects/' + setup.project.id);}
+                catch (e) {failure = 'Project added. Codex setup failed. ' + errorMessage(e);}
+              }
+              connect(setup, automatic);
+              setError(failure);
             } catch (e) {setError(errorMessage(e));} finally {setBusy(false);}
           }}>
             <ProjectFields busy={busy} setBusy={setBusy} setError={setError}/>
             <h2>Codex access</h2>
+            <div>
+              <label className="checkbox-field"><input name="setupCodex" type="checkbox" defaultChecked disabled={busy}
+                aria-describedby="setup-scope"/>Set up Codex Desktop</label>
+              <small id="setup-scope"><SetupScope/></small>
+            </div>
             <Permissions/>
             <div className="sp-actions"><button className="button primary" disabled={busy}>Connect project</button>
               {projects.length > 0 && <button type="button" className="button secondary" disabled={busy}
                 onClick={() => select(projects[0].id)}>Cancel</button>}</div>
           </form> :
-          <Workspace key={project.id} {...{project, tab, setTab, connect, remove, update, agentUrl}}/>}
+          <Workspace key={project.id} initialError={error} {...{project, tab, setTab, connect, remove, update, agentUrl}}/>}
       </div>
     </main>
     {token && <Modal title="Save your project token now" onClose={() => {if (window.confirm('Close the token without confirming you saved it?')) setToken('');}}>
@@ -170,15 +194,15 @@ export default function Projects() {
   </div>;
 }
 
-function Workspace({project, update, remove, connect, tab, setTab, agentUrl}: {
+function Workspace({project, update, remove, connect, tab, setTab, agentUrl, initialError}: {
   project: Project; update: (p: Project) => void; remove: () => void; connect: (s: ProjectSetup) => void;
-  tab: Tab; setTab: (name: Tab) => void; agentUrl: string;
+  tab: Tab; setTab: (name: Tab) => void; agentUrl: string; initialError: string;
 }) {
   const base = '/projects/' + project.id;
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<Confirm>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [notice, setNotice] = useState('');
   const [preview, setPreview] = useState('');
   const {data, error: loadError} = useQuery<Overview>(base + '/open', {pin: preview || project.pin || 'latest', limit: 50}, revision);
@@ -196,8 +220,8 @@ function Workspace({project, update, remove, connect, tab, setTab, agentUrl}: {
     setPreview(''); refresh(); setNotice('Project settings saved.');
   }
   const confirmLabels = {
-    rotate: ['Replace project token?', 'This immediately revokes the old token. Update the environment for Codex Desktop after saving its replacement.', 'Replace token'],
-    delete: ['Delete project?', 'Removing this connection revokes the Codex token. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your project folder stays in place.', 'Delete project data']
+    rotate: ['Replace project token?', 'This immediately revokes the old manual token. Update any clients using that token after saving its replacement.', 'Replace token'],
+    delete: ['Delete project?', 'This revokes access and removes unmodified ATLAS entries from the project’s Codex settings. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your project folder stays in place.', 'Delete project data']
   };
   return <div className="sp-page project-workspace">
     <header className="project-title">
@@ -218,7 +242,12 @@ function Workspace({project, update, remove, connect, tab, setTab, agentUrl}: {
     {project.paused && <p className="sp-note">Agent access is paused. You can still inspect the repository here.</p>}
     {notice && <p role="status">{notice}</p>}
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
-    {tab === 'Codex Desktop' && <Connection root={project.root} url={agentUrl} overview={data} rotate={() => setConfirming('rotate')}/>}
+    {tab === 'Codex Desktop' && <Connection {...{base, revision, busy}} root={project.root} url={agentUrl} overview={data}
+      rotate={() => setConfirming('rotate')} configure={install => void run(async () => {
+        if (install) await installCodex(base);
+        else await post(base + '/codex/remove');
+        refresh();
+      })}/>}
     {tab === 'Project settings' && <>
       <form className="form-fields connect-form" key={project.grantVersion} onSubmit={event => {
         event.preventDefault();
@@ -278,27 +307,61 @@ function CopyButton({text, label}: {text: string; label: string}) {
   </button>;
 }
 
-function Connection({root, url, overview, rotate}: {root: string; url: string; overview?: Overview; rotate: () => void}) {
+const testPrompt = 'Call atlas_context with this thread’s ATLAS handle and tell me whether you found any prior project decisions.';
+
+function Connection({base, revision, busy, root, url, overview, rotate, configure}: {
+  base: string; revision: number; busy: boolean; root: string; url: string; overview?: Overview;
+  rotate: () => void; configure: (install: boolean) => void;
+}) {
   const h = overview?.health;
+  const {data, error} = useQuery<CodexStatus>(base + '/codex', undefined, revision);
   const config = codexConfig(root);
   return <div className="connection">
-    <h2>Connection activity</h2>
-    <small>A hint means ATLAS offered guidance. A request means Codex fetched the brief. Review History to see what it actually saved.</small>
-    {h && <dl className="health">
-      {Object.entries({'Hook received': time(h.lastEvent), 'Hint issued': time(h.lastHint), 'Brief requested': time(h.lastOpen),
-        'Checkpoint': time(h.lastCheckpoint), 'Pending': h.pending, 'Replayed': h.replayed}).map(([item, value]) =>
-        <div key={item}><dt>{item}</dt><dd>{value}</dd></div>)}
-    </dl>}
+    {!data && !error && <p role="status">Checking Codex settings…</p>}
+    {error && <p role="alert">Could not check Codex settings. {error} Use Reload to check again.</p>}
+    {data && <section>
+      <h2>{data.configured ? 'MCP and hooks installed' : data.managed ? 'Codex setup needs attention' : 'Set up Codex Desktop'}</h2>
+      {data.message && <p>{data.message}</p>}
+      {data.configured ? <>
+        <ol>
+          <li>Keep ATLAS running. Open this exact folder in Codex Desktop and confirm that you trust it.</li>
+          <li>Review the ATLAS hooks in Codex and approve them if they look right. Start a fresh local thread and try the prompt below.</li>
+          <li>Click <strong>Reload</strong> here. A new <strong>Hook received</strong> time confirms a hook ran.
+            A new <strong>Brief requested</strong> time confirms Codex fetched context with its handle.</li>
+        </ol>
+        <div className="test-prompt"><p>{testPrompt}</p><CopyButton text={testPrompt} label="Copy test prompt"/></div>
+        <small>Keep the machine-specific entries in <code>.codex/config.toml</code> local. If you move ATLAS, reapply setup and review the hooks again.</small>
+      </> : <p><SetupScope/></p>}
+      <div className="sp-actions">
+        <button className={data.configured ? 'button secondary' : 'button primary'} disabled={busy}
+          onClick={() => configure(true)}>{data.configured || data.managed ? 'Reapply setup' : 'Set up Codex Desktop'}</button>
+        {data.managed && <button className="sp-chip" disabled={busy} onClick={() => configure(false)}>Remove ATLAS entries</button>}
+      </div>
+    </section>}
     <section>
-      <h2>Connect Codex Desktop</h2>
-      <ol>
-        <li>Keep ATLAS running. Set <code>ATLAS_PROJECT_TOKEN</code> and <code>ATLAS_AGENT_URL</code> (<code>{url}</code>) in a local environment for this trusted folder only. Keep tokens out of tracked files.</li>
-        <li>With Atlas on your PATH, merge the entries below into the project’s <code>.codex/config.toml</code>. Preserve existing settings. PostToolUse observes supported edits for checkpoint reminders.</li>
-        <li>Restart Codex Desktop, review hooks in Settings and open a fresh thread for this project. Use Reload to check for a hint and a brief request.</li>
-      </ol>
-      <details className="sp-edit"><summary>Preview configuration</summary><pre>{config}</pre></details>
-      <div className="sp-actions"><CopyButton text={config} label="Copy configuration"/>
-        <button className="sp-chip" onClick={rotate}>Replace project token</button></div>
+      <h2>Connection activity</h2>
+      <small>Activity reflects the last observed events. Review History to see what Codex saved.</small>
+      {h && <dl className="health">
+        {Object.entries({'Hook received': time(h.lastEvent), 'Hint issued': time(h.lastHint), 'Brief requested': time(h.lastOpen),
+          'Checkpoint': time(h.lastCheckpoint), 'Pending': h.pending, 'Replayed': h.replayed}).map(([item, value]) =>
+          <div key={item}><dt>{item}</dt><dd>{value}</dd></div>)}
+      </dl>}
+    </section>
+    <section>
+      <details>
+        <summary>Manual setup and project token</summary>
+        <p>If you need a token for a manual connection, replace it here. Save the new token privately and update any clients that use it.</p>
+        <button className="sp-chip" disabled={busy} onClick={rotate}>Replace project token</button>
+        {data && !data.managed && <>
+          <ol>
+            <li>Keep ATLAS running. Set <code>ATLAS_PROJECT_TOKEN</code> and <code>ATLAS_AGENT_URL</code> (<code>{url}</code>) in a local environment for this trusted folder only.</li>
+            <li>With Atlas on your PATH, merge these entries into the project’s <code>.codex/config.toml</code>. Preserve existing settings and avoid duplicate hooks.</li>
+            <li>Restart Codex Desktop, review the hooks and open a fresh thread in this folder.</li>
+          </ol>
+          <CopyButton text={config} label="Copy configuration"/>
+          <pre>{config}</pre>
+        </>}
+      </details>
     </section>
   </div>;
 }
@@ -306,4 +369,4 @@ function Connection({root, url, overview, rotate}: {root: string; url: string; o
 const codexConfig = (root: string) => '[mcp_servers.atlas_project]\ncwd = ' + JSON.stringify(root) + '\ncommand = "Atlas"\nargs = ["--project-mcp"]\nenv_vars = ["ATLAS_PROJECT_TOKEN", "ATLAS_AGENT_URL"]\n' +
   ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'Interrupt'].map(event =>
     '\n[[hooks.' + event + ']]\n' + (event === 'PostToolUse' ? 'matcher = "^apply_patch$"\n' : '') +
-    '[[hooks.' + event + '.hooks]]\ntype = "command"\ncommand = "Atlas --codex-hook"\ntimeout = 6\n').join('');
+    '[[hooks.' + event + '.hooks]]\ntype = "command"\ncommand = "Atlas --codex-hook"\ntimeout = ' + (event === 'Interrupt' ? 3 : 6) + '\n').join('');

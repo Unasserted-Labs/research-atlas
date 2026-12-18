@@ -1,7 +1,84 @@
 import { test, expect } from '@playwright/test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+
+test('Codex setup preserves existing settings, supports reapplying and removes only the ATLAS entries', async ({page, request}) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'atlas project '));
+  const config = join(cwd, '.codex', 'config.toml');
+  const original = '# Existing settings\n[mcp_servers.notes]\ncommand = "notes"\n';
+  mkdirSync(join(cwd, '.codex'));
+  writeFileSync(config, original);
+  const button = (name: string) => page.getByRole('button', {name, exact: true});
+  let url: string | undefined;
+  try {
+    await page.goto('/');
+    await button('Add project').click();
+    await page.getByLabel('Project folder', {exact: true}).fill(cwd);
+    await expect(page.getByRole('checkbox', {name:'Set up Codex Desktop'})).toBeChecked();
+    const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
+    await button('Connect project').click();
+    const {project, token} = await (await created).json();
+    url = '/api/projects/' + project.id;
+    const installed = page.getByRole('heading', {name:'MCP and hooks installed'});
+    await expect(installed).toBeVisible();
+    await expect(page.getByLabel('ATLAS_PROJECT_TOKEN')).toHaveCount(0);
+    await expect(button('Copy test prompt')).toBeVisible();
+    const contents = readFileSync(config, 'utf8');
+    expect(contents).toContain(original);
+    expect(contents).toContain('[mcp_servers.atlas_project]');
+    expect(contents).toContain('[[hooks.SessionStart]]');
+    expect(contents).not.toContain(token);
+    const reapplied = page.waitForResponse(r => r.url().endsWith('/codex/install'));
+    await button('Reapply setup').click();
+    expect((await reapplied).ok()).toBeTruthy();
+    await expect(installed).toBeVisible();
+    expect(readFileSync(config, 'utf8')).toBe(contents);
+    await button('Remove ATLAS entries').click();
+    await expect(button('Set up Codex Desktop')).toBeVisible();
+    expect(readFileSync(config, 'utf8')).toBe(original);
+    await button('Set up Codex Desktop').click();
+    await expect(installed).toBeVisible();
+    await button('Project settings').click();
+    await button('Delete project').click();
+    await button('Delete project data').click();
+    await expect(button(project.name)).toHaveCount(0);
+    expect(readFileSync(config, 'utf8')).toBe(original);
+    url = undefined;
+  } finally {
+    if (url) await request.post(url + '/delete', {data:{}});
+    rmSync(cwd, {recursive:true, force:true});
+  }
+});
+
+test('failed automatic setup keeps the project and allows a retry without registering twice', async ({page, request}) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'atlas-retry-'));
+  const button = (name: string) => page.getByRole('button', {name, exact: true});
+  let url: string | undefined;
+  try {
+    await page.route('**/api/projects/*/codex/install', route => route.fulfill({
+      status:409, json:{detail:'Check permissions on .codex/config.toml.'}
+    }), {times:1});
+    await page.goto('/');
+    await button('Add project').click();
+    await page.getByLabel('Project folder', {exact:true}).fill(cwd);
+    const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
+    await button('Connect project').click();
+    const {project} = await (await created).json();
+    url = '/api/projects/' + project.id;
+    await expect(page.getByRole('alert')).toContainText('Project added. Codex setup failed. Check permissions');
+    await expect(button(project.name)).toHaveCount(1);
+    await expect(page.getByLabel('ATLAS_PROJECT_TOKEN')).toHaveCount(0);
+    expect(readdirSync(cwd)).toEqual([]);
+    await button('Set up Codex Desktop').click();
+    await expect(page.getByRole('heading', {name:'MCP and hooks installed'})).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(button(project.name)).toHaveCount(1);
+  } finally {
+    if (url) await request.post(url + '/delete', {data:{}});
+    rmSync(cwd, {recursive:true, force:true});
+  }
+});
 
 test('Codex diagnostics separate hints, fetched briefs and saved checkpoints while grants can be paused, rotated or deleted', async ({page, request}) => {
   const cwd = mkdtempSync(join(tmpdir(), 'atlas-checkout-'));
@@ -14,6 +91,7 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
     await page.getByLabel('Project folder', {exact:true}).fill(cwd);
     await expect(page.getByLabel('Project name')).toHaveValue(basename(cwd));
     await page.getByLabel('Project name').fill('Simulation');
+    await page.getByRole('checkbox', {name:'Set up Codex Desktop'}).uncheck();
     await expect(page.getByRole('checkbox', {name: /Let Codex save/})).not.toBeChecked();
     await page.getByRole('checkbox', {name: /Let Codex save/}).check();
     const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
@@ -59,6 +137,7 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
     await button('Resume access').click();
     await expect(button('Pause access')).toBeVisible();
     await button('Codex Desktop').click();
+    await page.getByText('Manual setup and project token').click();
     await button('Replace project token').click();
     await button('Replace token').click();
     await expect(page.getByLabel('ATLAS_PROJECT_TOKEN')).toBeVisible();

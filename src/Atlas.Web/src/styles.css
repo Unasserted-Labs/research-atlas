@@ -43,6 +43,7 @@ button:hover:not(:disabled), summary:hover { background: var(--hover); }
 label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
 label :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
 .checkbox-field { display: flex; align-items: flex-start; font-weight: 450; gap: 9px; cursor: pointer; }
+#setup-scope { display: block; margin: 4px 0 0 25px; }
 input[type=checkbox] { flex-shrink: 0; width: 16px; height: 16px; margin: 2px 0; accent-color: var(--tint); }
 summary { color: var(--tint); font-size: 13px; border-radius: 4px; }
 details[open] summary { margin-bottom: 12px; }
@@ -100,11 +101,15 @@ details[open] summary { margin-bottom: 12px; }
 .checkpoint-history article p { color: var(--dim); font-size: 13px; }
 .checkpoint-history .sp-actions:last-child { margin-top: 12px; }
 section { margin-top: 28px; display: grid; gap: 14px; max-width: 735px; }
-.health { display: grid; grid-template-columns: repeat(3,1fr); border: 1px solid var(--line); padding: 16px 20px; gap: 20px; border-radius: 9px; }
+.health { display: grid; grid-template-columns: repeat(3,1fr); border: 1px solid var(--line); padding: 16px 20px; gap: 20px; border-radius: 9px; margin: 0; }
 .health dt { color: var(--dim); font-size: 13px; }
 .health dd { margin: 2px 0; font-variant-numeric: tabular-nums; }
 .connection ol { margin: 0; padding-left: 1.5em; }
 .connection li { margin-bottom: 12px; padding-left: .25em; }
+.connection li:last-child { margin-bottom: 0; }
+.connection details > :is(p, ol) { margin: 12px 0; }
+.test-prompt { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; background: var(--soft); border-radius: 9px; padding: 14px; }
+.test-prompt p { flex: 1 1 300px; color: var(--fg); }
 .modal { padding: 24px; border-radius: 15px; color: var(--fg); background: var(--bg); width: min(575px, 95vw); max-height: 90dvh; border: 1px solid var(--edge); box-shadow: 0 24px 80px #0003; }
 .modal::backdrop { background: #11182966; }
 .modal header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }

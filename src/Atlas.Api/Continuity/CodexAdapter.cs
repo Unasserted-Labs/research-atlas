@@ -10,13 +10,14 @@ public sealed class CodexAdapter(string url, string token, HttpMessageHandler? h
     private const string Reminder = "ATLAS recorded an edit. Review this turn once. ";
     private readonly HostDelivery delivery = new(token, retryDirectory);
 
-    public static async Task<int> RunAsync()
+    public static async Task<int> RunAsync(string? sessionPath = null)
     {
         var output = "{}";
         try
         {
-            using var adapter = new CodexAdapter(Environment.GetEnvironmentVariable("ATLAS_AGENT_URL") ?? "",
-                Environment.GetEnvironmentVariable("ATLAS_PROJECT_TOKEN") ?? "");
+            var session = sessionPath == null ? new CodexSession(Environment.GetEnvironmentVariable("ATLAS_AGENT_URL") ?? "",
+                Environment.GetEnvironmentVariable("ATLAS_PROJECT_TOKEN") ?? "") : CodexSession.Read(sessionPath);
+            using var adapter = new CodexAdapter(session.Url, session.Token);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             // Some hosts keep stdin open after writing. Never hold up a turn, including on synchronous console reads.
             var ct = timeout.Token;

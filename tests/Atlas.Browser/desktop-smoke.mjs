@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -56,6 +56,7 @@ test('packaged desktop starts its own Atlas, isolates the renderer, retains know
     assert.fail('Closing the desktop did not stop its local backend.');
   }
   const folder = path.join(dir, 'Garden Planner');
+  const config = path.join(folder, '.codex', 'config.toml');
   await mkdir(folder);
   const lesson = 'Use double buffering for synchronous updates.';
   await open(async (page, client) => {
@@ -83,8 +84,14 @@ test('packaged desktop starts its own Atlas, isolates the renderer, retains know
     await browse.click();
     await expect(input).toHaveValue(folder);
     await expect(name).toHaveValue('Simulation');
+    await expect(page.getByRole('checkbox', {name:'Set up Codex Desktop'})).toBeChecked();
     await page.getByRole('button', {name:'Connect project'}).click();
-    await page.getByRole('button', {name:'I’ve saved the token'}).click();
+    await expect(page.getByRole('heading', {name:'MCP and hooks installed'})).toBeVisible();
+    await expect(page.getByLabel('ATLAS_PROJECT_TOKEN')).toHaveCount(0);
+    const toml = await readFile(config, 'utf8');
+    assert.ok(toml.includes('[mcp_servers.atlas_project]'));
+    assert.ok(toml.includes('[[hooks.UserPromptSubmit]]'));
+    assert.doesNotMatch(toml, /ATLAS_PROJECT_TOKEN|atlas_project_[\w-]{43}/);
     await page.getByRole('button', {name:'Expertise', exact:true}).click();
     await page.getByRole('button', {name:'Add lesson'}).click();
     await page.getByLabel('Specialist', {exact:true}).fill('Cellular automata');
@@ -98,6 +105,10 @@ test('packaged desktop starts its own Atlas, isolates the renderer, retains know
     await expect(page.getByRole('button', {name:'Worktree'})).toHaveCount(0);
     await page.getByRole('button', {name:'History', exact:true}).click();
     await expect(page.getByRole('button', {name:'Inspect checkpoint'})).toBeVisible();
+    await page.getByRole('button', {name:'Codex Desktop', exact:true}).click();
+    await expect(page.getByRole('heading', {name:'MCP and hooks installed'})).toBeVisible();
+    await page.getByRole('button', {name:'Remove ATLAS entries'}).click();
+    await expect(page.getByRole('button', {name:'Set up Codex Desktop'})).toBeVisible();
   });
   assert.deepEqual(await readdir(folder), []);
 });

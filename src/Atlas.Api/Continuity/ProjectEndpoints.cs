@@ -18,6 +18,14 @@ public static class ProjectEndpoints
             await host.EnsureStartedAsync(ct);
             return projects.Create(input.Name, input.Root, host.Url, new(input.Writable, input.AutoContinue), input.ClonePath);
         });
+        group.MapGet("/{id}/codex", (string id, ProjectRegistry projects, AgentApiHost host) =>
+            projects.Codex(id, host.Url));
+        group.MapPost("/{id}/codex/install", async (string id, ProjectRegistry projects, AgentApiHost host, CancellationToken ct) =>
+        {
+            await host.EnsureStartedAsync(ct);
+            return projects.InstallCodex(id, host.Url);
+        });
+        group.MapPost("/{id}/codex/remove", (string id, ProjectRegistry projects) => projects.RemoveCodex(id));
         group.MapPost("/{id}/rotate", async (string id, ProjectRegistry projects, AgentApiHost host, CancellationToken ct) =>
         {
             await host.EnsureStartedAsync(ct);

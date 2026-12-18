@@ -23,5 +23,7 @@
   </Target>
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageReference Include="Tomlyn" Version="2.11.2" />
+    <InternalsVisibleTo Include="Atlas.Api.Tests" />
   </ItemGroup>
 </Project>

@@ -81,13 +81,14 @@ public sealed class AgentApiHost(ProjectRegistry projects, IConfiguration config
             }
             Url = next.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single().TrimEnd('/');
             Error = null; server = next;
+            projects.StartCodexSessions(Url);
         }
         finally { startGate.Release(); }
     }
     public async Task StopAsync(CancellationToken ct)
     {
         await startGate.WaitAsync(ct);
-        try { if (server is { } app) { server = null; await app.StopAsync(ct); await app.DisposeAsync(); } }
+        try { if (server is { } app) { server = null; projects.EndCodexSessions(); await app.StopAsync(ct); await app.DisposeAsync(); } }
         finally { startGate.Release(); }
     }
     public async ValueTask DisposeAsync() => await StopAsync(CancellationToken.None);

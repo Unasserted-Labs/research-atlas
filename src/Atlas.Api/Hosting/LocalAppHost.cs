@@ -49,7 +49,8 @@ public static class LocalAppHost
         Atlas --codex-hook            Process one supported Codex event from stdin.
         Atlas --project-mcp           Serve project expertise tools over stdio.
 
-        Both adapters use ATLAS_AGENT_URL and ATLAS_PROJECT_TOKEN.
+        Use Codex Desktop setup in ATLAS for project-scoped adapters.
+        Manual adapters use ATLAS_AGENT_URL and ATLAS_PROJECT_TOKEN.
         The UI listens on 127.0.0.1. Connecting a project starts a separate local
         listener on port 5189 (override with Integrations__AgentPort).
         """;

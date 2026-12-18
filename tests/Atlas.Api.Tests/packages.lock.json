@@ -390,6 +390,11 @@
         "resolved": "10.0.16",
         "contentHash": "GXiV+e8OfUV0IKyZc103jnnL4UR3t8c1iTopRLO5/vrtI7SvtsdLhLwz94GU7fDT1Z+t9slpfqmj8PDunjUTeA=="
       },
+      "Tomlyn": {
+        "type": "Transitive",
+        "resolved": "2.11.2",
+        "contentHash": "PRHucSDZJOz2Shuk65FC5SU4m2RnwaLo3shEdOXJv4vNdcSb7nK2JEkGTF1HtQhH0pqAOtq9tpFOiCXDj+giVg=="
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -433,7 +438,8 @@
       "atlas.api": {
         "type": "Project",
         "dependencies": {
-          "ModelContextProtocol": "[2.4.1, )"
+          "ModelContextProtocol": "[2.4.1, )",
+          "Tomlyn": "[2.11.2, )"
         }
       }
     }

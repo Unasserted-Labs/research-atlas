@@ -14,14 +14,18 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
 
 
-def free_port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
+def free_port(*exclude):
+    while True:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            if port not in exclude:
+                return port
 
 
 def request(base, path, *, data=None, method=None):
@@ -60,9 +64,13 @@ def stop(process):
 
 
 @contextmanager
-def mcp(executable, environment, grant, output, local=False):
+def mcp(executable, environment, grant, output, local=False, codex=None):
     """Talk to the packaged project MCP server from the matching source checkout."""
-    if local:
+    if codex is not None:
+        assert Path(codex["command"]) == executable and codex["args"][0] == "--project-mcp"
+        assert not {"cwd", "env", "env_vars"}.intersection(codex)
+        command, cwd = [codex["command"], *codex["args"]], grant["project"]["root"]
+    elif local:
         assert Path(grant["command"]).resolve() == executable.resolve()
         assert grant["args"][0] == "--local-mcp"
         command, cwd = [grant["command"], *grant["args"]], grant["cwd"]
@@ -131,6 +139,32 @@ def mcp(executable, environment, grant, output, local=False):
         process.stdout.close()
 
 
+def check_codex(base, owner, executable, environment, grant, output, head):
+    """Run the actual generated commands after ATLAS restarts on a different port."""
+    root = Path(grant["project"]["root"])
+    path = root / ".codex" / "config.toml"
+    raw = path.read_text(encoding="utf-8")
+    assert "atlas_project_" not in raw and "ATLAS_PROJECT_TOKEN" not in raw
+    config = tomllib.loads(raw)
+    assert json.loads(request(base, owner + "/codex")[0])["configured"]
+    assert set(config["hooks"]) == {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "Interrupt"}
+    hook, = config["hooks"]["UserPromptSubmit"]
+    handler, = hook["hooks"]
+    shell = [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command"] if os.name == "nt" else ["/bin/sh", "-c"]
+    event = {"hook_event_name": "UserPromptSubmit", "cwd": str(root), "session_id": "smoke", "turn_id": "first"}
+    result = json.loads(subprocess.check_output([*shell, handler["command"]], input=json.dumps(event).encode(),
+                                                cwd=root, env=environment, timeout=20))
+    hint = result["hookSpecificOutput"]["additionalContext"]
+    handle = re.search(r'ATLAS handle "([0-9a-f]{32})"', hint)
+    assert handle and "atlas_context" in hint
+    with mcp(executable, environment, grant, output, codex=config["mcp_servers"]["atlas_project"]) as tool:
+        assert tool("atlas_context", handle=handle[1])["head"] == head
+    health = json.loads(request(base, owner + "/open", data={})[0])["health"]
+    assert health["lastEvent"] and health["lastHint"] and health["lastOpen"]
+    assert not json.loads(request(base, owner + "/codex/remove", data={})[0])["configured"]
+    assert not path.exists()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -167,13 +201,11 @@ def main():
         old_registry.write_text("invalid legacy data must stay untouched")
         log = directory / "host.log"
         port = free_port()
-        agent_port = free_port()
-        while agent_port == port:
-            agent_port = free_port()
+        agent_port = free_port(port)
         base = f"http://127.0.0.1:{port}"
         environment = dict(os.environ)
         for key in list(environment):
-            if key.upper().startswith(("DOTNET_ROOT", "ASPNETCORE_URLS", "ASPNETCORE_HTTP_PORTS", "ASPNETCORE_HTTPS_PORTS")):
+            if key.upper().startswith(("ATLAS_", "DOTNET_ROOT", "ASPNETCORE_URLS", "ASPNETCORE_HTTP_PORTS", "ASPNETCORE_HTTPS_PORTS")):
                 environment.pop(key)
         environment.update({
             "PATH": str(private_path if os.name != "nt" else Path(os.environ["SystemRoot"]) / "System32"),
@@ -184,6 +216,8 @@ def main():
             "Integrations__AgentPort": str(agent_port),
         })
 
+        if os.name == "nt":
+            environment["PATH"] += os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0")
         assert not any(shutil.which(tool, path=environment["PATH"]) for tool in ("node", "dotnet", "git"))
 
         def git(cwd, *args):
@@ -241,19 +275,25 @@ def main():
                     assert expertise.is_relative_to(data_dir / "expertise")
                     assert git(expertise, "rev-parse", "main") == second
                     assert git(expertise, "rev-parse", "main^") == first
+                    status = json.loads(request(base, owner + "/codex/install", data={})[0])
+                    assert status["managed"] and status["configured"]
                 finally:
                     stop(process)
 
             with log.open("ab") as output:
+                environment["Integrations__AgentPort"] = str(free_port(port, agent_port))
                 process = start(output)
                 try:
                     wait_ready(process, base)
+                    setup["agentUrl"] = json.loads(request(base, "/api/projects")[0])["agentUrl"]
+                    assert setup["agentUrl"] != f"http://127.0.0.1:{agent_port}"
                     with mcp(executable, environment, setup, output) as tool:
                         assert tool("atlas_contribute", **correction)["head"] == second
                         assert tool("atlas_context")["head"] == second
                         assert first in json.dumps(tool("atlas_history"))
                         request(base, owner + "/rotate", data={})
                         tool("atlas_context", denied=True)
+                    check_codex(base, owner, executable, environment, setup, output, second)
                     assert original.read_bytes() == b"untouched"
                     assert old_registry.read_text() == "invalid legacy data must stay untouched"
                     assert git(root, "rev-parse", "HEAD") == revision
@@ -292,7 +332,7 @@ def main():
             raise
 
         assert installation_files() == installed, "The app wrote runtime data beside its executable."
-        print("PASS: packaged UI and project MCP, real Git history, pinned reads, corrections, restart, "
+        print("PASS: packaged UI, Codex hook and project MCP, real Git history, pinned reads, corrections, restart, "
               "retry, permissions and token rotation without system Git, SDK or Node.")
 
 

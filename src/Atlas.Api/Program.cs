@@ -8,14 +8,14 @@ if (args is ["init" or "rotate" or "--local-mcp", ..])
     Environment.ExitCode = await Headless.RunAsync(args);
     return;
 }
-if (args is ["--codex-hook"])
+if (args is ["--codex-hook"] or ["--codex-hook", "--session", _])
 {
-    Environment.ExitCode = await CodexAdapter.RunAsync();
+    Environment.ExitCode = await CodexAdapter.RunAsync(args.Length == 3 ? args[2] : null);
     return;
 }
-if (args is ["--project-mcp"])
+if (args is ["--project-mcp"] or ["--project-mcp", "--session", _])
 {
-    Environment.ExitCode = await ProjectMcpHost.RunAsync();
+    Environment.ExitCode = await ProjectMcpHost.RunAsync(args.Length == 3 ? new ProjectTransport(args[2]) : null);
     return;
 }
 var launch = LocalLaunchOptions.Parse(args);

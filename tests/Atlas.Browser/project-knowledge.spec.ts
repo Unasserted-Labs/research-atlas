@@ -97,7 +97,7 @@ test('project history, corrections, read-only pins and branches are usable with 
       await page.getByText('Start from an existing expertise repository').click();
       await field('Local path to trusted expertise repository').fill(repositoryPath);
       await button('Connect project').click();
-      await button('I’ve saved the token').click();
+      await expect(page.getByRole('heading', {name:'MCP and hooks installed'})).toBeVisible();
       await button('Expertise').click();
       await expect(page.getByRole('heading', {name:'Portable copy'})).toBeVisible();
       await expect(button('Worktree')).toHaveCount(0);

@@ -2,7 +2,7 @@
 
 ATLAS lets one coding session leave a lesson that a fresh session can find, check against today's source and improve. The working model does the reasoning. ATLAS stores evidence in a separate local Git repository and serves scoped reads and writes over MCP. Run ATLAS directly from a local MCP client or use the desktop app for Codex hooks and visual history. This is an experimental build. Usefulness across real tasks is still under evaluation.
 
-Open an existing local folder, even an empty one. ATLAS creates its own Git history in its data directory. Connecting a project leaves the folder untouched. Packaged builds include Git.
+Open an existing local folder, even an empty one. ATLAS creates its own Git history in its data directory. Desktop setup offers to add MCP and hooks to the folder’s `.codex/config.toml`. Clear **Set up Codex Desktop** to leave the folder untouched. Packaged builds include Git.
 
 ## Start with an AI client
 
@@ -22,10 +22,12 @@ In a second session ask about that failure in different words. Check whether the
 
 ## Try a handoff with the desktop app
 
-1. Launch ATLAS and choose **Add project → Browse**. Select a trusted local folder and confirm the suggested name. In the browser UI, enter the full path. Opt into writes to let Codex add expertise.
-2. Follow [Codex Desktop setup](docs/project-continuity.md). Ask Codex to investigate a failing test. Inspect **Expertise** and **History** for a lesson, its conditions, and a way to check it.
+1. Launch ATLAS and choose **Add project → Browse**. Select a trusted local folder and confirm the suggested name. In the browser UI, enter the full path. Leave **Set up Codex Desktop** checked. Enable **Let Codex save expertise checkpoints** if you want Codex to add lessons.
+2. Keep ATLAS open. Open that folder in Codex, trust the project and review the ATLAS hooks. In a fresh local thread, ask Codex to investigate a failing test. Inspect **Expertise** and **History** for a lesson, its conditions, and a way to check it.
 3. In a fresh thread, describe the problem differently. Look for the agent to test the earlier finding before applying it. If the code changes, a new lesson can correct the old one. Search can still find the correction using the original wording.
 4. In **History**, inspect an earlier revision. Pin it for a read-only Codex session or fork an independent expertise branch. The [optional source worktree](docs/worktrees.md) has separate access.
+
+For a project you already added, choose **Codex Desktop → Set up Codex Desktop**. See [setup and verification](docs/project-continuity.md). Automatic setup uses local paths. Keep those entries out of commits.
 
 A **specialist** is a named collection of lessons. For example, Fluids and GPU Compute can share one conservation test. Correcting that finding updates both views at the new checkpoint. The old checkpoint still shows the original. A parent organizes the tree. It never silently inserts every parent finding into a child's context.
 
