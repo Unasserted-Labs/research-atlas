@@ -4,7 +4,7 @@ ATLAS saves project knowledge through [MCP](project-mcp.md). Codex decides what 
 
 ## Connect a project folder
 
-ATLAS creates private expertise history automatically. Only a Git checkout at the selected root supplies source revisions. Selecting a nested folder leaves its parent repository out of scope. Nested checkouts and separately registered subfolders need their own credentials.
+ATLAS creates private expertise history automatically. Only a Git checkout at the selected root supplies source revisions. Selecting a nested folder keeps parent expertise and source revisions out of scope. Nested checkouts and separately registered subfolders need their own credentials.
 
 1. Choose **Add project → Browse** in ATLAS or paste the full path in the browser. Select a trusted local folder outside the ATLAS data directory without symbolic links or junctions. For an existing connection, select the project and choose **Codex Desktop → Set up Codex Desktop**.
 2. For a new project leave **Set up Codex Desktop** checked. Enable **Let Codex save expertise checkpoints** to allow writes. The extra reminder is optional and can use another turn after a supported edit without a checkpoint. Choose **Connect project**.
@@ -13,7 +13,14 @@ ATLAS creates private expertise history automatically. Only a Git checkout at th
 
 ## What setup changes
 
-ATLAS adds one marked section to this folder's `.codex/config.toml`. It registers the [project MCP server](https://developers.openai.com/codex/mcp/) and five local command hooks for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop` and `Interrupt`. Commands use the running ATLAS installation. ATLAS leaves PATH, global settings and hook trust unchanged. **Keep these machine-specific entries out of commits.** ATLAS leaves Git ignore settings and the index alone.
+ATLAS adds one marked section to this folder's `.codex/config.toml`. It registers the [project MCP server](https://developers.openai.com/codex/mcp/) and five local command hooks for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop` and `Interrupt`. Commands use the running ATLAS installation. ATLAS leaves PATH, global settings and hook trust unchanged. **Keep these machine-specific entries out of commits.** ATLAS leaves the index and shared `.gitignore` alone.
+
+### Git protection
+
+- For an untracked config, setup checks the nearest containing checkout, including a parent checkout for a nested project. If needed it adds a path-specific rule in Git’s local `info/exclude` and verifies that Git actually ignores the file. This covers the whole file, including any existing local settings. Other files under `.codex` remain visible. Linked worktrees share that exclusion file.
+- If Git tracks the config or a change to it is staged, setup skips the file and leaves the project connected to ATLAS. Ignore rules cannot hide tracked edits. Review any ATLAS entries installed by an earlier build before committing. Disconnecting revokes the managed connection and leaves tracked contents alone.
+- **Reapply setup** protects an existing untracked installation, including a folder that gained Git later. Removal cleans up only ATLAS’s own rule. An explicit include in a project ignore file can override local exclusions. If protection fails, ATLAS skips setup. Force-adding an ignored file can still commit it.
+- Standalone folders need no Git metadata. ATLAS never initializes a source repository.
 
 Credentials stay in private ATLAS data. Each running host issues a separate credential per configured folder and replaces it on restart. The generated commands reference a session file outside the project. Each MCP call reads the current local connection. The server still enforces project scope, pausing, pins and write permissions. A local process that can read the user's files is outside this protection.
 

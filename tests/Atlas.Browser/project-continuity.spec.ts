@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from '@playwright/test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -155,5 +156,33 @@ test('Codex diagnostics separate hints, fetched briefs and saved checkpoints whi
   } finally {
     if (url) await request.post(url + '/delete', {data: {}});
     rmSync(cwd, {recursive: true, force: true});
+  }
+});
+
+test('tracked Codex settings stay untouched and connecting the project still succeeds', async ({page, request}) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'atlas-tracked-'));
+  const config = join(cwd, '.codex', 'config.toml');
+  let url: string | undefined;
+  try {
+    execFileSync('git', ['init', '-q'], {cwd});
+    mkdirSync(join(cwd, '.codex'));
+    writeFileSync(config, '# shared');
+    execFileSync('git', ['add', '.codex/config.toml'], {cwd});
+    await page.goto('/');
+    await page.getByRole('button', {name:'Add project'}).click();
+    await page.getByLabel('Project folder', {exact:true}).fill(cwd);
+    const created = page.waitForResponse(r => r.url().endsWith('/api/projects') && r.request().method() === 'POST');
+    await page.getByRole('button', {name:'Connect project'}).click();
+    const {project} = await (await created).json();
+    url = '/api/projects/' + project.id;
+    await expect(page.getByRole('heading', {name:'Git tracks this configuration'})).toBeVisible();
+    await expect(page.getByRole('button', {name:'Set up Codex Desktop'})).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(readFileSync(config, 'utf8')).toBe('# shared');
+    await page.getByRole('button', {name:'Expertise', exact:true}).click();
+    await expect(page.getByRole('button', {name:'Add lesson'})).toBeVisible();
+  } finally {
+    if (url) await request.post(url + '/delete', {data:{}});
+    rmSync(cwd, {recursive:true, force:true});
   }
 });

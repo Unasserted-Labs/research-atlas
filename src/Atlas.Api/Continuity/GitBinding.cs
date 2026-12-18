@@ -99,7 +99,7 @@ public static class GitBinding
         catch (Exception e) when (PathError(e)) { return false; }
     }
 
-    private static bool HasGitMarker(string path)
+    internal static bool HasGitMarker(string path)
     {
         try { File.GetAttributes(Path.Join(path, ".git")); return true; }
         catch (FileNotFoundException) { return false; }

@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Atlas.Api.Continuity;
 
-internal sealed record CodexStatus(bool Configured, bool Managed, string? Message = null);
+internal sealed record CodexStatus(bool Configured, bool Managed, string? Message = null, bool Tracked = false);
 
 public sealed partial class ProjectRegistry
 {
@@ -67,6 +67,15 @@ public sealed partial class ProjectRegistry
         {
             var entries = Load();
             var entry = entries[Find(entries, id)];
+            try
+            {
+                var git = CodexExclusion.Find(entry.Project.Root, id, Path.Join(directory, id));
+                if (git?.Tracked() == true)
+                    return new(false, entry.CodexBlock != null, CodexExclusion.TrackedMessage, Tracked: true);
+                if (entry.CodexBlock != null && git?.Ignored() == false)
+                    return new(false, true, "Git can stage the local Codex settings. Reapply setup before committing.");
+            }
+            catch (AtlasProblem e) { return new(false, entry.CodexBlock != null, e.Message); }
             if (entry.CodexBlock is not { } block) return new(false, false);
             if (!CodexConfigFile.Matches(entry.Project.Root, block))
                 return new(false, true, "The project configuration is missing or has changed. Check .codex/config.toml and retry setup.");
@@ -86,9 +95,14 @@ public sealed partial class ProjectRegistry
             var entry = entries[index];
             var body = CodexConnection.Render(SessionPath(id));
             var prior = entry.CodexBlock;
-            var block = CodexConfigFile.Install(entry.Project.Root, id, body, prior);
+            var git = CodexExclusion.Find(entry.Project.Root, id, Path.Join(directory, id));
+            if (git?.Tracked() == true)
+                return new(false, prior != null, CodexExclusion.TrackedMessage, Tracked: true);
+            var added = git?.Protect() == true;
+            string? block = null;
             try
             {
+                block = CodexConfigFile.Install(entry.Project.Root, id, body, prior);
                 if (!HasSession(id, url)) StartSession(id, url);
                 if (block != prior)
                 {
@@ -97,10 +111,12 @@ public sealed partial class ProjectRegistry
                 }
                 return new(true, true);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or AtlasProblem)
             {
                 if (prior == null) EndSession(id);
-                if (prior != block) CodexConfigFile.Remove(entry.Project.Root, block);
+                if (block != null && prior != block) CodexConfigFile.Remove(entry.Project.Root, block);
+                if (added) git!.Remove();
+                if (e is AtlasProblem) throw;
                 throw AtlasProblem.Conflict("Could not save the local Codex connection. Check ATLAS data folder permissions.");
             }
         }
@@ -115,7 +131,10 @@ public sealed partial class ProjectRegistry
             var entry = entries[index];
             if (entry.CodexBlock is { } block)
             {
-                CodexConfigFile.Remove(entry.Project.Root, block);
+                var git = Directory.Exists(entry.Project.Root)
+                    ? CodexExclusion.Find(entry.Project.Root, id, Path.Join(directory, id)) : null;
+                if (git?.Tracked() != true) CodexConfigFile.Remove(entry.Project.Root, block);
+                git?.Remove();
                 entries[index] = entry with { CodexBlock = null };
                 Save(entries);
             }

@@ -27,7 +27,7 @@ In a second session ask about that failure in different words. Check whether the
 3. In a fresh thread, describe the problem differently. Look for the agent to test the earlier finding before applying it. If the code changes, a new lesson can correct the old one. Search can still find the correction using the original wording.
 4. In **History**, inspect an earlier revision. Pin it for a read-only Codex session or fork an independent expertise branch. The [optional source worktree](docs/worktrees.md) has separate access.
 
-For a project you already added, choose **Codex Desktop → Set up Codex Desktop**. See [setup and verification](docs/project-continuity.md). Automatic setup uses local paths. Keep those entries out of commits.
+For a project you already added, choose **Codex Desktop → Set up Codex Desktop**. See [setup and verification](docs/project-continuity.md). Automatic setup keeps the config out of normal Git staging with a local exclusion and skips tracked configs.
 
 A **specialist** is a named collection of lessons. For example, Fluids and GPU Compute can share one conservation test. Correcting that finding updates both views at the new checkpoint. The old checkpoint still shows the original. A parent organizes the tree. It never silently inserts every parent finding into a child's context.
 

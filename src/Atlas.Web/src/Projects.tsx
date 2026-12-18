@@ -9,15 +9,15 @@ import { Knowledge, Branches, HistoryPanel } from './Knowledge';
 const tabs = [['Expertise', Waypoints], ['History', History], ['Codex Desktop', Monitor], ['Project settings', Settings2]] as const;
 type Tab = typeof tabs[number][0];
 type Confirm = 'rotate' | 'delete';
-type CodexStatus = {configured: boolean; managed: boolean; message?: string};
+type CodexStatus = {configured: boolean; managed: boolean; tracked?: boolean; message?: string};
 
 function SetupScope() {
-  return <>Adds MCP and hooks to this folder’s <code>.codex/config.toml</code>. Keep these machine-specific entries local. Credentials stay outside the project and global settings stay unchanged.</>;
+  return <>Adds MCP and hooks to this folder’s <code>.codex/config.toml</code>. ATLAS skips tracked files. For untracked files it excludes this path locally in the containing Git repository. Credentials stay outside the project.</>;
 }
 
 async function installCodex(base: string) {
   const status = await post<CodexStatus>(base + '/codex/install');
-  if (!status.configured) throw new Error(status.message || 'Check the folder permissions and try again.');
+  if (!status.configured && !status.tracked) throw new Error(status.message || 'Check the folder permissions and try again.');
 }
 
 function Permissions({project}: {project?: Project}) {
@@ -221,7 +221,7 @@ function Workspace({project, update, remove, connect, tab, setTab, agentUrl, ini
   }
   const confirmLabels = {
     rotate: ['Replace project token?', 'This immediately revokes the old manual token. Update any clients using that token after saving its replacement.', 'Replace token'],
-    delete: ['Delete project?', 'This revokes access and removes unmodified ATLAS entries from the project’s Codex settings. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your project folder stays in place.', 'Delete project data']
+    delete: ['Delete project?', 'This revokes access and removes unmodified ATLAS entries from untracked Codex settings. Deleting the last connection can permanently delete its expertise repository. Clone it first if you need a backup. Your project folder stays in place.', 'Delete project data']
   };
   return <div className="sp-page project-workspace">
     <header className="project-title">
@@ -320,9 +320,9 @@ function Connection({base, revision, busy, root, url, overview, rotate, configur
     {!data && !error && <p role="status">Checking Codex settings…</p>}
     {error && <p role="alert">Could not check Codex settings. {error} Use Reload to check again.</p>}
     {data && <section>
-      <h2>{data.configured ? 'MCP and hooks installed' : data.managed ? 'Codex setup needs attention' : 'Set up Codex Desktop'}</h2>
+      <h2>{data.tracked ? 'Git tracks this configuration' : data.configured ? 'MCP and hooks installed' : data.managed ? 'Codex setup needs attention' : 'Set up Codex Desktop'}</h2>
       {data.message && <p>{data.message}</p>}
-      {data.configured ? <>
+      {data.tracked ? <p>Automatic setup is skipped. You can still use ATLAS here or connect a separate MCP client. Disconnecting leaves the tracked file in place.</p> : data.configured ? <>
         <ol>
           <li>Keep ATLAS running. Open this exact folder in Codex Desktop and confirm that you trust it.</li>
           <li>Review the ATLAS hooks in Codex and approve them if they look right. Start a fresh local thread and try the prompt below.</li>
@@ -333,9 +333,9 @@ function Connection({base, revision, busy, root, url, overview, rotate, configur
         <small>Keep the machine-specific entries in <code>.codex/config.toml</code> local. If you move ATLAS, reapply setup and review the hooks again.</small>
       </> : <p><SetupScope/></p>}
       <div className="sp-actions">
-        <button className={data.configured ? 'button secondary' : 'button primary'} disabled={busy}
-          onClick={() => configure(true)}>{data.configured || data.managed ? 'Reapply setup' : 'Set up Codex Desktop'}</button>
-        {data.managed && <button className="sp-chip" disabled={busy} onClick={() => configure(false)}>Remove ATLAS entries</button>}
+        {!data.tracked && <button className={data.configured ? 'button secondary' : 'button primary'} disabled={busy}
+          onClick={() => configure(true)}>{data.configured || data.managed ? 'Reapply setup' : 'Set up Codex Desktop'}</button>}
+        {data.managed && <button className="sp-chip" disabled={busy} onClick={() => configure(false)}>{data.tracked ? 'Disconnect ATLAS' : 'Remove ATLAS entries'}</button>}
       </div>
     </section>}
     <section>
@@ -352,7 +352,7 @@ function Connection({base, revision, busy, root, url, overview, rotate, configur
         <summary>Manual setup and project token</summary>
         <p>If you need a token for a manual connection, replace it here. Save the new token privately and update any clients that use it.</p>
         <button className="sp-chip" disabled={busy} onClick={rotate}>Replace project token</button>
-        {data && !data.managed && <>
+        {data && !data.managed && !data.tracked && <>
           <ol>
             <li>Keep ATLAS running. Set <code>ATLAS_PROJECT_TOKEN</code> and <code>ATLAS_AGENT_URL</code> (<code>{url}</code>) in a local environment for this trusted folder only.</li>
             <li>With Atlas on your PATH, merge these entries into the project’s <code>.codex/config.toml</code>. Preserve existing settings and avoid duplicate hooks.</li>

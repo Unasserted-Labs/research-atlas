@@ -277,6 +277,8 @@ def main():
                     assert git(expertise, "rev-parse", "main^") == first
                     status = json.loads(request(base, owner + "/codex/install", data={})[0])
                     assert status["managed"] and status["configured"]
+                    assert git(root, "check-ignore", ".codex/config.toml") == ".codex/config.toml"
+                    assert git(root, "status", "--porcelain") == before
                 finally:
                     stop(process)
 
@@ -294,6 +296,17 @@ def main():
                         request(base, owner + "/rotate", data={})
                         tool("atlas_context", denied=True)
                     check_codex(base, owner, executable, environment, setup, output, second)
+                    codex_file = root / ".codex" / "config.toml"
+                    codex_file.parent.mkdir(exist_ok=True)
+                    shared = b"# Shared team settings"
+                    codex_file.write_bytes(shared)
+                    git(root, "add", ".codex/config.toml")
+                    status = json.loads(request(base, owner + "/codex/install", data={})[0])
+                    assert status["tracked"] and not status["configured"]
+                    assert codex_file.read_bytes() == shared
+                    assert git(root, "show", ":.codex/config.toml") == shared.decode()
+                    git(root, "restore", "--staged", ".codex/config.toml")
+                    codex_file.unlink()
                     assert original.read_bytes() == b"untouched"
                     assert old_registry.read_text() == "invalid legacy data must stay untouched"
                     assert git(root, "rev-parse", "HEAD") == revision
